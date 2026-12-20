@@ -89,7 +89,7 @@ func TestCreateCmdValidation(t *testing.T) {
 		{
 			name: "invalid workload type should error",
 			opts: &CreateOptions{
-				Traffic: "none",
+				Traffic:  "none",
 				Workload: "Invalid",
 			},
 			wantErr: true,

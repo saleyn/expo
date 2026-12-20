@@ -37,8 +37,8 @@ import (
 )
 
 const (
-	experimentLabelKey = "experiment"
-	experimentNameLabelKey = "experiment-name"
+	experimentLabelKey       = "experiment"
+	experimentNameLabelKey   = "experiment-name"
 	experimentSourceLabelKey = "experiment-source"
 )
 
@@ -364,9 +364,9 @@ func (r *ExperimentReconciler) reconcileConfigMap(ctx context.Context, exp *expe
 			Name:      configMapName,
 			Namespace: exp.Namespace,
 			Labels: map[string]string{
-				"app.kubernetes.io/name":  "experiment",
-				experimentNameLabelKey:    exp.Name,
-				experimentLabelKey:        "true",
+				"app.kubernetes.io/name": "experiment",
+				experimentNameLabelKey:   exp.Name,
+				experimentLabelKey:       "true",
 			},
 		},
 		Data: exp.Spec.Config,
@@ -417,8 +417,8 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 
 	labels := map[string]string{
 		"app.kubernetes.io/name": "experiment",
-		experimentLabelKey:        "true",
-		experimentNameLabelKey:    exp.Name,
+		experimentLabelKey:       "true",
+		experimentNameLabelKey:   exp.Name,
 	}
 
 	deployment := &appsv1.Deployment{
@@ -515,8 +515,8 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 
 	labels := map[string]string{
 		"app.kubernetes.io/name": "experiment",
-		experimentLabelKey:        "true",
-		experimentNameLabelKey:    exp.Name,
+		experimentLabelKey:       "true",
+		experimentNameLabelKey:   exp.Name,
 	}
 
 	statefulSet := &appsv1.StatefulSet{
@@ -526,7 +526,7 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 			Labels:    labels,
 		},
 		Spec: appsv1.StatefulSetSpec{
-			Replicas: &replicas,
+			Replicas:    &replicas,
 			ServiceName: fmt.Sprintf("%s-headless", statefulSetName),
 			Selector: &metav1.LabelSelector{
 				MatchLabels: map[string]string{
@@ -703,8 +703,8 @@ func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *expe
 			Namespace: exp.Namespace,
 			Labels: map[string]string{
 				"app.kubernetes.io/name": "experiment",
-				experimentLabelKey:        "true",
-				experimentNameLabelKey:    exp.Name,
+				experimentLabelKey:       "true",
+				experimentNameLabelKey:   exp.Name,
 			},
 		},
 		Spec: corev1.ServiceSpec{
@@ -738,8 +738,8 @@ func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *expe
 			},
 			Labels: map[string]string{
 				"app.kubernetes.io/name": "experiment",
-				experimentLabelKey:        "true",
-				experimentNameLabelKey:    exp.Name,
+				experimentLabelKey:       "true",
+				experimentNameLabelKey:   exp.Name,
 			},
 		},
 		Spec: networkingv1.IngressSpec{

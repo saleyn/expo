@@ -104,23 +104,23 @@
 
 ## 10. Git Webhook Integration for Auto-Deletion
 
-- [ ] 10.1 Add git webhook configuration to Experiment CRD: new optional fields
+- [x] 10.1 Add git webhook configuration to Experiment CRD: new optional fields
   `gitWebhookSecret` (for HMAC signature verification) and `gitProvider`
   (github, gitlab, gitea, etc.) and verify CRD schema change is valid
-- [ ] 10.2 Implement webhook receiver: HTTP endpoint that accepts GitHub/GitLab
+- [x] 10.2 Implement webhook receiver: HTTP endpoint that accepts GitHub/GitLab
   push/merge events, verifies HMAC signatures, and queues reconciliation events
   and verify webhook server starts and handles requests
-- [ ] 10.3 Implement branch deletion detection: when webhook receives branch
+- [x] 10.3 Implement branch deletion detection: when webhook receives branch
   deletion event, find all Experiments matching that branch and set `enabled:
   false` to trigger cleanup and verify experiments are disabled when branch is
   deleted
-- [ ] 10.4 Implement branch merge detection: when webhook receives merge/PR
+- [x] 10.4 Implement branch merge detection: when webhook receives merge/PR
   closed event, optionally disable experiment (configurable via
   `disableOnMerge` field) and verify experiments can be auto-disabled on merge
-- [ ] 10.5 Implement branch name to experiment name mapping: match branch name
+- [x] 10.5 Implement branch name to experiment name mapping: match branch name
   with Experiment spec.branch field (handle name transformations: slashes to
   dashes, case sensitivity) and verify mapping correctly finds matching experiments
-- [ ] 10.6 Write unit tests for webhook signature verification, branch event
+- [x] 10.6 Write unit tests for webhook signature verification, branch event
   parsing, and branch-to-experiment matching and verify tests cover valid and
   forged signatures
 - [ ] 10.7 Write integration test: simulate GitHub webhook for branch deletion,
@@ -168,16 +168,16 @@
 - [x] 14.2 Write example Experiment YAML files for common patterns: `traffic:
   none` (validation), `traffic: split` (manual canary), `traffic: all` (shared
   pool) and verify examples are valid and representative
-- [ ] 14.3 Document git webhook setup for GitHub/GitLab including: creating
+- [x] 14.3 Document git webhook setup for GitHub/GitLab including: creating
   webhooks, configuring secrets, setting event types, and troubleshooting and
   verify documentation is clear for new users
-- [ ] 14.4 Document best practices for teams (feature flags, staging databases,
+- [x] 14.4 Document best practices for teams (feature flags, staging databases,
   ConfigMap usage, branch naming conventions) and verify documentation is clear
   for new users
-- [ ] 14.5 Create troubleshooting guide covering common issues (cluster name
+- [x] 14.5 Create troubleshooting guide covering common issues (cluster name
   typos, conflicting canaries, cleanup failures, webhook signature failures) and
   verify guide provides actionable solutions
-- [ ] 14.6 Create quick-start guide `docs/quick-start.md` with step-by-step
+- [x] 14.6 Create quick-start guide `docs/quick-start.md` with step-by-step
   instructions for developers: (1) add experiment to experiments/ directory, (2)
   commit and push, (3) GitOps deploys, (4) validate pods and traffic, (5) adjust
   traffic or cleanup and verify guide is clear for first-time users
@@ -191,13 +191,13 @@
 
 ## 15. Controller Deployment
 
-- [ ] 15.1 Generate deployment manifests with `make deploy` and verify manifests
+- [x] 15.1 Generate deployment manifests with `make deploy` and verify manifests
   include Deployment, ServiceAccount, Role, RoleBinding, and CRD
-- [ ] 15.2 Expose webhook port in Deployment: add Service and Ingress for
+- [x] 15.2 Expose webhook port in Deployment: add Service and Ingress for
   webhook receiver endpoint and verify webhook is accessible from git provider
-- [ ] 15.3 Test controller deployment to staging cluster and verify controller
+- [x] 15.3 Test controller deployment to staging cluster and verify controller
   pod starts and reconciles Experiment resources
-- [ ] 15.4 Verify controller high-availability: test with multiple replicas and
+- [x] 15.4 Verify controller high-availability: test with multiple replicas and
   leader election and verify only one replica is leader at a time
 
 ## 16. Integration and Validation

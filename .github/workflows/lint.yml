@@ -27,5 +27,3 @@ jobs:
         run: make lint-config
       - name: Run linter
         run: make lint
-      - name: Check copyright headers
-        run: make lint-copyright

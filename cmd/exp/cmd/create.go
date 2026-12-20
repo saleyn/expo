@@ -55,7 +55,7 @@ func NewCreateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "create <branch>",
 		Short: "Create a new experiment",
-		Long:  `Create a new experiment for testing a feature branch.
+		Long: `Create a new experiment for testing a feature branch.
 
 Example:
   exp create feature/checkout-v2

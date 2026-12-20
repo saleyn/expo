@@ -17,7 +17,6 @@ limitations under the License.
 package cmd
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -32,7 +31,7 @@ type GetOptions struct {
 // NewGetCmd creates the get command
 func NewGetCmd() *cobra.Command {
 	opts := &GetOptions{
-		Namespace: "default",
+		Namespace: defaultNamespace,
 		Output:    "yaml",
 	}
 
@@ -49,7 +48,7 @@ Example:
   exp get auth-upgrade -o json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runGet(cmd.Context(), args[0], opts)
+			return runGet(args[0], opts)
 		},
 	}
 
@@ -59,7 +58,7 @@ Example:
 	return cmd
 }
 
-func runGet(ctx context.Context, name string, opts *GetOptions) error {
+func runGet(name string, opts *GetOptions) error {
 	// In a real implementation, this would fetch the experiment from Kubernetes
 	fmt.Printf("Getting experiment: %s\n", name)
 	fmt.Printf("Namespace: %s\n\n", opts.Namespace)

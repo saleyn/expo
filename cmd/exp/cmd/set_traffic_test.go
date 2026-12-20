@@ -30,19 +30,19 @@ func TestSetTrafficValidation(t *testing.T) {
 	}{
 		{
 			name:    "valid none mode",
-			mode:    "none",
+			mode:    trafficNone,
 			percent: 0,
 			wantErr: false,
 		},
 		{
 			name:    "valid split mode with 10%",
-			mode:    "split",
+			mode:    trafficSplit,
 			percent: 10,
 			wantErr: false,
 		},
 		{
 			name:    "valid split mode with 100%",
-			mode:    "split",
+			mode:    trafficSplit,
 			percent: 100,
 			wantErr: false,
 		},
@@ -61,14 +61,14 @@ func TestSetTrafficValidation(t *testing.T) {
 		},
 		{
 			name:    "percent too high",
-			mode:    "split",
+			mode:    trafficSplit,
 			percent: 101,
 			wantErr: true,
 			errMsg:  "must be between 0 and 100",
 		},
 		{
 			name:    "percent negative",
-			mode:    "split",
+			mode:    trafficSplit,
 			percent: -1,
 			wantErr: true,
 			errMsg:  "must be between 0 and 100",
@@ -79,18 +79,12 @@ func TestSetTrafficValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Validate
 			validModes := map[string]bool{
-				"none":  true,
-				"split": true,
-				"all":   true,
+				trafficNone:  true,
+				trafficSplit: true,
+				"all":        true,
 			}
 
-			hasErr := false
-			if !validModes[tt.mode] {
-				hasErr = true
-			}
-			if tt.percent < 0 || tt.percent > 100 {
-				hasErr = true
-			}
+			hasErr := !validModes[tt.mode] || tt.percent < 0 || tt.percent > 100
 
 			if hasErr != tt.wantErr {
 				t.Errorf("Expected error=%v, got error=%v", tt.wantErr, hasErr)
@@ -101,15 +95,15 @@ func TestSetTrafficValidation(t *testing.T) {
 
 func TestSetTrafficOptions(t *testing.T) {
 	opts := &SetTrafficOptions{
-		Namespace: "production",
-		Mode:      "split",
+		Namespace: productionPool,
+		Mode:      trafficSplit,
 		Percent:   25,
 	}
 
-	if opts.Namespace != "production" {
+	if opts.Namespace != productionPool {
 		t.Errorf("Expected namespace 'production', got '%s'", opts.Namespace)
 	}
-	if opts.Mode != "split" {
+	if opts.Mode != trafficSplit {
 		t.Errorf("Expected mode 'split', got '%s'", opts.Mode)
 	}
 	if opts.Percent != 25 {

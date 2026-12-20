@@ -17,7 +17,6 @@ limitations under the License.
 package cmd
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -43,10 +42,10 @@ type CreateOptions struct {
 // NewCreateCmd creates the create command
 func NewCreateCmd() *cobra.Command {
 	opts := &CreateOptions{
-		Namespace:      "default",
+		Namespace:      defaultNamespace,
 		Workload:       "Deployment",
 		Replicas:       1,
-		Traffic:        "none",
+		Traffic:        trafficNone,
 		TrafficPercent: 10,
 		Enabled:        true,
 		Config:         make(map[string]string),
@@ -62,7 +61,7 @@ Example:
   exp create feature/payment-retry -r 2 --traffic split --percent 10`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runCreate(cmd.Context(), args[0], opts)
+			return runCreate(args[0], opts)
 		},
 	}
 
@@ -78,7 +77,7 @@ Example:
 	return cmd
 }
 
-func runCreate(ctx context.Context, branch string, opts *CreateOptions) error {
+func runCreate(branch string, opts *CreateOptions) error {
 	// Get Kubernetes client
 	clientset, err := getKubernetesClient()
 	if err != nil {
@@ -91,9 +90,9 @@ func runCreate(ctx context.Context, branch string, opts *CreateOptions) error {
 	// Create Experiment resource
 	var trafficMode experimentalv1.TrafficMode
 	switch opts.Traffic {
-	case "none":
+	case trafficNone:
 		trafficMode = experimentalv1.TrafficModeNone
-	case "split":
+	case trafficSplit:
 		trafficMode = experimentalv1.TrafficModeSplit
 	case "all":
 		trafficMode = experimentalv1.TrafficModeAll
@@ -128,7 +127,7 @@ func runCreate(ctx context.Context, branch string, opts *CreateOptions) error {
 	}
 
 	// Add traffic-specific fields
-	if opts.Traffic == "split" {
+	if opts.Traffic == trafficSplit {
 		if opts.Host == "" {
 			return fmt.Errorf("--host is required for split traffic mode")
 		}
@@ -148,7 +147,7 @@ func runCreate(ctx context.Context, branch string, opts *CreateOptions) error {
 	fmt.Printf("  Namespace: %s\n", opts.Namespace)
 	fmt.Printf("  Workload: %s (%d replicas)\n", opts.Workload, opts.Replicas)
 	fmt.Printf("  Traffic: %s", opts.Traffic)
-	if opts.Traffic == "split" {
+	if opts.Traffic == trafficSplit {
 		fmt.Printf(" (%d%% to %s)", opts.TrafficPercent, opts.Host)
 	}
 	fmt.Printf("\n")

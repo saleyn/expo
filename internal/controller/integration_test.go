@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package e2e
+package controller
 
 import (
 	"context"
@@ -56,9 +56,9 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 					Namespace: namespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:       "feature/test",
+					Branch:       testBranch,
 					WorkloadType: experimentalv1.WorkloadTypeDeployment,
-					Replicas:     int32Ptr(2),
+					Replicas:     new(int32(2)),
 					Traffic:      experimentalv1.TrafficModeNone,
 				},
 			}
@@ -80,7 +80,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			Expect(*deployment.Spec.Replicas).To(Equal(int32(2)))
 
 			By("Verifying Deployment has correct labels")
-			Expect(deployment.Labels).To(HaveKeyWithValue("experiment", "true"))
+			Expect(deployment.Labels).To(HaveKeyWithValue(labelValueExperiment, labelValueTrue))
 			Expect(deployment.Labels).To(HaveKeyWithValue("experiment-name", "test-deployment"))
 		})
 
@@ -91,10 +91,10 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 					Namespace: namespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:       "feature/test",
+					Branch:       testBranch,
 					WorkloadType: experimentalv1.WorkloadTypeDeployment,
 					Config: map[string]string{
-						"FEATURE_FLAG": "true",
+						"FEATURE_FLAG": labelValueTrue,
 						"LOG_LEVEL":    "debug",
 					},
 				},
@@ -114,7 +114,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			}, 10*time.Second, 1*time.Second).Should(Succeed())
 
 			By("Verifying ConfigMap has correct data")
-			Expect(configMap.Data).To(HaveKeyWithValue("FEATURE_FLAG", "true"))
+			Expect(configMap.Data).To(HaveKeyWithValue("FEATURE_FLAG", labelValueTrue))
 			Expect(configMap.Data).To(HaveKeyWithValue("LOG_LEVEL", "debug"))
 		})
 	})
@@ -130,7 +130,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 				Spec: experimentalv1.ExperimentSpec{
 					Branch:       "feature/stateful",
 					WorkloadType: experimentalv1.WorkloadTypeStatefulSet,
-					Replicas:     int32Ptr(3),
+					Replicas:     new(int32(3)),
 				},
 			}
 
@@ -164,7 +164,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 					Namespace: namespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:       "feature/test",
+					Branch:       testBranch,
 					WorkloadType: experimentalv1.WorkloadTypeDeployment,
 				},
 			}
@@ -175,7 +175,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			By("Verifying status becomes Running")
 			updatedExp := &experimentalv1.Experiment{}
 			Eventually(func() experimentalv1.ExperimentPhase {
-				k8sClient.Get(ctx, types.NamespacedName{
+				_ = k8sClient.Get(ctx, types.NamespacedName{
 					Name:      exp.Name,
 					Namespace: namespace,
 				}, updatedExp)
@@ -190,10 +190,10 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 					Namespace: namespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:       "feature/test",
+					Branch:       testBranch,
 					WorkloadType: experimentalv1.WorkloadTypeDeployment,
 					Config: map[string]string{
-						"DEBUG": "true",
+						"DEBUG": labelValueTrue,
 					},
 				},
 			}
@@ -204,7 +204,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			By("Verifying ConfigValid condition is set")
 			updatedExp := &experimentalv1.Experiment{}
 			Eventually(func() bool {
-				k8sClient.Get(ctx, types.NamespacedName{
+				_ = k8sClient.Get(ctx, types.NamespacedName{
 					Name:      exp.Name,
 					Namespace: namespace,
 				}, updatedExp)
@@ -218,7 +218,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 
 			By("Verifying TrafficRouted condition is set")
 			Eventually(func() bool {
-				k8sClient.Get(ctx, types.NamespacedName{
+				_ = k8sClient.Get(ctx, types.NamespacedName{
 					Name:      exp.Name,
 					Namespace: namespace,
 				}, updatedExp)
@@ -241,7 +241,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 					Namespace: namespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:       "feature/test",
+					Branch:       testBranch,
 					WorkloadType: experimentalv1.WorkloadTypeDeployment,
 				},
 			}
@@ -280,7 +280,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 					Namespace: namespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:       "feature/test",
+					Branch:       testBranch,
 					WorkloadType: experimentalv1.WorkloadTypeDeployment,
 				},
 			}
@@ -326,7 +326,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			By("Waiting for first experiment to reach Running state")
 			Eventually(func() experimentalv1.ExperimentPhase {
 				updated := &experimentalv1.Experiment{}
-				k8sClient.Get(ctx, types.NamespacedName{
+				_ = k8sClient.Get(ctx, types.NamespacedName{
 					Name:      exp1.Name,
 					Namespace: namespace,
 				}, updated)
@@ -351,7 +351,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			By("Verifying second experiment is rejected with conflict error")
 			Eventually(func() experimentalv1.ExperimentPhase {
 				updated := &experimentalv1.Experiment{}
-				k8sClient.Get(ctx, types.NamespacedName{
+				_ = k8sClient.Get(ctx, types.NamespacedName{
 					Name:      exp2.Name,
 					Namespace: namespace,
 				}, updated)
@@ -360,7 +360,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 
 			By("Verifying error message mentions conflict")
 			exp2Updated := &experimentalv1.Experiment{}
-			k8sClient.Get(ctx, types.NamespacedName{
+			_ = k8sClient.Get(ctx, types.NamespacedName{
 				Name:      exp2.Name,
 				Namespace: namespace,
 			}, exp2Updated)
@@ -377,7 +377,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 					Namespace: namespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:       "feature/test",
+					Branch:       testBranch,
 					WorkloadType: experimentalv1.WorkloadTypeDeployment,
 					Traffic:      experimentalv1.TrafficModeNone,
 				},
@@ -389,7 +389,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			By("Verifying TrafficServing status")
 			Eventually(func() string {
 				updated := &experimentalv1.Experiment{}
-				k8sClient.Get(ctx, types.NamespacedName{
+				_ = k8sClient.Get(ctx, types.NamespacedName{
 					Name:      exp.Name,
 					Namespace: namespace,
 				}, updated)
@@ -408,7 +408,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 					Namespace: namespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:       "feature/test",
+					Branch:       testBranch,
 					WorkloadType: experimentalv1.WorkloadTypeDeployment,
 					TTL:          &ttl,
 				},
@@ -432,7 +432,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			By("Verifying Experiment is auto-disabled")
 			updatedExp := &experimentalv1.Experiment{}
 			Eventually(func() experimentalv1.ExperimentPhase {
-				k8sClient.Get(ctx, types.NamespacedName{
+				_ = k8sClient.Get(ctx, types.NamespacedName{
 					Name:      exp.Name,
 					Namespace: namespace,
 				}, updatedExp)
@@ -454,7 +454,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 					Namespace: namespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:         "feature/test",
+					Branch:         testBranch,
 					WorkloadType:   experimentalv1.WorkloadTypeDeployment,
 					TargetClusters: clusters,
 				},
@@ -481,7 +481,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 					Namespace: namespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:         "feature/test",
+					Branch:         testBranch,
 					WorkloadType:   experimentalv1.WorkloadTypeDeployment,
 					TargetClusters: clusters,
 				},
@@ -501,8 +501,3 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 		})
 	})
 })
-
-// Helper functions
-func int32Ptr(i int32) *int32 {
-	return &i
-}

@@ -27,19 +27,19 @@ func TestBranchFromRef(t *testing.T) {
 	}{
 		{
 			ref:      "refs/heads/feature/checkout-v2",
-			expected: "feature/checkout-v2",
+			expected: checkoutBranch,
 		},
 		{
 			ref:      "refs/heads/main",
-			expected: "main",
+			expected: mainBranch,
 		},
 		{
 			ref:      "refs/heads/bugfix/auth-leak",
 			expected: "bugfix/auth-leak",
 		},
 		{
-			ref:      "feature/checkout-v2",
-			expected: "feature/checkout-v2",
+			ref:      checkoutBranch,
+			expected: checkoutBranch,
 		},
 	}
 
@@ -60,33 +60,33 @@ func TestBranchMatches(t *testing.T) {
 		expected bool
 	}{
 		{
-			branch:   "feature/checkout-v2",
-			pattern:  "feature/checkout-v2",
+			branch:   checkoutBranch,
+			pattern:  checkoutBranch,
 			expected: true,
 		},
 		{
-			branch:   "feature/checkout-v2",
-			pattern:  "feature/*",
+			branch:   checkoutBranch,
+			pattern:  wildcardBranch,
 			expected: true,
 		},
 		{
 			branch:   "feature/complex/path",
-			pattern:  "feature/*",
+			pattern:  wildcardBranch,
 			expected: true,
 		},
 		{
 			branch:   "bugfix/auth",
-			pattern:  "feature/*",
+			pattern:  wildcardBranch,
 			expected: false,
 		},
 		{
 			branch:   "feature/checkout",
-			pattern:  "main",
+			pattern:  mainBranch,
 			expected: false,
 		},
 		{
-			branch:   "main",
-			pattern:  "main",
+			branch:   mainBranch,
+			pattern:  mainBranch,
 			expected: true,
 		},
 	}
@@ -126,20 +126,20 @@ func TestPullRequestEventParsing(t *testing.T) {
 		Repository: Repository{
 			FullName: "mycompany/api",
 		},
-		Action: "closed",
+		Action: actionClosed,
 		PullRequest: PullRequest{
 			Head: Branch{
-				Ref: "feature/checkout-v2",
+				Ref: checkoutBranch,
 			},
-			State: "closed",
+			State: actionClosed,
 		},
 	}
 
-	if event.Action != "closed" {
+	if event.Action != actionClosed {
 		t.Errorf("Expected action 'closed', got '%s'", event.Action)
 	}
 
-	if event.PullRequest.Head.Ref != "feature/checkout-v2" {
+	if event.PullRequest.Head.Ref != checkoutBranch {
 		t.Errorf("Expected branch 'feature/checkout-v2', got '%s'", event.PullRequest.Head.Ref)
 	}
 }

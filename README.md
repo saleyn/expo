@@ -2,7 +2,7 @@
 
 **Expo** is a Kubernetes controller that enables teams to safely test risky feature branches in production by running experimental code alongside production workloads with controlled traffic exposure.
 
-Inspired by the [article](https://github.com/saleyn/saleyn.github.io/blob/main/_posts/2026-12-19-experimentation-pods.md) "How to Test Risky Feature Branches in Production Without Breaking Everything," Expo makes the experimentation-pod pattern a native Kubernetes capability.
+Read the [article](https://aleynikov.org/blog/2026-12-19-experimentation-pods.md) "How to Test Risky Feature Branches in Production Without Breaking Everything," Expo makes the experimentation-pod pattern a native Kubernetes capability.
 
 ## Features
 

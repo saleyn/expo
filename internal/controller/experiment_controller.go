@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -110,20 +111,15 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		}
 		exp.Status.Phase = experimentalv1.PhaseDisabled
 		exp.Status.Message = fmt.Sprintf("Experiment auto-disabled after TTL: %s", *exp.Spec.TTL)
-		r.Status().Update(ctx, exp)
+		if err := r.Status().Update(ctx, exp); err != nil {
+			log.Error(err, "Failed to update Experiment status")
+		}
 		return ctrl.Result{}, nil
 	}
 
 	// Check cluster targeting
 	if len(exp.Spec.TargetClusters) > 0 {
-		clusterName, err := getClusterName(ctx, r.Client)
-		if err != nil {
-			log.Error(err, "Failed to get cluster name")
-			exp.Status.Phase = experimentalv1.PhaseFailed
-			exp.Status.Message = fmt.Sprintf("Failed to get cluster name: %v", err)
-			r.Status().Update(ctx, exp)
-			return ctrl.Result{}, nil
-		}
+		clusterName := getClusterName(ctx, r.Client)
 
 		if !isTargetCluster(clusterName, exp.Spec.TargetClusters) {
 			log.V(1).Info("Skipping experiment, not targeted for this cluster", "experiment", exp.Name, "clusterName", clusterName, "targetClusters", exp.Spec.TargetClusters)
@@ -137,7 +133,9 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		exp.Status.Phase = experimentalv1.PhaseFailed
 		exp.Status.Message = fmt.Sprintf("Failed to reconcile ConfigMap: %v", err)
 		setCondition(&exp.Status, "ConfigValid", metav1.ConditionFalse, "ConfigMapError", fmt.Sprintf("Failed to reconcile ConfigMap: %v", err))
-		r.Status().Update(ctx, exp)
+		if err := r.Status().Update(ctx, exp); err != nil {
+			log.Error(err, "Failed to update Experiment status")
+		}
 		return ctrl.Result{}, err
 	}
 	setCondition(&exp.Status, "ConfigValid", metav1.ConditionTrue, "ConfigReady", "Configuration is valid")
@@ -147,7 +145,9 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		log.Error(err, "Failed to reconcile workload")
 		exp.Status.Phase = experimentalv1.PhaseFailed
 		exp.Status.Message = fmt.Sprintf("Failed to reconcile workload: %v", err)
-		r.Status().Update(ctx, exp)
+		if err := r.Status().Update(ctx, exp); err != nil {
+			log.Error(err, "Failed to update Experiment status")
+		}
 		return ctrl.Result{}, err
 	}
 
@@ -163,7 +163,9 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			exp.Status.Phase = experimentalv1.PhaseFailed
 			exp.Status.Message = fmt.Sprintf("Canary conflict: host %s already in use by experiment %s", *exp.Spec.Host, conflictExp)
 			setCondition(&exp.Status, "TrafficRouted", metav1.ConditionFalse, "ConflictError", fmt.Sprintf("Canary conflict with experiment %s on host %s", conflictExp, *exp.Spec.Host))
-			r.Status().Update(ctx, exp)
+			if err := r.Status().Update(ctx, exp); err != nil {
+				log.Error(err, "Failed to update Experiment status")
+			}
 			return ctrl.Result{}, nil
 		}
 	}
@@ -173,7 +175,9 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		exp.Status.Phase = experimentalv1.PhaseFailed
 		exp.Status.Message = fmt.Sprintf("Failed to reconcile traffic: %v", err)
 		setCondition(&exp.Status, "TrafficRouted", metav1.ConditionFalse, "TrafficError", fmt.Sprintf("Failed to reconcile traffic: %v", err))
-		r.Status().Update(ctx, exp)
+		if err := r.Status().Update(ctx, exp); err != nil {
+			log.Error(err, "Failed to update Experiment status")
+		}
 		return ctrl.Result{}, err
 	}
 	setCondition(&exp.Status, "TrafficRouted", metav1.ConditionTrue, "TrafficReady", fmt.Sprintf("Traffic routing configured for mode: %s", traffic))
@@ -215,7 +219,7 @@ func shouldDisableDueToTTL(exp *experimentalv1.Experiment) bool {
 	}
 
 	// Get creation time
-	creationTime := exp.ObjectMeta.CreationTimestamp.Time
+	creationTime := exp.CreationTimestamp.Time
 	expirationTime := creationTime.Add(duration)
 
 	return time.Now().After(expirationTime)
@@ -254,10 +258,10 @@ func parseDuration(s string) (time.Duration, error) {
 }
 
 // getClusterName returns the name of the current cluster
-func getClusterName(ctx context.Context, c client.Client) (string, error) {
+func getClusterName(ctx context.Context, c client.Client) string {
 	// First, try environment variable
 	if clusterName := os.Getenv("CLUSTER_NAME"); clusterName != "" {
-		return clusterName, nil
+		return clusterName
 	}
 
 	// Try to read from ConfigMap in expo-system namespace
@@ -267,24 +271,19 @@ func getClusterName(ctx context.Context, c client.Client) (string, error) {
 		Name:      "cluster-info",
 	}, configMap); err == nil {
 		if name, exists := configMap.Data["cluster-name"]; exists {
-			return name, nil
+			return name
 		}
 	}
 
 	// Fall back to reading from kube-system/kube-apiserver-audit-policy or use a default
 	// Try to infer from kubeconfig current context (would need kubeconfig access)
 	// For now, default to "default-cluster"
-	return "default-cluster", nil
+	return "default-cluster"
 }
 
 // isTargetCluster checks if the given cluster name is in the target list
 func isTargetCluster(clusterName string, targetClusters []string) bool {
-	for _, target := range targetClusters {
-		if target == clusterName {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(targetClusters, clusterName)
 }
 
 // setCondition updates or adds a condition to the status
@@ -364,9 +363,9 @@ func (r *ExperimentReconciler) reconcileConfigMap(ctx context.Context, exp *expe
 			Name:      configMapName,
 			Namespace: exp.Namespace,
 			Labels: map[string]string{
-				"app.kubernetes.io/name": "experiment",
-				experimentNameLabelKey:   exp.Name,
-				experimentLabelKey:       "true",
+				labelAppName:           labelValueExperiment,
+				experimentNameLabelKey: exp.Name,
+				experimentLabelKey:     labelValueTrue,
 			},
 		},
 		Data: exp.Spec.Config,
@@ -416,9 +415,9 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 	}
 
 	labels := map[string]string{
-		"app.kubernetes.io/name": "experiment",
-		experimentLabelKey:       "true",
-		experimentNameLabelKey:   exp.Name,
+		labelAppName:           labelValueExperiment,
+		experimentLabelKey:     labelValueTrue,
+		experimentNameLabelKey: exp.Name,
 	}
 
 	deployment := &appsv1.Deployment{
@@ -441,7 +440,7 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
 						{
-							Name:  "experiment",
+							Name:  labelValueExperiment,
 							Image: *image,
 							Ports: []corev1.ContainerPort{
 								{
@@ -462,7 +461,7 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 		deployment.Spec.Template.Spec.Volumes = append(
 			deployment.Spec.Template.Spec.Volumes,
 			corev1.Volume{
-				Name: "config",
+				Name: configVolumeName,
 				VolumeSource: corev1.VolumeSource{
 					ConfigMap: &corev1.ConfigMapVolumeSource{
 						LocalObjectReference: corev1.LocalObjectReference{
@@ -476,7 +475,7 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 		deployment.Spec.Template.Spec.Containers[0].VolumeMounts = append(
 			deployment.Spec.Template.Spec.Containers[0].VolumeMounts,
 			corev1.VolumeMount{
-				Name:      "config",
+				Name:      configVolumeName,
 				MountPath: "/etc/config",
 			},
 		)
@@ -514,9 +513,9 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 	}
 
 	labels := map[string]string{
-		"app.kubernetes.io/name": "experiment",
-		experimentLabelKey:       "true",
-		experimentNameLabelKey:   exp.Name,
+		labelAppName:           labelValueExperiment,
+		experimentLabelKey:     labelValueTrue,
+		experimentNameLabelKey: exp.Name,
 	}
 
 	statefulSet := &appsv1.StatefulSet{
@@ -540,7 +539,7 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{
 						{
-							Name:  "experiment",
+							Name:  labelValueExperiment,
 							Image: *image,
 							Ports: []corev1.ContainerPort{
 								{
@@ -561,7 +560,7 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 		statefulSet.Spec.Template.Spec.Volumes = append(
 			statefulSet.Spec.Template.Spec.Volumes,
 			corev1.Volume{
-				Name: "config",
+				Name: configVolumeName,
 				VolumeSource: corev1.VolumeSource{
 					ConfigMap: &corev1.ConfigMapVolumeSource{
 						LocalObjectReference: corev1.LocalObjectReference{
@@ -575,7 +574,7 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 		statefulSet.Spec.Template.Spec.Containers[0].VolumeMounts = append(
 			statefulSet.Spec.Template.Spec.Containers[0].VolumeMounts,
 			corev1.VolumeMount{
-				Name:      "config",
+				Name:      configVolumeName,
 				MountPath: "/etc/config",
 			},
 		)
@@ -670,9 +669,7 @@ func (r *ExperimentReconciler) reconcileTraffic(ctx context.Context, exp *experi
 
 	case experimentalv1.TrafficModeAll:
 		log.Info("Traffic mode: all (experiment pods in production pool)", "experiment", exp.Name)
-		if err := r.reconcileAllMode(ctx, exp); err != nil {
-			return fmt.Errorf("failed to reconcile all mode: %w", err)
-		}
+		r.reconcileAllMode(ctx, exp)
 		exp.Status.TrafficServing = "~50%"
 		return nil
 
@@ -702,9 +699,9 @@ func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *expe
 			Name:      serviceName,
 			Namespace: exp.Namespace,
 			Labels: map[string]string{
-				"app.kubernetes.io/name": "experiment",
-				experimentLabelKey:       "true",
-				experimentNameLabelKey:   exp.Name,
+				labelAppName:           labelValueExperiment,
+				experimentLabelKey:     labelValueTrue,
+				experimentNameLabelKey: exp.Name,
 			},
 		},
 		Spec: corev1.ServiceSpec{
@@ -733,13 +730,13 @@ func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *expe
 			Name:      ingressName,
 			Namespace: exp.Namespace,
 			Annotations: map[string]string{
-				"nginx.ingress.kubernetes.io/canary":        "true",
+				"nginx.ingress.kubernetes.io/canary":        labelValueTrue,
 				"nginx.ingress.kubernetes.io/canary-weight": fmt.Sprintf("%d", trafficPercent),
 			},
 			Labels: map[string]string{
-				"app.kubernetes.io/name": "experiment",
-				experimentLabelKey:       "true",
-				experimentNameLabelKey:   exp.Name,
+				labelAppName:           labelValueExperiment,
+				experimentLabelKey:     labelValueTrue,
+				experimentNameLabelKey: exp.Name,
 			},
 		},
 		Spec: networkingv1.IngressSpec{
@@ -778,7 +775,7 @@ func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *expe
 }
 
 // reconcileAllMode modifies production Service to include experiment pods
-func (r *ExperimentReconciler) reconcileAllMode(ctx context.Context, exp *experimentalv1.Experiment) error {
+func (r *ExperimentReconciler) reconcileAllMode(ctx context.Context, exp *experimentalv1.Experiment) {
 	log := logf.FromContext(ctx)
 
 	// In all mode, experiment pods are added to production Service via label selector
@@ -786,14 +783,12 @@ func (r *ExperimentReconciler) reconcileAllMode(ctx context.Context, exp *experi
 	// This is typically done by the application owner, not the controller
 	log.Info("All mode: experiment pods will be included in production Service via label selector",
 		"experiment", exp.Name)
-
-	return nil
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *ExperimentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&experimentalv1.Experiment{}).
-		Named("experiment").
+		Named(labelValueExperiment).
 		Complete(r)
 }

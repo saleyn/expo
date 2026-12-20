@@ -71,7 +71,7 @@ func TestCreateCmdValidation(t *testing.T) {
 		{
 			name: "split mode without host should error",
 			opts: &CreateOptions{
-				Traffic:        "split",
+				Traffic:        trafficSplit,
 				TrafficPercent: 10,
 				Host:           "",
 			},
@@ -89,7 +89,7 @@ func TestCreateCmdValidation(t *testing.T) {
 		{
 			name: "invalid workload type should error",
 			opts: &CreateOptions{
-				Traffic:  "none",
+				Traffic:  trafficNone,
 				Workload: "Invalid",
 			},
 			wantErr: true,
@@ -98,7 +98,7 @@ func TestCreateCmdValidation(t *testing.T) {
 		{
 			name: "valid split mode with host",
 			opts: &CreateOptions{
-				Traffic: "split",
+				Traffic: trafficSplit,
 				Host:    "api.example.com",
 			},
 			wantErr: false,
@@ -109,7 +109,7 @@ func TestCreateCmdValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			opts := tt.opts
 			if opts.Namespace == "" {
-				opts.Namespace = "default"
+				opts.Namespace = defaultNamespace
 			}
 			if opts.Workload == "" {
 				opts.Workload = "Deployment"
@@ -129,17 +129,17 @@ func TestCreateCmdValidation(t *testing.T) {
 
 func TestCreateOptions(t *testing.T) {
 	opts := &CreateOptions{
-		Namespace:      "production",
+		Namespace:      productionPool,
 		Workload:       "Deployment",
 		Replicas:       2,
-		Traffic:        "split",
+		Traffic:        trafficSplit,
 		TrafficPercent: 25,
 		Host:           "api.example.com",
 		TTL:            "7d",
 		Enabled:        true,
 	}
 
-	if opts.Namespace != "production" {
+	if opts.Namespace != productionPool {
 		t.Errorf("Expected namespace 'production', got '%s'", opts.Namespace)
 	}
 	if opts.Replicas != 2 {

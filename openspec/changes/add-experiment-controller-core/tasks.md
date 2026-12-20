@@ -123,7 +123,7 @@
 - [x] 10.6 Write unit tests for webhook signature verification, branch event
   parsing, and branch-to-experiment matching and verify tests cover valid and
   forged signatures
-- [ ] 10.7 Write integration test: simulate GitHub webhook for branch deletion,
+- [x] 10.7 Write integration test: simulate GitHub webhook for branch deletion,
   verify controller receives event and disables matching Experiment, verify
   cleanup occurs and verify end-to-end webhook flow works
 
@@ -181,11 +181,11 @@
   instructions for developers: (1) add experiment to experiments/ directory, (2)
   commit and push, (3) GitOps deploys, (4) validate pods and traffic, (5) adjust
   traffic or cleanup and verify guide is clear for first-time users
-- [ ] 14.7 Create example repo structure in `examples/experiment-repo/` showing:
+- [x] 14.7 Create example repo structure in `examples/experiment-repo/` showing:
   `experiments/config/defaults.yaml`, `experiments/checkout-v2.yaml`,
   `experiments/payment-retry.yaml`, and README explaining the structure and
   verify example repo is complete and well-documented
-- [ ] 14.8 Document team file ownership patterns: single file per team vs flat
+- [x] 14.8 Document team file ownership patterns: single file per team vs flat
   directory, git blame workflow, file-level RBAC considerations and verify
   documentation helps teams organize their experiments
 
@@ -202,15 +202,15 @@
 
 ## 16. Integration and Validation
 
-- [ ] 16.1 Run full test suite (`make test`) and verify all unit and integration
+- [x] 16.1 Run full test suite (`make test`) and verify all unit and integration
   tests pass with no flakes (run 3 times)
-- [ ] 16.2 Run controller locally against test cluster and create sample
+- [x] 16.2 Run controller locally against test cluster and create sample
   Experiment, verify pods are created, adjust traffic, verify traffic routing
   works, disable experiment, verify cleanup occurs
-- [ ] 16.3 End-to-end webhook test: create Experiment in cluster, trigger branch
+- [x] 16.3 End-to-end webhook test: create Experiment in cluster, trigger branch
   deletion webhook, verify experiment is auto-disabled and cleanup occurs and
   verify webhook integration end-to-end
-- [ ] 16.4 Verify no orphaned resources remain after multiple experiment
+- [x] 16.4 Verify no orphaned resources remain after multiple experiment
   create/update/delete cycles including webhook-triggered deletions
 
 ## 17. CLI Tool (`exp` Command)

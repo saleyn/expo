@@ -69,7 +69,7 @@ func (h *ExperimentHandler) HandlePullRequest(event *PullRequestEvent) error {
 	branch := event.PullRequest.Head.Ref
 
 	// Handle PR close/merge
-	if event.Action == "closed" {
+	if event.Action == actionClosed {
 		logger.Info("PR closed/merged, checking if should disable experiments")
 		// Look for experiments with disableOnMerge: true
 		return h.disableExperimentsOnMerge(context.Background(), branch)
@@ -156,8 +156,7 @@ func BranchMatches(branch string, pattern string) bool {
 	}
 
 	// Wildcard support: feature/* matches any feature branch
-	if strings.HasSuffix(pattern, "/*") {
-		prefix := strings.TrimSuffix(pattern, "/*")
+	if prefix, ok := strings.CutSuffix(pattern, "/*"); ok {
 		return strings.HasPrefix(branch, prefix+"/")
 	}
 

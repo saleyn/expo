@@ -116,6 +116,15 @@ lint-config: golangci-lint ## Verify golangci-lint linter configuration
 lint-copyright: ## Verify every Go source file has a copyright header
 	hack/check-copyright.sh
 
+# Run the lint tools with the Go version from go.mod, the same version CI uses.
+# The linter type-checks against the standard library of the toolchain it runs
+# under, so a local Go that is newer or older than go.mod produces false
+# typecheck errors. Setting GOTOOLCHAIN makes that version explicit.
+GO_MOD_VERSION := $(shell awk '/^go /{print $$2; exit}' go.mod)
+LINT_GOTOOLCHAIN ?= go$(GO_MOD_VERSION)
+
+lint lint-fmt lint-fix lint-config: export GOTOOLCHAIN = $(LINT_GOTOOLCHAIN)
+
 ##@ Build
 
 .PHONY: build

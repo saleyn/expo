@@ -17,7 +17,6 @@ limitations under the License.
 package cmd
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -33,8 +32,8 @@ type SetTrafficOptions struct {
 // NewSetTrafficCmd creates the set-traffic command
 func NewSetTrafficCmd() *cobra.Command {
 	opts := &SetTrafficOptions{
-		Namespace: "default",
-		Mode:      "split",
+		Namespace: defaultNamespace,
+		Mode:      trafficSplit,
 		Percent:   10,
 	}
 
@@ -54,7 +53,7 @@ Example:
   exp set-traffic auth-upgrade --mode all`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runSetTraffic(cmd.Context(), args[0], opts)
+			return runSetTraffic(args[0], opts)
 		},
 	}
 
@@ -65,12 +64,12 @@ Example:
 	return cmd
 }
 
-func runSetTraffic(ctx context.Context, name string, opts *SetTrafficOptions) error {
+func runSetTraffic(name string, opts *SetTrafficOptions) error {
 	// Validate mode
 	validModes := map[string]bool{
-		"none":  true,
-		"split": true,
-		"all":   true,
+		trafficNone:  true,
+		trafficSplit: true,
+		"all":        true,
 	}
 	if !validModes[opts.Mode] {
 		return fmt.Errorf("invalid traffic mode: %s (must be none, split, or all)", opts.Mode)
@@ -84,7 +83,7 @@ func runSetTraffic(ctx context.Context, name string, opts *SetTrafficOptions) er
 	fmt.Printf("Updating traffic for experiment: %s\n", name)
 	fmt.Printf("Namespace: %s\n", opts.Namespace)
 	fmt.Printf("Mode: %s\n", opts.Mode)
-	if opts.Mode == "split" {
+	if opts.Mode == trafficSplit {
 		fmt.Printf("Percent: %d%%\n", opts.Percent)
 	}
 	fmt.Printf("\n✓ Traffic routing updated\n")

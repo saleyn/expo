@@ -17,7 +17,6 @@ limitations under the License.
 package cmd
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"os"
@@ -35,7 +34,7 @@ type ListOptions struct {
 // NewListCmd creates the list command
 func NewListCmd() *cobra.Command {
 	opts := &ListOptions{
-		Namespace: "default",
+		Namespace: defaultNamespace,
 		Output:    "table",
 	}
 
@@ -52,7 +51,7 @@ Example:
   exp list -o json`,
 		Aliases: []string{"ls"},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runList(cmd.Context(), opts)
+			return runList(opts)
 		},
 	}
 
@@ -62,12 +61,12 @@ Example:
 	return cmd
 }
 
-func runList(ctx context.Context, opts *ListOptions) error {
+func runList(opts *ListOptions) error {
 	// In a real implementation, this would query the Kubernetes API
 	// For now, show a template of what the output would look like
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	defer w.Flush()
+	defer func() { _ = w.Flush() }()
 
 	switch opts.Output {
 	case "table":
@@ -80,13 +79,13 @@ func runList(ctx context.Context, opts *ListOptions) error {
 }
 
 func listTable(w io.Writer, namespace string) error {
-	fmt.Fprintf(w, "NAME\tSTATUS\tTRAFFIC\tPODS\tTTL\tAGE\n")
-	fmt.Fprintf(w, "----\t------\t-------\t----\t---\t---\n")
+	_, _ = fmt.Fprintf(w, "NAME\tSTATUS\tTRAFFIC\tPODS\tTTL\tAGE\n")
+	_, _ = fmt.Fprintf(w, "----\t------\t-------\t----\t---\t---\n")
 
 	// Example output (would be replaced with real data)
-	fmt.Fprintf(w, "checkout-v2\tRunning\tnone\t2/2\t5d\t2d\n")
-	fmt.Fprintf(w, "payment-retry\tRunning\tsplit(10%%)\t3/3\t10d\t5d\n")
-	fmt.Fprintf(w, "auth-upgrade\tRunning\tall\t1/1\t3d\t1d\n")
+	_, _ = fmt.Fprintf(w, "checkout-v2\tRunning\tnone\t2/2\t5d\t2d\n")
+	_, _ = fmt.Fprintf(w, "payment-retry\tRunning\tsplit(10%%)\t3/3\t10d\t5d\n")
+	_, _ = fmt.Fprintf(w, "auth-upgrade\tRunning\tall\t1/1\t3d\t1d\n")
 
 	return nil
 }

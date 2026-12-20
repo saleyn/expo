@@ -1,0 +1,43 @@
+# Auth Team - OAuth2 Integration Experiment
+#
+# Testing new OAuth2 provider integration
+# Isolated from production traffic for safety
+#
+# Team: auth-team@company.com
+# Status: Development/validation
+# Created: 2026-12-20
+# Expires: 2026-12-23 (3 days)
+
+apiVersion: expo.k8s.io/v1
+kind: Experiment
+metadata:
+  name: oauth2-integration
+  namespace: production
+  labels:
+    team: auth
+    component: authentication
+    phase: development
+  annotations:
+    owner: "auth-team@company.com"
+    description: "OAuth2 provider integration testing"
+
+spec:
+  branch: feature/oauth2-providers
+  workloadType: Deployment
+  replicas: 1
+
+  # Isolated traffic - no production users
+  traffic: none
+
+  ttl: 3d
+
+  config:
+    AUTH_PROVIDER: oauth2
+    OAUTH2_PROVIDER_ID: "my-provider"
+    OAUTH2_DISCOVERY_URL: "https://auth.example.com/.well-known/openid-configuration"
+    LOG_LEVEL: debug
+    CORS_ENABLED: "true"
+    SESSION_TIMEOUT: "3600"
+
+  enabled: true
+  disableOnMerge: true

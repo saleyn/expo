@@ -30,7 +30,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/saleyn/experiment-k8s-controller/test/utils"
+	"github.com/saleyn/expo/test/utils"
 )
 
 // namespace where the project is deployed in

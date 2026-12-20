@@ -126,7 +126,7 @@ func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to read body", http.StatusBadRequest)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	// Get event type
 	eventType := r.Header.Get("X-GitHub-Event")
@@ -171,7 +171,7 @@ func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusOK)
-	fmt.Fprint(w, "OK")
+	_, _ = fmt.Fprint(w, "OK")
 }
 
 // handleGitLab processes GitLab webhook events
@@ -189,7 +189,7 @@ func (s *Server) handleGitLab(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to read body", http.StatusBadRequest)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	eventType := r.Header.Get("X-GitLab-Event")
 	logger = logger.WithValues("eventType", eventType)
@@ -218,7 +218,7 @@ func (s *Server) handleGitLab(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusOK)
-	fmt.Fprint(w, "OK")
+	_, _ = fmt.Fprint(w, "OK")
 }
 
 // handleGitea processes Gitea webhook events
@@ -236,7 +236,7 @@ func (s *Server) handleGitea(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to read body", http.StatusBadRequest)
 		return
 	}
-	defer r.Body.Close()
+	defer func() { _ = r.Body.Close() }()
 
 	eventType := r.Header.Get("X-Gitea-Event")
 	logger = logger.WithValues("eventType", eventType)
@@ -265,13 +265,13 @@ func (s *Server) handleGitea(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusOK)
-	fmt.Fprint(w, "OK")
+	_, _ = fmt.Fprint(w, "OK")
 }
 
 // handleHealth handles health check requests
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
-	fmt.Fprint(w, "OK")
+	_, _ = fmt.Fprint(w, "OK")
 }
 
 // VerifySignature verifies webhook signature
@@ -287,8 +287,8 @@ func VerifySignature(payload []byte, signature string, secret string) bool {
 // BranchFromRef converts git ref to branch name
 // e.g., "refs/heads/feature/checkout-v2" -> "feature/checkout-v2"
 func BranchFromRef(ref string) string {
-	if strings.HasPrefix(ref, "refs/heads/") {
-		return strings.TrimPrefix(ref, "refs/heads/")
+	if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+		return branch
 	}
 	return ref
 }

@@ -17,7 +17,6 @@ limitations under the License.
 package cmd
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -32,7 +31,7 @@ type DisableOptions struct {
 // NewDisableCmd creates the disable command
 func NewDisableCmd() *cobra.Command {
 	opts := &DisableOptions{
-		Namespace: "default",
+		Namespace: defaultNamespace,
 	}
 
 	cmd := &cobra.Command{
@@ -55,7 +54,7 @@ Example:
 		Aliases: []string{"stop", "cleanup"},
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runDisable(cmd.Context(), args[0], opts)
+			return runDisable(args[0], opts)
 		},
 	}
 
@@ -65,7 +64,7 @@ Example:
 	return cmd
 }
 
-func runDisable(ctx context.Context, name string, opts *DisableOptions) error {
+func runDisable(name string, opts *DisableOptions) error {
 	if !opts.Force {
 		fmt.Printf("This will disable experiment: %s\n", name)
 		fmt.Printf("Namespace: %s\n\n", opts.Namespace)
@@ -77,7 +76,7 @@ func runDisable(ctx context.Context, name string, opts *DisableOptions) error {
 		fmt.Printf("Continue? (yes/no): ")
 
 		var response string
-		fmt.Scanln(&response)
+		_, _ = fmt.Scanln(&response)
 		if response != "yes" && response != "y" {
 			fmt.Println("Cancelled")
 			return nil

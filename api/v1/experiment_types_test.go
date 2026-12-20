@@ -33,10 +33,10 @@ func TestExperimentValidation(t *testing.T) {
 			exp: &Experiment{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test-exp",
-					Namespace: "default",
+					Namespace: defaultNamespace,
 				},
 				Spec: ExperimentSpec{
-					Branch:       "feature/test",
+					Branch:       testBranch,
 					WorkloadType: WorkloadTypeDeployment,
 				},
 			},
@@ -47,22 +47,22 @@ func TestExperimentValidation(t *testing.T) {
 			exp: &Experiment{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test-exp-full",
-					Namespace: "default",
+					Namespace: defaultNamespace,
 				},
 				Spec: ExperimentSpec{
-					Branch:         "feature/test",
+					Branch:         testBranch,
 					WorkloadType:   WorkloadTypeStatefulSet,
-					Image:          stringPtr("ghcr.io/org/app:test"),
-					Replicas:       int32Ptr(2),
+					Image:          new("ghcr.io/org/app:test"),
+					Replicas:       new(int32(2)),
 					Traffic:        TrafficModeSplit,
-					TrafficPercent: int32Ptr(15),
+					TrafficPercent: new(int32(15)),
 					Config: map[string]string{
 						"FEATURE_FLAG": "true",
 					},
-					Enabled:        boolPtr(true),
-					TTL:            stringPtr("7d"),
+					Enabled:        new(true),
+					TTL:            new("7d"),
 					TargetClusters: []string{"staging-eu"},
-					Host:           stringPtr("api.staging.example.com"),
+					Host:           new("api.staging.example.com"),
 				},
 			},
 			wantErr: false,
@@ -72,10 +72,10 @@ func TestExperimentValidation(t *testing.T) {
 			exp: &Experiment{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test-exp-none",
-					Namespace: "default",
+					Namespace: defaultNamespace,
 				},
 				Spec: ExperimentSpec{
-					Branch:       "feature/test",
+					Branch:       testBranch,
 					WorkloadType: WorkloadTypeDeployment,
 					Traffic:      TrafficModeNone,
 				},
@@ -87,10 +87,10 @@ func TestExperimentValidation(t *testing.T) {
 			exp: &Experiment{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test-exp-all",
-					Namespace: "default",
+					Namespace: defaultNamespace,
 				},
 				Spec: ExperimentSpec{
-					Branch:       "feature/test",
+					Branch:       testBranch,
 					WorkloadType: WorkloadTypeDeployment,
 					Traffic:      TrafficModeAll,
 				},
@@ -102,10 +102,10 @@ func TestExperimentValidation(t *testing.T) {
 			exp: &Experiment{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test-exp-baseline",
-					Namespace: "default",
+					Namespace: defaultNamespace,
 				},
 				Spec: ExperimentSpec{
-					Branch:       "feature/test",
+					Branch:       testBranch,
 					WorkloadType: WorkloadTypeDeployment,
 					BaselineSelector: map[string]string{
 						"app": "my-app",
@@ -128,17 +128,4 @@ func TestExperimentValidation(t *testing.T) {
 			}
 		})
 	}
-}
-
-// Helper functions
-func stringPtr(s string) *string {
-	return &s
-}
-
-func int32Ptr(i int32) *int32 {
-	return &i
-}
-
-func boolPtr(b bool) *bool {
-	return &b
 }

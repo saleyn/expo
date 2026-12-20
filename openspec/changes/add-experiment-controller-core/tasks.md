@@ -31,7 +31,7 @@
 - [x] 3.3 Implement StatefulSet reconciliation: create/update StatefulSet named
   `experiment-<name>` with ordinal pod naming and verify reconciliation test
   creates StatefulSet correctly
-- [ ] 3.4 Implement pod template derivation from `baselineSelector`: query
+- [x] 3.4 Implement pod template derivation from `baselineSelector`: query
   production pods, copy template spec to experiment workload, and verify
   integration test shows experiment inherits production template
 
@@ -43,7 +43,7 @@
 - [x] 4.2 Implement ConfigMap mounting to experiment pods as environment
   variables or volumes and verify integration test shows experiment pod has
   correct environment
-- [ ] 4.3 Document configuration override patterns (replace vs merge with
+- [x] 4.3 Document configuration override patterns (replace vs merge with
   production config) in design comments and verify documentation is clear
 
 ## 5. Traffic Routing: `none` Mode (Default)
@@ -66,7 +66,7 @@
 - [x] 6.3 Implement conflict detection: when creating `split` mode experiment,
   check if another experiment already has canary on the same host, and reject
   with status.Failed if conflict exists
-- [ ] 6.4 Write integration test for canary traffic routing with two services
+- [x] 6.4 Write integration test for canary traffic routing with two services
   and verify traffic is split by percentage and can be adjusted live
 
 ## 7. Traffic Routing: `all` Mode (Shared Pool)
@@ -74,7 +74,7 @@
 - [x] 7.1 Implement `traffic: all` logic: modify production Service selector to
   include experiment pods (add experiment pod IPs to endpoints dynamically) and
   verify experiment pods appear in production Service endpoint list
-- [ ] 7.2 Write integration test verifying traffic load-balancing across
+- [x] 7.2 Write integration test verifying traffic load-balancing across
   production and experiment pods and verify traffic is split proportionally
 
 ## 8. TTL and Automatic Cleanup
@@ -94,7 +94,7 @@
   variable or ConfigMap, skip reconciliation if Experiment.spec.targetClusters
   does not include current cluster and verify controller does not create
   resources on non-target clusters
-- [ ] 9.2 Implement cluster name validation: add CI check to validate all
+- [x] 9.2 Implement cluster name validation: add CI check to validate all
   cluster names in test Experiment specs against known list and verify check
   catches typos
 - [x] 9.3 Implement comprehensive error reporting: on reconciliation failure
@@ -155,9 +155,9 @@
   permissions (get, list, watch Experiments; get, list,
   watch/create/update/patch Deployments, StatefulSets, Services, Ingresses,
   ConfigMaps) and verify RBAC manifest is generated
-- [ ] 13.2 Add webhook RBAC: allow controller to listen on webhook port and
+- [x] 13.2 Add webhook RBAC: allow controller to listen on webhook port and
   handle external requests and verify webhook has minimal required permissions
-- [ ] 13.3 Test controller with minimal RBAC permissions and verify controller
+- [x] 13.3 Test controller with minimal RBAC permissions and verify controller
   functions correctly with least-privilege permissions
 
 ## 14. Documentation and Examples
@@ -239,23 +239,23 @@
 
 ## 18. CI/CD Workflow - k3d Integration Tests
 
-- [ ] 18.1 Create GitHub Actions workflow for unit tests: set up Go, run `make
+- [x] 18.1 Create GitHub Actions workflow for unit tests: set up Go, run `make
   test-unit`, upload coverage reports and verify all unit tests pass in CI
-- [ ] 18.2 Create build job: use podman to build controller image, tag with
+- [x] 18.2 Create build job: use podman to build controller image, tag with
   commit SHA, save as artifact for integration tests and verify image builds
   successfully
-- [ ] 18.3 Create k3d integration test job: install k3d with podman runtime,
+- [x] 18.3 Create k3d integration test job: install k3d with podman runtime,
   create cluster, deploy controller, run integration tests and verify tests
   pass in CI environment
-- [ ] 18.4 Create e2e test job: separate k3d cluster for end-to-end scenarios,
+- [x] 18.4 Create e2e test job: separate k3d cluster for end-to-end scenarios,
   deploy controller, run full workflows and verify e2e tests pass
-- [ ] 18.5 Create code quality job: run gofmt, go vet, golangci-lint and verify
+- [x] 18.5 Create code quality job: run gofmt, go vet, golangci-lint and verify
   code meets quality standards
-- [ ] 18.6 Create manifest verification job: regenerate manifests with `make
+- [x] 18.6 Create manifest verification job: regenerate manifests with `make
   manifests`, verify no uncommitted changes and validate CRD schema
-- [ ] 18.7 Create final status check job: aggregate all job results,
+- [x] 18.7 Create final status check job: aggregate all job results,
   block merges on failure and report comprehensive test results
-- [ ] 18.8 Document CI workflow in test/README.md: explain GitHub Actions
+- [x] 18.8 Document CI workflow in test/README.md: explain GitHub Actions
   setup, how to interpret test results, debugging failed CI runs and what to
   do when tests fail locally vs in CI
 

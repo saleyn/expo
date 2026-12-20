@@ -97,12 +97,18 @@ func (h *ExperimentHandler) disableExperimentsForBranch(ctx context.Context, bra
 
 			// Set enabled to false
 			enabled := false
-			exp.Spec.Enabled = &enabled
-			exp.Status.Phase = experimentalv1.PhaseDisabled
-			exp.Status.Message = fmt.Sprintf("Auto-disabled: branch '%s' was deleted", branch)
+			experiments.Items[i].Spec.Enabled = &enabled
 
 			if err := h.client.Update(ctx, &experiments.Items[i]); err != nil {
 				logger.Error(err, "Failed to disable experiment", "experiment", exp.Name)
+				continue
+			}
+
+			// Update status
+			experiments.Items[i].Status.Phase = experimentalv1.PhaseDisabled
+			experiments.Items[i].Status.Message = fmt.Sprintf("Auto-disabled: branch '%s' was deleted", branch)
+			if err := h.client.Status().Update(ctx, &experiments.Items[i]); err != nil {
+				logger.Error(err, "Failed to update status after disabling experiment", "experiment", exp.Name)
 				continue
 			}
 
@@ -131,12 +137,18 @@ func (h *ExperimentHandler) disableExperimentsOnMerge(ctx context.Context, branc
 			logger.Info("Disabling experiment on merge", "experiment", exp.Name, "namespace", exp.Namespace)
 
 			enabled := false
-			exp.Spec.Enabled = &enabled
-			exp.Status.Phase = experimentalv1.PhaseDisabled
-			exp.Status.Message = fmt.Sprintf("Auto-disabled: branch '%s' was merged", branch)
+			experiments.Items[i].Spec.Enabled = &enabled
 
 			if err := h.client.Update(ctx, &experiments.Items[i]); err != nil {
 				logger.Error(err, "Failed to disable experiment", "experiment", exp.Name)
+				continue
+			}
+
+			// Update status
+			experiments.Items[i].Status.Phase = experimentalv1.PhaseDisabled
+			experiments.Items[i].Status.Message = fmt.Sprintf("Auto-disabled: branch '%s' was merged", branch)
+			if err := h.client.Status().Update(ctx, &experiments.Items[i]); err != nil {
+				logger.Error(err, "Failed to update status after disabling experiment", "experiment", exp.Name)
 				continue
 			}
 

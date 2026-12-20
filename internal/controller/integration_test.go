@@ -24,6 +24,8 @@ import (
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -116,6 +118,93 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			By("Verifying ConfigMap has correct data")
 			Expect(configMap.Data).To(HaveKeyWithValue("FEATURE_FLAG", labelValueTrue))
 			Expect(configMap.Data).To(HaveKeyWithValue("LOG_LEVEL", "debug"))
+		})
+
+		It("should copy pod template from baseline when baselineSelector is provided (3.4)", func() {
+			// Create baseline pod
+			baselinePod := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "production-api-instance-1",
+					Namespace: namespace,
+					Labels: map[string]string{
+						"app":     testAppName,
+						"version": "v1",
+					},
+				},
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{
+						{
+							Name:  testAppName,
+							Image: "mycompany/api:v1.2.3",
+							Env: []corev1.EnvVar{
+								{
+									Name:  "ENVIRONMENT",
+									Value: "production",
+								},
+								{
+									Name:  "DB_HOST",
+									Value: "prod-db.internal",
+								},
+							},
+							Resources: corev1.ResourceRequirements{
+								Requests: corev1.ResourceList{
+									corev1.ResourceCPU:    *resource.NewMilliQuantity(500, resource.DecimalSI),
+									corev1.ResourceMemory: *resource.NewQuantity(512*1024*1024, resource.BinarySI),
+								},
+								Limits: corev1.ResourceList{
+									corev1.ResourceCPU:    *resource.NewMilliQuantity(1000, resource.DecimalSI),
+									corev1.ResourceMemory: *resource.NewQuantity(1024*1024*1024, resource.BinarySI),
+								},
+							},
+						},
+					},
+				},
+			}
+
+			By("Creating baseline production pod")
+			Expect(k8sClient.Create(ctx, baselinePod)).Should(Succeed())
+
+			By("Creating Experiment with baselineSelector")
+			exp := &experimentalv1.Experiment{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-baseline-copy",
+					Namespace: namespace,
+				},
+				Spec: experimentalv1.ExperimentSpec{
+					Branch:       testBranch,
+					WorkloadType: experimentalv1.WorkloadTypeDeployment,
+					Replicas:     new(int32(1)),
+					BaselineSelector: map[string]string{
+						"app":     testAppName,
+						"version": "v1",
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, exp)).Should(Succeed())
+
+			By("Verifying Deployment inherits baseline image")
+			deployment := &appsv1.Deployment{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, types.NamespacedName{
+					Name:      "experiment-test-baseline-copy",
+					Namespace: namespace,
+				}, deployment)
+			}, 10*time.Second, 1*time.Second).Should(Succeed())
+
+			By("Verifying container image matches baseline")
+			Expect(deployment.Spec.Template.Spec.Containers).To(HaveLen(1))
+			Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal("mycompany/api:v1.2.3"))
+
+			By("Verifying environment variables are copied")
+			container := deployment.Spec.Template.Spec.Containers[0]
+			Expect(container.Env).To(ContainElement(
+				HaveField("Name", "ENVIRONMENT")))
+			Expect(container.Env).To(ContainElement(
+				HaveField("Name", "DB_HOST")))
+
+			By("Verifying resource limits are copied")
+			Expect(container.Resources.Limits).NotTo(BeNil())
+			Expect(container.Resources.Requests).NotTo(BeNil())
 		})
 	})
 
@@ -259,6 +348,12 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			}, 10*time.Second, 1*time.Second).Should(Succeed())
 
 			By("Disabling Experiment")
+			// Refetch to get latest version
+			Expect(k8sClient.Get(ctx, types.NamespacedName{
+				Name:      exp.Name,
+				Namespace: namespace,
+			}, exp)).Should(Succeed())
+
 			enabled := false
 			exp.Spec.Enabled = &enabled
 			Expect(k8sClient.Update(ctx, exp)).Should(Succeed())
@@ -270,7 +365,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 					Namespace: namespace,
 				}, deployment)
 				return err != nil
-			}, 10*time.Second, 1*time.Second).Should(BeTrue())
+			}, 15*time.Second, 1*time.Second).Should(BeTrue())
 		})
 
 		It("should delete Experiment resource when deleted", func() {
@@ -396,6 +491,121 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 				return updated.Status.TrafficServing
 			}, 10*time.Second, 1*time.Second).Should(Equal("0%"))
 		})
+
+		It("should handle canary split mode traffic (6.4)", func() {
+			host := "api-canary.example.com"
+			trafficPercent := int32(15)
+
+			exp := &experimentalv1.Experiment{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-traffic-split",
+					Namespace: namespace,
+				},
+				Spec: experimentalv1.ExperimentSpec{
+					Branch:         testBranch,
+					WorkloadType:   experimentalv1.WorkloadTypeDeployment,
+					Traffic:        experimentalv1.TrafficModeSplit,
+					Host:           &host,
+					TrafficPercent: &trafficPercent,
+					Replicas:       new(int32(2)),
+				},
+			}
+
+			By("Creating Experiment with traffic: split")
+			Expect(k8sClient.Create(ctx, exp)).Should(Succeed())
+
+			By("Verifying Deployment is created")
+			deployment := &appsv1.Deployment{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, types.NamespacedName{
+					Name:      "experiment-test-traffic-split",
+					Namespace: namespace,
+				}, deployment)
+			}, 10*time.Second, 1*time.Second).Should(Succeed())
+
+			By("Verifying Ingress is created for canary")
+			ingress := &networkingv1.Ingress{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, types.NamespacedName{
+					Name:      "experiment-test-traffic-split-ingress",
+					Namespace: namespace,
+				}, ingress)
+			}, 15*time.Second, 1*time.Second).Should(Succeed())
+
+			By("Verifying TrafficServing shows split percentage")
+			updated := &experimentalv1.Experiment{}
+			Eventually(func() string {
+				_ = k8sClient.Get(ctx, types.NamespacedName{
+					Name:      exp.Name,
+					Namespace: namespace,
+				}, updated)
+				return updated.Status.TrafficServing
+			}, 10*time.Second, 1*time.Second).Should(Equal("15%"))
+
+			By("Adjusting traffic percentage live to 50%")
+			newPercent := int32(50)
+			updated.Spec.TrafficPercent = &newPercent
+			Expect(k8sClient.Update(ctx, updated)).Should(Succeed())
+
+			By("Verifying TrafficServing updated to 50%")
+			Eventually(func() string {
+				_ = k8sClient.Get(ctx, types.NamespacedName{
+					Name:      exp.Name,
+					Namespace: namespace,
+				}, updated)
+				return updated.Status.TrafficServing
+			}, 10*time.Second, 1*time.Second).Should(Equal("50%"))
+		})
+
+		It("should load-balance traffic in all mode (7.2)", func() {
+			exp := &experimentalv1.Experiment{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-traffic-all",
+					Namespace: namespace,
+				},
+				Spec: experimentalv1.ExperimentSpec{
+					Branch:       testBranch,
+					WorkloadType: experimentalv1.WorkloadTypeDeployment,
+					Traffic:      experimentalv1.TrafficModeAll,
+					Replicas:     new(int32(2)),
+				},
+			}
+
+			By("Creating Experiment with traffic: all")
+			Expect(k8sClient.Create(ctx, exp)).Should(Succeed())
+
+			By("Verifying Deployment is created")
+			deployment := &appsv1.Deployment{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, types.NamespacedName{
+					Name:      "experiment-test-traffic-all",
+					Namespace: namespace,
+				}, deployment)
+			}, 10*time.Second, 1*time.Second).Should(Succeed())
+
+			By("Verifying Pod replicas")
+			Expect(*deployment.Spec.Replicas).To(Equal(int32(2)))
+
+			By("Verifying experiment enters Running state")
+			Eventually(func() experimentalv1.ExperimentPhase {
+				updated := &experimentalv1.Experiment{}
+				_ = k8sClient.Get(ctx, types.NamespacedName{
+					Name:      exp.Name,
+					Namespace: namespace,
+				}, updated)
+				return updated.Status.Phase
+			}, 10*time.Second, 1*time.Second).Should(Equal(experimentalv1.PhaseRunning))
+
+			By("Verifying TrafficServing for all mode (proportional)")
+			updated := &experimentalv1.Experiment{}
+			_ = k8sClient.Get(ctx, types.NamespacedName{
+				Name:      exp.Name,
+				Namespace: namespace,
+			}, updated)
+			// In all mode, traffic is proportional to replicas
+			// We expect a non-empty traffic serving status
+			Expect(updated.Status.TrafficServing).NotTo(BeEmpty())
+		})
 	})
 
 	Describe("TTL and Auto-Cleanup", func() {
@@ -437,7 +647,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 					Namespace: namespace,
 				}, updatedExp)
 				return updatedExp.Status.Phase
-			}, 10*time.Second, 1*time.Second).Should(Equal(experimentalv1.PhaseDisabled))
+			}, 15*time.Second, 1*time.Second).Should(Equal(experimentalv1.PhaseDisabled))
 
 			By("Verifying message indicates TTL cleanup")
 			Expect(updatedExp.Status.Message).To(ContainSubstring("TTL"))

@@ -95,8 +95,12 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		exp.Status.ObservedGeneration = exp.Generation
 		setCondition(&exp.Status, "Reconciling", metav1.ConditionTrue, "Starting", "Experiment reconciliation started")
 		if err := r.Status().Update(ctx, exp); err != nil {
-			log.Error(err, "Failed to update Experiment status to Pending")
-			return ctrl.Result{}, err
+			if !apierrors.IsConflict(err) {
+				log.Error(err, "Failed to update Experiment status to Pending")
+				return ctrl.Result{}, err
+			}
+			// Conflict is OK - object was modified, will retry on next reconciliation
+			return ctrl.Result{Requeue: true}, nil
 		}
 	}
 
@@ -189,6 +193,10 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	exp.Status.ObservedGeneration = exp.Generation
 	setCondition(&exp.Status, "Reconciling", metav1.ConditionFalse, "Complete", "Experiment reconciliation complete")
 	if err := r.Status().Update(ctx, exp); err != nil {
+		if apierrors.IsConflict(err) {
+			log.V(1).Info("Conflict updating status, will retry", "experiment", exp.Name)
+			return ctrl.Result{Requeue: true}, nil
+		}
 		log.Error(err, "Failed to update Experiment status to Running")
 		return ctrl.Result{}, err
 	}
@@ -398,6 +406,31 @@ func (r *ExperimentReconciler) reconcileWorkload(ctx context.Context, exp *exper
 	}
 }
 
+// getPodTemplateFromBaseline queries production pods matching baselineSelector and returns template spec
+func (r *ExperimentReconciler) getPodTemplateFromBaseline(ctx context.Context, exp *experimentalv1.Experiment) (*corev1.PodSpec, error) {
+	if len(exp.Spec.BaselineSelector) == 0 {
+		return nil, nil
+	}
+
+	log := logf.FromContext(ctx)
+	selector := client.MatchingLabels(exp.Spec.BaselineSelector)
+	pods := &corev1.PodList{}
+
+	if err := r.List(ctx, pods, selector, client.InNamespace(exp.Namespace)); err != nil {
+		return nil, fmt.Errorf("failed to query baseline pods: %w", err)
+	}
+
+	if len(pods.Items) == 0 {
+		return nil, fmt.Errorf("no baseline pods found matching selector %v", exp.Spec.BaselineSelector)
+	}
+
+	baselinePod := &pods.Items[0]
+	log.Info("Using baseline pod template", "pod", baselinePod.Name, "selector", exp.Spec.BaselineSelector)
+
+	podSpec := baselinePod.Spec.DeepCopy()
+	return podSpec, nil
+}
+
 // reconcileDeployment creates or updates the experiment Deployment
 func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *experimentalv1.Experiment) error {
 	log := logf.FromContext(ctx)
@@ -420,6 +453,34 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 		experimentNameLabelKey: exp.Name,
 	}
 
+	// Get baseline pod template if specified
+	var podSpec corev1.PodSpec
+	baselinePodSpec, err := r.getPodTemplateFromBaseline(ctx, exp)
+	if err != nil {
+		log.Error(err, "Failed to get baseline pod template")
+		return err
+	}
+
+	if baselinePodSpec != nil {
+		podSpec = *baselinePodSpec
+		log.Info("Using baseline pod template for deployment", "deployment", deploymentName)
+	} else {
+		podSpec = corev1.PodSpec{
+			Containers: []corev1.Container{
+				{
+					Name:  labelValueExperiment,
+					Image: *image,
+					Ports: []corev1.ContainerPort{
+						{
+							Name:          "http",
+							ContainerPort: 8080,
+						},
+					},
+				},
+			},
+		}
+	}
+
 	deployment := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      deploymentName,
@@ -437,20 +498,7 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 				ObjectMeta: metav1.ObjectMeta{
 					Labels: labels,
 				},
-				Spec: corev1.PodSpec{
-					Containers: []corev1.Container{
-						{
-							Name:  labelValueExperiment,
-							Image: *image,
-							Ports: []corev1.ContainerPort{
-								{
-									Name:          "http",
-									ContainerPort: 8080,
-								},
-							},
-						},
-					},
-				},
+				Spec: podSpec,
 			},
 		},
 	}
@@ -518,6 +566,34 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 		experimentNameLabelKey: exp.Name,
 	}
 
+	// Get baseline pod template if specified
+	var podSpec corev1.PodSpec
+	baselinePodSpec, err := r.getPodTemplateFromBaseline(ctx, exp)
+	if err != nil {
+		log.Error(err, "Failed to get baseline pod template")
+		return err
+	}
+
+	if baselinePodSpec != nil {
+		podSpec = *baselinePodSpec
+		log.Info("Using baseline pod template for statefulset", "statefulset", statefulSetName)
+	} else {
+		podSpec = corev1.PodSpec{
+			Containers: []corev1.Container{
+				{
+					Name:  labelValueExperiment,
+					Image: *image,
+					Ports: []corev1.ContainerPort{
+						{
+							Name:          "http",
+							ContainerPort: 8080,
+						},
+					},
+				},
+			},
+		}
+	}
+
 	statefulSet := &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      statefulSetName,
@@ -536,20 +612,7 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 				ObjectMeta: metav1.ObjectMeta{
 					Labels: labels,
 				},
-				Spec: corev1.PodSpec{
-					Containers: []corev1.Container{
-						{
-							Name:  labelValueExperiment,
-							Image: *image,
-							Ports: []corev1.ContainerPort{
-								{
-									Name:          "http",
-									ContainerPort: 8080,
-								},
-							},
-						},
-					},
-				},
+				Spec: podSpec,
 			},
 		},
 	}

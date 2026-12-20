@@ -1,0 +1,2 @@
+# The following annotation indicates the CRD needs CA injection
+# +kubebuilder:scaffold:crdCainjection

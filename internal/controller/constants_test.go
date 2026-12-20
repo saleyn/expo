@@ -19,4 +19,5 @@ const (
 	testBranch        = "feature/test"
 	testImageRepo     = "mycompany/api"
 	pullRequestClosed = "closed"
+	testAppName       = "api"
 )

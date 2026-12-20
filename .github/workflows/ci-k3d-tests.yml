@@ -292,6 +292,18 @@ jobs:
             exit 1
           fi
 
+  validate-clusters:
+    name: Validate Cluster Names
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Validate cluster names in YAML files
+        run: |
+          chmod +x ./test/validate-cluster-names.sh
+          ./test/validate-cluster-names.sh
+
   all-checks:
     name: All Checks Passed
     runs-on: ubuntu-latest
@@ -299,6 +311,7 @@ jobs:
       - unit-tests
       - lint
       - manifests
+      - validate-clusters
       - integration-tests
       - e2e-tests
     if: always()
@@ -308,6 +321,7 @@ jobs:
           if [ "${{ needs.unit-tests.result }}" = "failure" ] || \
              [ "${{ needs.lint.result }}" = "failure" ] || \
              [ "${{ needs.manifests.result }}" = "failure" ] || \
+             [ "${{ needs.validate-clusters.result }}" = "failure" ] || \
              [ "${{ needs.integration-tests.result }}" = "failure" ] || \
              [ "${{ needs.e2e-tests.result }}" = "failure" ]; then
             echo "One or more checks failed"

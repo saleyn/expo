@@ -120,3 +120,47 @@ spec:
           optional: true
       serviceAccountName: expo-controller-manager
       terminationGracePeriodSeconds: 10
+---
+# Webhook-specific RBAC: allow reading webhook secrets and cluster config
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: expo-webhook-role
+  namespace: expo-system
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  resourceNames:
+  - webhook-server-cert
+  - github-webhook-secret
+  - gitlab-webhook-secret
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  resourceNames:
+  - cluster-info
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: expo-webhook-role-binding
+  namespace: expo-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: expo-webhook-role
+subjects:
+- kind: ServiceAccount
+  name: expo-controller-manager
+  namespace: expo-system

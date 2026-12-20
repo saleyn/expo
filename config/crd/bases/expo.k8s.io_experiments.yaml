@@ -11,6 +11,8 @@ spec:
     kind: Experiment
     listKind: ExperimentList
     plural: experiments
+    shortNames:
+    - exp
     singular: experiment
   scope: Namespaced
   versions:

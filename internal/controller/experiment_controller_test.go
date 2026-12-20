@@ -54,7 +54,11 @@ var _ = Describe("Experiment Controller", func() {
 						Name:      resourceName,
 						Namespace: resourceNamespace,
 					},
-					// TODO(user): Specify other spec details if needed.
+					Spec: experimentalv1.ExperimentSpec{
+						Branch:       "feature/test",
+						WorkloadType: experimentalv1.WorkloadTypeDeployment,
+						Traffic:      experimentalv1.TrafficModeNone,
+					},
 				}
 				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 			}

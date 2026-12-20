@@ -1,0 +1,386 @@
+# Expo CLI Tool (`exp`)
+
+The `exp` command-line tool provides an easy way to manage experiments without writing YAML or using `kubectl` directly.
+
+## Installation
+
+Build the CLI:
+```bash
+go build -o /usr/local/bin/exp ./cmd/exp/main.go
+```
+
+Verify installation:
+```bash
+exp --version
+exp --help
+```
+
+## Usage
+
+### Create Experiment
+
+Create a new experiment for a feature branch:
+
+```bash
+exp create <branch> [flags]
+```
+
+**Examples:**
+
+```bash
+# Basic isolated experiment (no user traffic)
+exp create feature/checkout-v2
+
+# Experiment with custom replicas
+exp create feature/payment-retry -r 3
+
+# Canary experiment with 10% traffic split
+exp create feature/auth-upgrade --traffic split --percent 10 --host api.example.com
+
+# Experiment with TTL and custom namespace
+exp create feature/db-opt --ttl 7d -n production
+
+# StatefulSet experiment
+exp create feature/cache-service -w StatefulSet -r 2 --traffic all
+```
+
+**Flags:**
+
+- `-n, --namespace string` - Kubernetes namespace (default: "default")
+- `-w, --workload string` - Workload type: Deployment or StatefulSet (default: "Deployment")
+- `-r, --replicas int32` - Number of pod replicas (default: 1)
+- `--traffic string` - Traffic mode: none, split, or all (default: "none")
+- `--percent int32` - Traffic percentage for split mode (0-100, default: 10)
+- `--host string` - Hostname for canary ingress (required for split mode)
+- `--ttl string` - Time-to-live for auto-cleanup (e.g., "7d", "48h")
+- `--enabled` - Start experiment enabled (default: true)
+
+**Traffic Modes:**
+
+| Mode | Use Case | Description |
+|------|----------|-------------|
+| `none` | Safe testing | Zero user traffic, no production impact |
+| `split` | Canary rollout | Weighted routing via NGINX Ingress |
+| `all` | Load balancing | Experiment joins production pool |
+
+**Branch to Experiment Name Conversion:**
+
+```
+feature/checkout-v2        → checkout-v2
+bugfix/auth-token-leak     → auth-token-leak
+fix/db-connection          → db-connection
+```
+
+### List Experiments
+
+Show all experiments in a namespace:
+
+```bash
+exp list [flags]
+```
+
+**Examples:**
+
+```bash
+# List in default namespace
+exp list
+
+# List in production namespace
+exp list -n production
+
+# Output as JSON
+exp list -o json
+```
+
+**Output Format:**
+
+```
+NAME                STATUS   TRAFFIC       PODS  TTL   AGE
+----                ------   -------       ----  ---   ---
+checkout-v2         Running  none          2/2   5d    2d
+payment-retry       Running  split(10%)    3/3   10d   5d
+auth-upgrade        Running  all           1/1   3d    1d
+```
+
+**Flags:**
+
+- `-n, --namespace string` - Kubernetes namespace (default: "default")
+- `-o, --output string` - Output format: table or json (default: "table")
+
+### Get Experiment
+
+Display detailed information about an experiment:
+
+```bash
+exp get <name> [flags]
+```
+
+**Examples:**
+
+```bash
+# Get experiment status
+exp get checkout-v2
+
+# Get in production namespace
+exp get payment-retry -n production
+
+# Output as JSON
+exp get auth-upgrade -o json
+```
+
+**Output:**
+
+Shows full experiment status including:
+- Phase (Pending, Running, Disabled, Failed)
+- Pod readiness (e.g., "2/2")
+- Traffic serving percentage
+- Conditions (Reconciling, ConfigValid, TrafficRouted)
+- Last message
+
+**Flags:**
+
+- `-n, --namespace string` - Kubernetes namespace (default: "default")
+- `-o, --output string` - Output format: yaml or json (default: "yaml")
+
+### Set Traffic
+
+Adjust traffic routing for an experiment:
+
+```bash
+exp set-traffic <name> [flags]
+```
+
+**Examples:**
+
+```bash
+# Start canary with 5% traffic
+exp set-traffic checkout-v2 --mode split --percent 5
+
+# Increase traffic to 25%
+exp set-traffic checkout-v2 --mode split --percent 25
+
+# Switch to production pool
+exp set-traffic payment-retry --mode all
+
+# Stop traffic (isolate)
+exp set-traffic auth-upgrade --mode none
+```
+
+**Progressive Rollout Pattern:**
+
+```bash
+# Day 1: Initial canary
+exp set-traffic feature-x --mode split --percent 5
+
+# Monitor metrics...
+# Day 2: Increase traffic
+exp set-traffic feature-x --mode split --percent 25
+
+# Monitor metrics...
+# Day 3: Full rollout
+exp set-traffic feature-x --mode split --percent 100
+
+# Or switch to shared pool
+exp set-traffic feature-x --mode all
+```
+
+**Flags:**
+
+- `-n, --namespace string` - Kubernetes namespace (default: "default")
+- `--mode string` - Traffic mode: none, split, or all (default: "split")
+- `--percent int32` - Traffic percentage for split mode (0-100, default: 10)
+
+### Disable Experiment
+
+Stop and clean up an experiment:
+
+```bash
+exp disable <name> [flags]
+```
+
+**Examples:**
+
+```bash
+# Disable with confirmation prompt
+exp disable checkout-v2
+
+# Force disable without prompt
+exp disable payment-retry --force
+
+# Disable in specific namespace
+exp disable auth-upgrade -n production --force
+```
+
+**What Gets Cleaned Up:**
+
+- ✓ Pods are terminated
+- ✓ Deployment/StatefulSet is deleted
+- ✓ Services and Ingresses are removed
+- ✓ ConfigMaps are preserved for auditing
+
+**Flags:**
+
+- `-n, --namespace string` - Kubernetes namespace (default: "default")
+- `-f, --force` - Skip confirmation prompt
+- `--aliases` - Shorter commands: `stop`, `cleanup`
+
+## Common Workflows
+
+### Safe Feature Testing
+
+Test a risky feature branch with zero production impact:
+
+```bash
+# Create isolated experiment
+exp create feature/risky-feature
+
+# Monitor for a few days
+exp list
+exp get feature-risky-feature
+
+# If issues found, disable
+exp disable feature-risky-feature --force
+
+# If all good, merge branch
+# (Experiment auto-disables after TTL)
+```
+
+### Progressive Canary Rollout
+
+Gradually roll out a new feature to production:
+
+```bash
+# 1. Create canary with minimal traffic
+exp create feature/checkout-v2 --traffic split --percent 5 --host api.example.com
+
+# 2. Monitor metrics for a few hours
+exp get checkout-v2
+
+# 3. Increase traffic
+exp set-traffic checkout-v2 --percent 25
+
+# 4. Monitor again
+# 5. Full rollout
+exp set-traffic checkout-v2 --percent 100
+
+# 6. After verification, merge branch
+```
+
+### Shared Load Testing
+
+Test new code handling production traffic patterns:
+
+```bash
+# 1. Start with 1 replica in shared pool
+exp create feature/db-opt -r 1 --traffic all
+
+# 2. Monitor performance and errors
+exp get db-opt
+
+# 3. If stable, increase replicas
+kubectl patch experiment db-opt -p '{"spec":{"replicas":3}}'
+
+# 4. After verification, merge
+```
+
+### Multi-Day Validation
+
+Run long-term validation on a feature:
+
+```bash
+# Create with 14-day TTL
+exp create feature/auth-new --traffic split --percent 10 --ttl 14d
+
+# Daily monitoring
+exp list              # Quick status
+exp get auth-new      # Detailed view
+
+# Adjust as needed
+exp set-traffic auth-new --percent 20
+
+# After 14 days, auto-cleanup occurs
+```
+
+## Troubleshooting
+
+### Experiment not creating
+
+```bash
+# Check cluster access
+kubectl get experiments
+
+# Check namespace exists
+kubectl get namespace <namespace>
+
+# Check controller is running
+kubectl get deployment -n expo-system
+```
+
+### Traffic not updating
+
+```bash
+# Check experiment status
+exp get <name>
+
+# Verify NGINX Ingress is running
+kubectl get deployment -n ingress-nginx
+
+# Check error conditions
+exp get <name> -o json | grep -A 5 "conditions"
+```
+
+### Cleanup not happening
+
+```bash
+# Check if experiment is disabled
+exp get <name> | grep "enabled"
+
+# Force cleanup
+exp disable <name> --force
+
+# Manual resource cleanup
+kubectl delete experiment <name> -n <namespace>
+```
+
+## Configuration
+
+### Setting Default Namespace
+
+Create `~/.config/exp/config.yaml`:
+
+```yaml
+namespace: production
+```
+
+Then commands use `production` as default:
+
+```bash
+exp list              # Lists in production namespace
+exp get checkout-v2   # Gets from production namespace
+```
+
+### Setting Default Output Format
+
+Add to config:
+
+```yaml
+namespace: production
+output: json          # Default to JSON output
+```
+
+## Tips & Best Practices
+
+1. **Start conservative**: Create experiments with `--traffic none` first
+2. **Monitor before scaling**: Check metrics before increasing traffic
+3. **Use TTL**: Always set `--ttl` to auto-cleanup after testing
+4. **Name clearly**: Use descriptive experiment names matching branch names
+5. **Document changes**: Keep notes on what each experiment tests
+6. **Verify cleanup**: Check resources are removed after disabling
+7. **Test rollback**: Verify you can disable an experiment cleanly
+
+## See Also
+
+- [API Reference](api.md) - CRD specification
+- [Examples](../examples/experiments/README.md) - YAML examples
+- [Best Practices](best-practices.md) - Design patterns
+- [Troubleshooting](troubleshooting.md) - Common issues

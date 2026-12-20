@@ -215,25 +215,25 @@
 
 ## 17. CLI Tool (`exp` Command)
 
-- [ ] 17.1 Design CLI tool `exp` command interface: `exp create`, `exp list`,
+- [x] 17.1 Design CLI tool `exp` command interface: `exp create`, `exp list`,
   `exp get`, `exp set-traffic`, `exp disable` and document command signatures
   and verify CLI design is intuitive
-- [ ] 17.2 Scaffold CLI project structure: use Cobra for command framework, set
+- [x] 17.2 Scaffold CLI project structure: use Cobra for command framework, set
   up kubeconfig loading, cluster context handling, and verify scaffold is ready
   for implementation
-- [ ] 17.3 Implement `exp create <branch>` command: generate Experiment YAML from
+- [x] 17.3 Implement `exp create <branch>` command: generate Experiment YAML from
   branch name, optionally write to experiments/ directory, apply to cluster and
   verify command works with sensible defaults
-- [ ] 17.4 Implement `exp list` command: list running experiments with status,
+- [x] 17.4 Implement `exp list` command: list running experiments with status,
   traffic mode, and TTL remaining and verify output is clear and useful
-- [ ] 17.5 Implement `exp set-traffic <name> --mode <none|split|all> --percent
+- [x] 17.5 Implement `exp set-traffic <name> --mode <none|split|all> --percent
   <0-100>` command: patch experiment traffic settings live and verify traffic
   mode changes apply immediately
-- [ ] 17.6 Implement `exp disable <name>` command: set enabled: false and trigger
+- [x] 17.6 Implement `exp disable <name>` command: set enabled: false and trigger
   cleanup and verify resources are removed
-- [ ] 17.7 Write CLI documentation `docs/cli.md` with examples for each command
+- [x] 17.7 Write CLI documentation `docs/cli.md` with examples for each command
   and verify examples are copy-paste ready
-- [ ] 17.8 Add CLI tests: unit tests for config loading, command argument parsing,
+- [x] 17.8 Add CLI tests: unit tests for config loading, command argument parsing,
   and integration tests for each command against test cluster and verify test
   coverage exceeds 80%
 

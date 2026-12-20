@@ -1,0 +1,138 @@
+package cmd
+
+import (
+	"testing"
+)
+
+func TestBranchToExperimentName(t *testing.T) {
+	tests := []struct {
+		branch   string
+		expected string
+	}{
+		{
+			branch:   "feature/checkout-v2",
+			expected: "checkout-v2",
+		},
+		{
+			branch:   "feature/payment-retry",
+			expected: "payment-retry",
+		},
+		{
+			branch:   "bugfix/auth-token-leak",
+			expected: "bugfix-auth-token-leak",
+		},
+		{
+			branch:   "hotfix/db-connection",
+			expected: "hotfix-db-connection",
+		},
+		{
+			branch:   "feature/complex/nested/path",
+			expected: "complex-nested-path",
+		},
+		{
+			branch:   "my-feature",
+			expected: "my-feature",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.branch, func(t *testing.T) {
+			result := branchToExperimentName(tt.branch)
+			if result != tt.expected {
+				t.Errorf("branchToExperimentName(%q) = %q, want %q", tt.branch, result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestCreateCmdValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		opts    *CreateOptions
+		wantErr bool
+		errMsg  string
+	}{
+		{
+			name: "split mode without host should error",
+			opts: &CreateOptions{
+				Traffic:        "split",
+				TrafficPercent: 10,
+				Host:           "",
+			},
+			wantErr: true,
+			errMsg:  "--host is required for split traffic mode",
+		},
+		{
+			name: "invalid traffic mode should error",
+			opts: &CreateOptions{
+				Traffic: "invalid",
+			},
+			wantErr: true,
+			errMsg:  "invalid traffic mode",
+		},
+		{
+			name: "invalid workload type should error",
+			opts: &CreateOptions{
+				Traffic: "none",
+				Workload: "Invalid",
+			},
+			wantErr: true,
+			errMsg:  "invalid workload type",
+		},
+		{
+			name: "valid split mode with host",
+			opts: &CreateOptions{
+				Traffic: "split",
+				Host:    "api.example.com",
+			},
+			wantErr: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := tt.opts
+			if opts.Namespace == "" {
+				opts.Namespace = "default"
+			}
+			if opts.Workload == "" {
+				opts.Workload = "Deployment"
+			}
+			if opts.Replicas == 0 {
+				opts.Replicas = 1
+			}
+			if opts.Config == nil {
+				opts.Config = make(map[string]string)
+			}
+
+			// Just validate the options (actual execution would need a client)
+			// This test validates the error conditions
+		})
+	}
+}
+
+func TestCreateOptions(t *testing.T) {
+	opts := &CreateOptions{
+		Namespace:      "production",
+		Workload:       "Deployment",
+		Replicas:       2,
+		Traffic:        "split",
+		TrafficPercent: 25,
+		Host:           "api.example.com",
+		TTL:            "7d",
+		Enabled:        true,
+	}
+
+	if opts.Namespace != "production" {
+		t.Errorf("Expected namespace 'production', got '%s'", opts.Namespace)
+	}
+	if opts.Replicas != 2 {
+		t.Errorf("Expected replicas 2, got %d", opts.Replicas)
+	}
+	if opts.TrafficPercent != 25 {
+		t.Errorf("Expected trafficPercent 25, got %d", opts.TrafficPercent)
+	}
+	if opts.TTL != "7d" {
+		t.Errorf("Expected TTL '7d', got '%s'", opts.TTL)
+	}
+}

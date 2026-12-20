@@ -237,6 +237,28 @@
   and integration tests for each command against test cluster and verify test
   coverage exceeds 80%
 
+## 18. CI/CD Workflow - k3d Integration Tests
+
+- [ ] 18.1 Create GitHub Actions workflow for unit tests: set up Go, run `make
+  test-unit`, upload coverage reports and verify all unit tests pass in CI
+- [ ] 18.2 Create build job: use podman to build controller image, tag with
+  commit SHA, save as artifact for integration tests and verify image builds
+  successfully
+- [ ] 18.3 Create k3d integration test job: install k3d with podman runtime,
+  create cluster, deploy controller, run integration tests and verify tests
+  pass in CI environment
+- [ ] 18.4 Create e2e test job: separate k3d cluster for end-to-end scenarios,
+  deploy controller, run full workflows and verify e2e tests pass
+- [ ] 18.5 Create code quality job: run gofmt, go vet, golangci-lint and verify
+  code meets quality standards
+- [ ] 18.6 Create manifest verification job: regenerate manifests with `make
+  manifests`, verify no uncommitted changes and validate CRD schema
+- [ ] 18.7 Create final status check job: aggregate all job results,
+  block merges on failure and report comprehensive test results
+- [ ] 18.8 Document CI workflow in test/README.md: explain GitHub Actions
+  setup, how to interpret test results, debugging failed CI runs and what to
+  do when tests fail locally vs in CI
+
 ## Workflow follow-up
 
 - Archive the change after all tasks are complete and project review

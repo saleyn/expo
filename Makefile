@@ -106,6 +106,10 @@ lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
 lint-config: golangci-lint ## Verify golangci-lint linter configuration
 	"$(GOLANGCI_LINT)" config verify
 
+.PHONY: lint-copyright
+lint-copyright: ## Verify every Go source file has a copyright header
+	hack/check-copyright.sh
+
 ##@ Build
 
 .PHONY: build

@@ -151,10 +151,21 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
-	// Reconcile traffic routing based on mode
+	// Check for canary conflicts before reconciling traffic
 	traffic := experimentalv1.TrafficModeNone
 	if exp.Spec.Traffic != "" {
 		traffic = exp.Spec.Traffic
+	}
+
+	if traffic == experimentalv1.TrafficModeSplit && exp.Spec.Host != nil {
+		if conflict, conflictExp := r.checkCanaryConflict(ctx, exp); conflict {
+			log.Error(nil, "Canary conflict detected", "experiment", exp.Name, "host", *exp.Spec.Host, "conflictingExperiment", conflictExp)
+			exp.Status.Phase = experimentalv1.PhaseFailed
+			exp.Status.Message = fmt.Sprintf("Canary conflict: host %s already in use by experiment %s", *exp.Spec.Host, conflictExp)
+			setCondition(&exp.Status, "TrafficRouted", metav1.ConditionFalse, "ConflictError", fmt.Sprintf("Canary conflict with experiment %s on host %s", conflictExp, *exp.Spec.Host))
+			r.Status().Update(ctx, exp)
+			return ctrl.Result{}, nil
+		}
 	}
 
 	if err := r.reconcileTraffic(ctx, exp, traffic); err != nil {
@@ -300,6 +311,42 @@ func setCondition(status *experimentalv1.ExperimentStatus, condType string, cond
 	if !found {
 		status.Conditions = append(status.Conditions, condition)
 	}
+}
+
+// checkCanaryConflict verifies no other experiment has a canary on the same host
+func (r *ExperimentReconciler) checkCanaryConflict(ctx context.Context, exp *experimentalv1.Experiment) (bool, string) {
+	log := logf.FromContext(ctx)
+
+	if exp.Spec.Host == nil {
+		return false, ""
+	}
+
+	// List all experiments in the same namespace
+	experiments := &experimentalv1.ExperimentList{}
+	if err := r.List(ctx, experiments, client.InNamespace(exp.Namespace)); err != nil {
+		log.Error(err, "Failed to list experiments for conflict detection")
+		return false, ""
+	}
+
+	host := *exp.Spec.Host
+
+	// Check each experiment for conflicts
+	for _, other := range experiments.Items {
+		// Skip self
+		if other.Name == exp.Name {
+			continue
+		}
+
+		// Check if other experiment has canary on the same host
+		if other.Spec.Traffic == experimentalv1.TrafficModeSplit &&
+			other.Spec.Host != nil &&
+			*other.Spec.Host == host &&
+			isEnabled(&other) {
+			return true, other.Name
+		}
+	}
+
+	return false, ""
 }
 
 // reconcileConfigMap creates or updates the ConfigMap for the experiment

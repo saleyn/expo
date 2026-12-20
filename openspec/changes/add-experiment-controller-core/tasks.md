@@ -63,7 +63,7 @@
 - [x] 6.2 Implement canary Ingress creation for `traffic: split`: create Ingress
   with NGINX canary annotations and weight set to `trafficPercent` and verify
   integration test shows weighted routing
-- [ ] 6.3 Implement conflict detection: when creating `split` mode experiment,
+- [x] 6.3 Implement conflict detection: when creating `split` mode experiment,
   check if another experiment already has canary on the same host, and reject
   with status.Failed if conflict exists
 - [ ] 6.4 Write integration test for canary traffic routing with two services

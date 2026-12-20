@@ -289,6 +289,71 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 		})
 	})
 
+	Describe("Canary Conflict Detection", func() {
+
+		It("should reject canary when host is already in use", func() {
+			host := "api.example.com"
+			exp1 := &experimentalv1.Experiment{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-canary-1",
+					Namespace: namespace,
+				},
+				Spec: experimentalv1.ExperimentSpec{
+					Branch:       "feature/test-1",
+					WorkloadType: experimentalv1.WorkloadTypeDeployment,
+					Traffic:      experimentalv1.TrafficModeSplit,
+					Host:         &host,
+				},
+			}
+
+			By("Creating first canary experiment")
+			Expect(k8sClient.Create(ctx, exp1)).Should(Succeed())
+
+			By("Waiting for first experiment to reach Running state")
+			Eventually(func() experimentalv1.ExperimentPhase {
+				updated := &experimentalv1.Experiment{}
+				k8sClient.Get(ctx, types.NamespacedName{
+					Name:      exp1.Name,
+					Namespace: namespace,
+				}, updated)
+				return updated.Status.Phase
+			}, 10*time.Second, 1*time.Second).Should(Equal(experimentalv1.PhaseRunning))
+
+			By("Creating second experiment with same host")
+			exp2 := &experimentalv1.Experiment{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-canary-2",
+					Namespace: namespace,
+				},
+				Spec: experimentalv1.ExperimentSpec{
+					Branch:       "feature/test-2",
+					WorkloadType: experimentalv1.WorkloadTypeDeployment,
+					Traffic:      experimentalv1.TrafficModeSplit,
+					Host:         &host,
+				},
+			}
+			Expect(k8sClient.Create(ctx, exp2)).Should(Succeed())
+
+			By("Verifying second experiment is rejected with conflict error")
+			Eventually(func() experimentalv1.ExperimentPhase {
+				updated := &experimentalv1.Experiment{}
+				k8sClient.Get(ctx, types.NamespacedName{
+					Name:      exp2.Name,
+					Namespace: namespace,
+				}, updated)
+				return updated.Status.Phase
+			}, 10*time.Second, 1*time.Second).Should(Equal(experimentalv1.PhaseFailed))
+
+			By("Verifying error message mentions conflict")
+			exp2Updated := &experimentalv1.Experiment{}
+			k8sClient.Get(ctx, types.NamespacedName{
+				Name:      exp2.Name,
+				Namespace: namespace,
+			}, exp2Updated)
+			Expect(exp2Updated.Status.Message).To(ContainSubstring("Canary conflict"))
+		})
+	})
+
 	Describe("Traffic Mode Handling", func() {
 
 		It("should set TrafficServing to 0% for none mode", func() {

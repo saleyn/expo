@@ -112,28 +112,33 @@ kubectl patch experiment feature-checkout-v2 \
 
 ## Project Status
 
-**Current:** 16/67 tasks complete (24%)
+**Current:** 24/75 tasks complete (32%)
 
 **Completed:**
 - ✅ Full CRD implementation with all spec fields
 - ✅ Core reconciliation loop with status management
 - ✅ Deployment/StatefulSet reconciliation
 - ✅ ConfigMap management with volume mounting
-- ✅ Traffic mode framework
+- ✅ Traffic mode framework (none, split, all modes)
+- ✅ TTL and automatic cleanup
+- ✅ Cluster targeting support
+- ✅ Status conditions (Reconciling, ConfigValid, TrafficRouted)
 - ✅ Comprehensive API documentation
-- ✅ Validation unit tests
+- ✅ Testing infrastructure (unit, integration, e2e)
+- ✅ GitHub Actions CI/CD workflow with k3d + podman
+- ✅ Error reporting and status messages
 
 **In Progress:**
-- 🔄 Traffic modes (split with Ingress, all with Service)
-- 🔄 TTL auto-expiration and cleanup
+- 🔄 Canary conflict detection
 - 🔄 Git webhook integration
+- 🔄 RBAC manifest verification
 
 **Upcoming:**
-- 📋 Testing suite (integration, end-to-end)
-- 📋 RBAC manifest generation
 - 📋 CLI tool (`exp` command)
+- 📋 Webhook server implementation
 - 📋 Example repository structure
 - 📋 Deployment manifests and HA setup
+- 📋 Additional documentation
 
 ## Contributing
 

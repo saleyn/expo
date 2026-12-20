@@ -8,7 +8,7 @@
 # Created: 2026-12-20
 # Expires: 2026-12-30 (10 days - longer for perf validation)
 
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: database-query-opt

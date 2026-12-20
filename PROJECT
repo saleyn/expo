@@ -3,7 +3,7 @@
 # and allow the plugins properly work.
 # More info: https://book.kubebuilder.io/reference/project-config.html
 cliVersion: 4.16.0
-domain: experimental.k8s.io
+domain: aleynikov.org
 layout:
 - go.kubebuilder.io/v4
 projectName: experiment-k8s-controller
@@ -13,8 +13,8 @@ resources:
     crdVersion: v1
     namespaced: true
   controller: true
-  domain: experimental.k8s.io
-  group: experimental
+  domain: aleynikov.org
+  group: expo
   kind: Experiment
   path: github.com/saleyn/experiment-k8s-controller/api/v1
   version: v1

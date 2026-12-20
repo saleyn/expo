@@ -10,7 +10,7 @@
 # - Can adjust trafficPercent live without redeployment
 # - One canary per host (conflict detection prevents overlaps)
 #
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: payment-retry-canary

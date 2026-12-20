@@ -14,7 +14,7 @@ This guide covers deploying Expo to production Kubernetes clusters with high ava
 ### 1. Install CRD
 
 ```bash
-kubectl apply -f config/crd/bases/expo.k8s.io_experiments.yaml
+kubectl apply -f config/crd/bases/expo.aleynikov.org_experiments.yaml
 ```
 
 ### 2. Deploy Controller
@@ -235,7 +235,7 @@ kubectl set data configmap/cluster-info -n expo-system cluster-name=eu-central-1
 2. **Deploy experiments with cluster targeting**:
 
 ```yaml
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: checkout-v2
@@ -394,7 +394,7 @@ To remove the controller:
 kubectl delete -f config/manager/manager.yaml
 
 # Delete CRD (WARNING: deletes all experiments)
-kubectl delete -f config/crd/bases/expo.k8s.io_experiments.yaml
+kubectl delete -f config/crd/bases/expo.aleynikov.org_experiments.yaml
 ```
 
 ## See Also

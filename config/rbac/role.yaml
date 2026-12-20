@@ -31,7 +31,7 @@ rules:
   - update
   - watch
 - apiGroups:
-  - expo.k8s.io
+  - expo.aleynikov.org
   resources:
   - experiments
   verbs:
@@ -43,13 +43,13 @@ rules:
   - update
   - watch
 - apiGroups:
-  - expo.k8s.io
+  - expo.aleynikov.org
   resources:
   - experiments/finalizers
   verbs:
   - update
 - apiGroups:
-  - expo.k8s.io
+  - expo.aleynikov.org
   resources:
   - experiments/status
   verbs:

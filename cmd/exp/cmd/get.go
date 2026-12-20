@@ -65,7 +65,7 @@ func runGet(name string, opts *GetOptions) error {
 
 	switch opts.Output {
 	case "yaml":
-		fmt.Println(`apiVersion: expo.k8s.io/v1
+		fmt.Println(`apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: checkout-v2
@@ -98,7 +98,7 @@ status:
 
 	case "json":
 		fmt.Println(`{
-  "apiVersion": "expo.k8s.io/v1",
+  "apiVersion": "expo.aleynikov.org/v1",
   "kind": "Experiment",
   "metadata": {
     "name": "checkout-v2",

@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: experiments.expo.k8s.io
+  name: experiments.expo.aleynikov.org
 spec:
-  group: expo.k8s.io
+  group: expo.aleynikov.org
   names:
     kind: Experiment
     listKind: ExperimentList

@@ -6,7 +6,7 @@ The `Experiment` custom resource allows teams to run experimental/feature branch
 
 ## Experiment Resource
 
-**API Group:** `expo.k8s.io`  
+**API Group:** `expo.aleynikov.org`  
 **Version:** `v1`  
 **Kind:** `Experiment`
 
@@ -67,7 +67,7 @@ The `Experiment` custom resource allows teams to run experimental/feature branch
 ### Minimal Experiment (no user traffic)
 
 ```yaml
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: feature-checkout-v2
@@ -82,7 +82,7 @@ spec:
 ### Experiment with Configuration
 
 ```yaml
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: feature-payment-retry
@@ -101,7 +101,7 @@ spec:
 ### Canary Experiment
 
 ```yaml
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: feature-checkout-canary
@@ -120,7 +120,7 @@ spec:
 ### StatefulSet Experiment
 
 ```yaml
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: db-schema-migration
@@ -137,7 +137,7 @@ spec:
 ### Cluster-Targeted Experiment
 
 ```yaml
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: perf-test

@@ -10,7 +10,7 @@
 # - Use with ArgoCD/Flux to auto-deploy to multiple clusters
 # - Cluster name from CLUSTER_NAME env var or cluster-info ConfigMap
 #
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: new-auth-us-west

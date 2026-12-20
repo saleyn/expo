@@ -10,7 +10,7 @@
 # - No explicit traffic percentage (determined by replica ratio)
 # - Simplest deployment pattern
 #
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: db-optimization-pool

@@ -18,7 +18,7 @@ Read the [article](https://aleynikov.org/blog/2026-12-19-experimentation-pods.md
 ### Create Your First Experiment
 
 ```yaml
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: feature-checkout-v2
@@ -59,7 +59,7 @@ make docker-build docker-push IMG=<some-registry>/expo:tag
 ### Install CRDs
 
 ```sh
-kubectl apply -f config/crd/bases/expo.k8s.io_experiments.yaml
+kubectl apply -f config/crd/bases/expo.aleynikov.org_experiments.yaml
 ```
 
 ### Deploy to Cluster
@@ -74,7 +74,7 @@ make deploy IMG=<some-registry>/expo:tag
 
 ```sh
 make undeploy
-kubectl delete -f config/crd/bases/expo.k8s.io_experiments.yaml
+kubectl delete -f config/crd/bases/expo.aleynikov.org_experiments.yaml
 ```
 
 ## Usage

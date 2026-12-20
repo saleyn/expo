@@ -12,7 +12,7 @@ Get started with Expo in 10 minutes.
 
 ```bash
 # Install CRD
-kubectl apply -f config/crd/bases/expo.k8s.io_experiments.yaml
+kubectl apply -f config/crd/bases/expo.aleynikov.org_experiments.yaml
 
 # Deploy controller
 kubectl apply -f config/manager/manager.yaml

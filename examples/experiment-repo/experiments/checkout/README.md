@@ -26,7 +26,7 @@ Create a new feature branch and add experiment YAML:
 ```bash
 git checkout -b feature/my-feature
 cat > experiments/checkout/my-feature.yaml <<EOF
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: my-feature

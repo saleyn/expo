@@ -16,7 +16,7 @@ This guide covers both patterns and when to use each.
 Simple approach: define all config directly in the Experiment spec.
 
 ```yaml
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: checkout-v2
@@ -55,7 +55,7 @@ kubectl create configmap app-config -n production \
 **2. Create experiment with partial override**:
 
 ```yaml
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: checkout-v2
@@ -90,7 +90,7 @@ Final Config = Production Config + Experiment Overrides
 Use overrides when you want to test a feature variant in production:
 
 ```yaml
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: db-optimization
@@ -113,7 +113,7 @@ spec:
 Use direct config when you need complete isolation:
 
 ```yaml
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: new-auth-provider
@@ -245,7 +245,7 @@ PAYMENT_PROVIDER:
 Add validation to Experiment resource:
 
 ```yaml
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: checkout-v2

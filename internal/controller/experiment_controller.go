@@ -49,9 +49,9 @@ type ExperimentReconciler struct {
 	Scheme *runtime.Scheme
 }
 
-// +kubebuilder:rbac:groups=expo.k8s.io,resources=experiments,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=expo.k8s.io,resources=experiments/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=expo.k8s.io,resources=experiments/finalizers,verbs=update
+// +kubebuilder:rbac:groups=expo.aleynikov.org,resources=experiments,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=expo.aleynikov.org,resources=experiments/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=expo.aleynikov.org,resources=experiments/finalizers,verbs=update
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete
@@ -100,7 +100,7 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				return ctrl.Result{}, err
 			}
 			// Conflict is OK - object was modified, will retry on next reconciliation
-			return ctrl.Result{Requeue: true}, nil
+			return ctrl.Result{RequeueAfter: time.Second}, nil
 		}
 	}
 
@@ -195,7 +195,7 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err := r.Status().Update(ctx, exp); err != nil {
 		if apierrors.IsConflict(err) {
 			log.V(1).Info("Conflict updating status, will retry", "experiment", exp.Name)
-			return ctrl.Result{Requeue: true}, nil
+			return ctrl.Result{RequeueAfter: time.Second}, nil
 		}
 		log.Error(err, "Failed to update Experiment status to Running")
 		return ctrl.Result{}, err

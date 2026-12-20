@@ -10,7 +10,7 @@
 # - Production pods are excluded from routing
 # - Can coexist with other experiments
 #
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: checkout-v2-isolated

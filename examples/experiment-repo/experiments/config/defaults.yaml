@@ -30,7 +30,7 @@ data:
   metrics_port: "9090"
 ---
 # Example base experiment (not deployed, for reference)
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   namespace: production

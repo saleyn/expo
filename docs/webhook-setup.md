@@ -94,7 +94,7 @@ When a PR is merged:
 By default, all experiments are disabled when their branch is deleted:
 
 ```yaml
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: checkout-v2
@@ -108,7 +108,7 @@ spec:
 Optionally disable experiments when their PR is merged:
 
 ```yaml
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: payment-retry
@@ -122,7 +122,7 @@ spec:
 For security, you can require webhook signature verification:
 
 ```yaml
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: auth-upgrade

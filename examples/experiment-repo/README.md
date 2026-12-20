@@ -92,7 +92,7 @@ Create defaults that all experiments inherit:
 
 ```yaml
 # config/defaults.yaml
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   namespace: production
@@ -110,7 +110,7 @@ Each team directory overrides defaults:
 
 ```yaml
 # checkout/payment-gateway-v2.yaml
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: payment-gateway-v2
@@ -142,7 +142,7 @@ git checkout -b feature/payment-gateway-v2
 # Create experiment in experiments/checkout/
 mkdir -p experiments/checkout/
 cat > experiments/checkout/payment-gateway-v2.yaml <<EOF
-apiVersion: expo.k8s.io/v1
+apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 ...
 EOF
@@ -204,7 +204,7 @@ metadata:
   name: checkout-experiments-editor
   namespace: production
 rules:
-- apiGroups: ["expo.k8s.io"]
+- apiGroups: ["expo.aleynikov.org"]
   resources: ["experiments"]
   verbs: ["get", "list", "create", "update", "patch", "delete"]
   resourceNames: ["payment-*", "shipping-*", "checkout-*"]  # Only their experiments

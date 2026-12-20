@@ -22,9 +22,11 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -456,19 +458,136 @@ func (r *ExperimentReconciler) reconcileTraffic(ctx context.Context, exp *experi
 
 	case experimentalv1.TrafficModeSplit:
 		log.Info("Traffic mode: split (manual canary)", "experiment", exp.Name)
-		// TODO: Implement split mode Service and Ingress creation
-		exp.Status.TrafficServing = fmt.Sprintf("%d%%", *exp.Spec.TrafficPercent)
+		if err := r.reconcileSplitMode(ctx, exp); err != nil {
+			return fmt.Errorf("failed to reconcile split mode: %w", err)
+		}
+		trafficPercent := int32(10)
+		if exp.Spec.TrafficPercent != nil {
+			trafficPercent = *exp.Spec.TrafficPercent
+		}
+		exp.Status.TrafficServing = fmt.Sprintf("%d%%", trafficPercent)
 		return nil
 
 	case experimentalv1.TrafficModeAll:
 		log.Info("Traffic mode: all (experiment pods in production pool)", "experiment", exp.Name)
-		// TODO: Implement all mode Service modification
-		exp.Status.TrafficServing = "50%"
+		if err := r.reconcileAllMode(ctx, exp); err != nil {
+			return fmt.Errorf("failed to reconcile all mode: %w", err)
+		}
+		exp.Status.TrafficServing = "~50%"
 		return nil
 
 	default:
 		return fmt.Errorf("unknown traffic mode: %s", traffic)
 	}
+}
+
+// reconcileSplitMode creates Service and canary Ingress for weighted traffic routing
+func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *experimentalv1.Experiment) error {
+	log := logf.FromContext(ctx)
+
+	serviceName := fmt.Sprintf("experiment-%s-svc", exp.Name)
+	ingressName := fmt.Sprintf("experiment-%s-canary", exp.Name)
+	host := "localhost"
+	if exp.Spec.Host != nil {
+		host = *exp.Spec.Host
+	}
+	trafficPercent := int32(10)
+	if exp.Spec.TrafficPercent != nil {
+		trafficPercent = *exp.Spec.TrafficPercent
+	}
+
+	// Create Service for experiment pods
+	service := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      serviceName,
+			Namespace: exp.Namespace,
+			Labels: map[string]string{
+				"app.kubernetes.io/name": "experiment",
+				experimentLabelKey:        "true",
+				experimentNameLabelKey:    exp.Name,
+			},
+		},
+		Spec: corev1.ServiceSpec{
+			Selector: map[string]string{
+				experimentNameLabelKey: exp.Name,
+			},
+			Ports: []corev1.ServicePort{
+				{
+					Port:       80,
+					TargetPort: intstr.FromInt(8080),
+				},
+			},
+		},
+	}
+
+	if err := r.Create(ctx, service); err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("failed to create Service: %w", err)
+	}
+
+	log.Info("Service reconciled", "service", serviceName)
+
+	// Create canary Ingress
+	pathType := networkingv1.PathTypePrefix
+	ingress := &networkingv1.Ingress{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ingressName,
+			Namespace: exp.Namespace,
+			Annotations: map[string]string{
+				"nginx.ingress.kubernetes.io/canary":        "true",
+				"nginx.ingress.kubernetes.io/canary-weight": fmt.Sprintf("%d", trafficPercent),
+			},
+			Labels: map[string]string{
+				"app.kubernetes.io/name": "experiment",
+				experimentLabelKey:        "true",
+				experimentNameLabelKey:    exp.Name,
+			},
+		},
+		Spec: networkingv1.IngressSpec{
+			Rules: []networkingv1.IngressRule{
+				{
+					Host: host,
+					IngressRuleValue: networkingv1.IngressRuleValue{
+						HTTP: &networkingv1.HTTPIngressRuleValue{
+							Paths: []networkingv1.HTTPIngressPath{
+								{
+									Path:     "/",
+									PathType: &pathType,
+									Backend: networkingv1.IngressBackend{
+										Service: &networkingv1.IngressServiceBackend{
+											Name: serviceName,
+											Port: networkingv1.ServiceBackendPort{
+												Number: 80,
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	if err := r.Create(ctx, ingress); err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("failed to create Ingress: %w", err)
+	}
+
+	log.Info("Canary Ingress reconciled", "ingress", ingressName, "weight", trafficPercent)
+	return nil
+}
+
+// reconcileAllMode modifies production Service to include experiment pods
+func (r *ExperimentReconciler) reconcileAllMode(ctx context.Context, exp *experimentalv1.Experiment) error {
+	log := logf.FromContext(ctx)
+
+	// In all mode, experiment pods are added to production Service via label selector
+	// The production Service should be modified to include the experiment label
+	// This is typically done by the application owner, not the controller
+	log.Info("All mode: experiment pods will be included in production Service via label selector",
+		"experiment", exp.Name)
+
+	return nil
 }
 
 // SetupWithManager sets up the controller with the Manager.

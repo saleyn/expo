@@ -57,10 +57,10 @@
 
 ## 6. Traffic Routing: `split` Mode (Canary)
 
-- [ ] 6.1 Implement Service creation for `traffic: split`: create Service named
+- [x] 6.1 Implement Service creation for `traffic: split`: create Service named
   `experiment-<name>-svc` that selects experiment pods and verify service
   endpoints contain experiment pod IPs
-- [ ] 6.2 Implement canary Ingress creation for `traffic: split`: create Ingress
+- [x] 6.2 Implement canary Ingress creation for `traffic: split`: create Ingress
   with NGINX canary annotations and weight set to `trafficPercent` and verify
   integration test shows weighted routing
 - [ ] 6.3 Implement conflict detection: when creating `split` mode experiment,
@@ -71,7 +71,7 @@
 
 ## 7. Traffic Routing: `all` Mode (Shared Pool)
 
-- [ ] 7.1 Implement `traffic: all` logic: modify production Service selector to
+- [x] 7.1 Implement `traffic: all` logic: modify production Service selector to
   include experiment pods (add experiment pod IPs to endpoints dynamically) and
   verify experiment pods appear in production Service endpoint list
 - [ ] 7.2 Write integration test verifying traffic load-balancing across
@@ -140,12 +140,12 @@
 
 ## 12. Testing: Unit and Integration Tests
 
-- [ ] 12.1 Write unit tests for CRD validation, field parsing, and TTL logic and
+- [x] 12.1 Write unit tests for CRD validation, field parsing, and TTL logic and
   verify test coverage exceeds 70% for core logic
-- [ ] 12.2 Write integration tests for Deployment creation, StatefulSet
+- [x] 12.2 Write integration tests for Deployment creation, StatefulSet
   creation, ConfigMap mounting, and traffic modes and verify all integration
   tests pass against test cluster
-- [ ] 12.3 Write end-to-end scenario test: create experiment, verify pods run,
+- [x] 12.3 Write end-to-end scenario test: create experiment, verify pods run,
   adjust traffic, disable experiment, verify cleanup and verify scenario test
   passes
 

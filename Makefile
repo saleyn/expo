@@ -93,6 +93,29 @@ test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expect
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
 	@$(KIND) delete cluster --name $(KIND_CLUSTER)
 
+K3D_CLUSTER ?= expo-test
+K3D_REGISTRY ?= expo-registry
+
+.PHONY: test-k3d
+test-k3d: ## Run e2e tests with k3d (creates cluster, deploys controller, runs tests, cleans up)
+	@./test/run-k3d-tests.sh $(K3D_CLUSTER) $(K3D_REGISTRY) $(IMG) true
+
+.PHONY: test-k3d-keep
+test-k3d-keep: ## Run e2e tests with k3d but keep the cluster running for debugging
+	@./test/run-k3d-tests.sh $(K3D_CLUSTER) $(K3D_REGISTRY) $(IMG) false
+
+.PHONY: k3d-setup
+k3d-setup: ## Create a k3d cluster for testing (manual setup)
+	@./test/k3d-setup.sh $(K3D_CLUSTER) $(K3D_REGISTRY)
+
+.PHONY: k3d-cleanup
+k3d-cleanup: ## Delete the k3d test cluster
+	@k3d cluster delete $(K3D_CLUSTER)
+
+.PHONY: k3d-logs
+k3d-logs: ## View controller logs from k3d cluster
+	@kubectl logs -f deployment/expo-controller-manager -n expo-system
+
 ##@ Lint
 
 .PHONY: lint

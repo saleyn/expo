@@ -12,38 +12,44 @@ This directory contains test suites for the Expo Kubernetes controller, with sup
 
 ## Quick Start
 
-### 1. Set Up k3d Test Cluster
-
-The test cluster uses podman as the container runtime:
+### Option 1: Automated k3d Tests (Recommended)
 
 ```bash
-# Create a test cluster named "expo-test"
-./test/k3d-setup.sh expo-test
+# Run all tests with automatic setup and cleanup
+make test-k3d
 
-# Verify cluster is running
-kubectl get nodes -o wide
+# Or keep the cluster running for debugging
+make test-k3d-keep
+
+# View logs if keeping cluster
+make k3d-logs
 ```
 
-This creates:
-- 1 control plane server
-- 2 agent nodes
-- Local registry at `localhost:5000`
-- Load balancer on ports 8080/8443
-
-### 2. Install Controller to Cluster
+### Option 2: Manual k3d Setup
 
 ```bash
-# Build controller image (uses podman)
-make docker-build IMG=localhost:5000/expo:latest
+# 1. Create a test cluster named "expo-test"
+make k3d-setup
+# or: ./test/k3d-setup.sh expo-test
 
-# Push to local registry
+# 2. Build and push controller image
+make docker-build IMG=localhost:5000/expo:latest
 make docker-push IMG=localhost:5000/expo:latest
 
-# Deploy controller
+# 3. Deploy controller
 make deploy IMG=localhost:5000/expo:latest
+
+# 4. Run e2e tests
+go test -v -tags=e2e ./test/e2e/...
+
+# 5. View logs
+make k3d-logs
+
+# 6. Cleanup when done
+make k3d-cleanup
 ```
 
-### 3. Run Tests
+### Unit Tests (No Cluster Required)
 
 ```bash
 # Run all tests (unit + integration)
@@ -80,56 +86,110 @@ make test-verbose
 
 **Requires:** Running k3d cluster with controller deployed
 
-### End-to-End Tests (`test/e2e/e2e_test.go`)
-- Complete workflows
-- Multiple experiments
-- Concurrent operations
-- Error scenarios
+### End-to-End Tests 
+
+#### e2e_test.go - Controller Deployment
+- Controller manager pod startup
+- Metrics endpoint availability
+- Proper pod readiness
 
 **Run:** `make test-e2e`
 
-## Test Cases
+#### k3d_experiments_test.go - Feature Testing
+Complete Experiment CRD functionality tests with real Kubernetes:
+- Deployment/StatefulSet creation from Experiment
+- Status management (phases, conditions)
+- Traffic routing modes (none, split, all)
+- ConfigMap management
+- TTL and auto-cleanup
+- Cluster targeting
+- Error handling
 
-### Deployment Creation
-```
-✓ Should create Deployment with correct replicas
-✓ Should set experiment labels
-✓ Should derive image from branch name
+**Run:** `make test-k3d`
+
+## Running k3d Tests
+
+The `make test-k3d` target provides a fully automated end-to-end test suite:
+
+1. **Creates k3d cluster** with podman runtime, 1 control plane, 2 agents
+2. **Builds controller** image and pushes to local registry
+3. **Deploys controller** with CRDs to the cluster
+4. **Runs all tests** against the live controller
+5. **Cleans up** cluster, images, and containers
+
+### Usage
+
+```bash
+# Full test run with cleanup
+make test-k3d
+
+# Keep cluster running for debugging
+make test-k3d-keep IMG=localhost:5000/expo:latest
+
+# Manual cluster operations
+make k3d-setup                    # Create cluster
+make deploy IMG=localhost:...    # Deploy controller
+make k3d-logs                     # View logs
+make k3d-cleanup                  # Delete cluster
 ```
 
-### StatefulSet Creation
+### Test Cases
+
+##### Deployment Creation (k3d)
 ```
-✓ Should create StatefulSet with correct replicas
-✓ Should set ordinal pod naming
-✓ Should create headless service
+✓ Should create Deployment from Experiment with correct replicas
+✓ Should set experiment labels correctly
+✓ Should create StatefulSet when specified
+✓ Should set StatefulSet ordinal naming
 ```
 
-### ConfigMap Management
+#### Status Management (k3d)
+```
+✓ Should transition Experiment phase to Running
+✓ Should update TrafficServing status correctly
+✓ Should report pod readiness
+```
+
+#### Traffic Modes (k3d)
+```
+✓ Should handle split mode (canary) with correct percentage
+✓ Should create Ingress for canary traffic
+✓ Should handle all mode (shared pool)
+✓ Should handle none mode (isolated)
+```
+
+#### ConfigMap Management (k3d)
 ```
 ✓ Should create ConfigMap from spec.config
-✓ Should mount ConfigMap to pods
-✓ Should update ConfigMap on reconcile
+✓ Should mount ConfigMap to deployment
+✓ Should preserve config data
 ```
 
-### Status Updates
+#### Experiment Disabling (k3d)
 ```
-✓ Should transition through phases (Pending → Running)
-✓ Should report pod readiness
-✓ Should track traffic serving percentage
-```
-
-### Cleanup
-```
-✓ Should delete resources when disabled
-✓ Should delete resources when deleted
-✓ Should handle deletion cascades
+✓ Should disable experiment when enabled: false
+✓ Should delete deployment when disabled
+✓ Should update status to Disabled
 ```
 
-### Traffic Modes
+#### TTL and Auto-Cleanup (k3d)
 ```
-✓ Should set TrafficServing for none mode (0%)
-✓ Should set TrafficServing for split mode (trafficPercent%)
-✓ Should set TrafficServing for all mode (50%)
+✓ Should auto-disable when TTL expires
+✓ Should clean up resources after TTL
+✓ Should delete deployment on cleanup
+```
+
+#### Cluster Targeting (k3d)
+```
+✓ Should skip reconciliation when not targeted
+✓ Should reconcile when cluster matches target
+✓ Should validate cluster names
+```
+
+#### Error Handling (k3d)
+```
+✓ Should reject invalid workload types
+✓ Should handle spec validation errors
 ```
 
 ## Cluster Management

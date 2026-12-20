@@ -125,7 +125,7 @@ kubectl patch experiment feature-checkout-v2 \
 
 ## Project Status
 
-**Current:** 40/75 tasks complete (53%)
+**Current:** 44/75 tasks complete (59%)
 
 **Completed:**
 - ✅ Full CRD implementation with all spec fields
@@ -152,19 +152,20 @@ kubectl patch experiment feature-checkout-v2 \
 - ✅ GitHub Actions CI/CD workflow with k3d + podman
 - ✅ Error reporting and status messages
 
-**In Progress:**
-- 🔄 Webhook integration tests (10.7)
-- 🔄 Integration and validation workflows (16.1-16.4)
-- 🔄 Example repository structure (14.7-14.8)
+**Remaining (31 tasks):**
 
-**Remaining:**
-- 📋 Pod template copying from baseline (3.4)
-- 📋 Config override documentation (4.3)
-- 📋 Canary traffic tests (6.4, 7.2)
-- 📋 Cluster validation checks (9.2)
-- 📋 Webhook RBAC and testing (13.2-13.3)
-- 📋 Integration and validation (16.1-16.4)
-- 📋 Example repo structure (14.7-14.8)
+*Core Features (5 tasks):*
+- Pod template copying from baseline (3.4)
+- Config override documentation (4.3)  
+- Canary traffic e2e test (6.4)
+- All mode traffic e2e test (7.2)
+- Cluster validation CI check (9.2)
+
+*Webhook & Security (2 tasks):*
+- Webhook RBAC configuration (13.2)
+- Webhook RBAC testing (13.3)
+
+*Other (24 tasks across documentation, examples, CLI, testing)*
 
 ## Contributing
 

@@ -32,17 +32,17 @@ if ! podman ps -a | grep -q "$REGISTRY_NAME"; then
     echo "Registry created at localhost:5000"
 fi
 
-# Create k3d cluster using podman
-echo "Creating k3d cluster with podman..."
+# Create k3d cluster using podman (auto-detected)
+echo "Creating k3d cluster..."
 k3d cluster create "$CLUSTER_NAME" \
-    --runtime=podman \
     --agents=2 \
     --servers=1 \
     --volume /tmp/k3d-test:/var/lib/rancher/k3s/server/manifests \
     --port 8080:80@loadbalancer \
     --port 8443:443@loadbalancer \
     --registry-create "$REGISTRY_NAME" \
-    --registry-use "$REGISTRY_NAME"
+    --registry-use "$REGISTRY_NAME" \
+    --wait
 
 echo "Waiting for cluster to be ready..."
 sleep 5

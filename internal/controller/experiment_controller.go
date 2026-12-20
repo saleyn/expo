@@ -202,6 +202,24 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 
 	log.Info("Reconciliation complete", "experiment", exp.Name)
+
+	// If TTL is set, requeue to check expiration at the right time
+	if exp.Spec.TTL != nil && isEnabled(exp) && !shouldDisableDueToTTL(exp) {
+		ttlStr := *exp.Spec.TTL
+		duration, err := parseDuration(ttlStr)
+		if err == nil {
+			creationTime := exp.CreationTimestamp.Time
+			expirationTime := creationTime.Add(duration)
+			timeUntilExpiry := time.Until(expirationTime)
+			if timeUntilExpiry > 0 {
+				// Add 100ms buffer to ensure we catch the expiration
+				requeueAfter := timeUntilExpiry + 100*time.Millisecond
+				log.V(1).Info("Requeuing to check TTL expiration", "experiment", exp.Name, "requeueAfter", requeueAfter)
+				return ctrl.Result{RequeueAfter: requeueAfter}, nil
+			}
+		}
+	}
+
 	return ctrl.Result{}, nil
 }
 

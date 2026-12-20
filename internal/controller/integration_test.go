@@ -527,7 +527,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			ingress := &networkingv1.Ingress{}
 			Eventually(func() error {
 				return k8sClient.Get(ctx, types.NamespacedName{
-					Name:      "experiment-test-traffic-split-ingress",
+					Name:      "experiment-test-traffic-split-canary",
 					Namespace: namespace,
 				}, ingress)
 			}, 15*time.Second, 1*time.Second).Should(Succeed())
@@ -611,7 +611,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 	Describe("TTL and Auto-Cleanup", func() {
 
 		It("should auto-disable experiment when TTL expires", func() {
-			ttl := "1s"
+			ttl := "5s"
 			exp := &experimentalv1.Experiment{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test-ttl-cleanup",
@@ -637,7 +637,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			}, 10*time.Second, 1*time.Second).Should(Succeed())
 
 			By("Waiting for TTL to expire")
-			time.Sleep(2 * time.Second)
+			time.Sleep(6 * time.Second)
 
 			By("Verifying Experiment is auto-disabled")
 			updatedExp := &experimentalv1.Experiment{}

@@ -1,0 +1,190 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package v1
+
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+)
+
+// TrafficMode defines how traffic is routed to experiment pods
+// +kubebuilder:validation:Enum=none;split;all
+type TrafficMode string
+
+const (
+	// TrafficModeNone: Experiment pods are isolated, no user traffic
+	TrafficModeNone TrafficMode = "none"
+	// TrafficModeSplit: Manual canary via weighted Ingress
+	TrafficModeSplit TrafficMode = "split"
+	// TrafficModeAll: Experiment pods join production Service pool
+	TrafficModeAll TrafficMode = "all"
+)
+
+// WorkloadType defines the type of workload to create for the experiment
+// +kubebuilder:validation:Enum=Deployment;StatefulSet
+type WorkloadType string
+
+const (
+	WorkloadTypeDeployment  WorkloadType = "Deployment"
+	WorkloadTypeStatefulSet WorkloadType = "StatefulSet"
+)
+
+// ExperimentPhase represents the current phase of an experiment
+// +kubebuilder:validation:Enum=Pending;Running;Disabled;Failed
+type ExperimentPhase string
+
+const (
+	PhasePending  ExperimentPhase = "Pending"
+	PhaseRunning  ExperimentPhase = "Running"
+	PhaseDisabled ExperimentPhase = "Disabled"
+	PhaseFailed   ExperimentPhase = "Failed"
+)
+
+// ExperimentSpec defines the desired state of Experiment
+type ExperimentSpec struct {
+	// Branch is the git branch name or image tag identifier
+	// +kubebuilder:validation:MinLength=1
+	Branch string `json:"branch"`
+
+	// WorkloadType is the type of workload to create
+	// +kubebuilder:validation:Required
+	WorkloadType WorkloadType `json:"workloadType"`
+
+	// Image is the container image URI. If omitted, derived from registry + branch
+	// +optional
+	Image *string `json:"image,omitempty"`
+
+	// Replicas is the number of pod replicas
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	// +kubebuilder:default=1
+	Replicas *int32 `json:"replicas,omitempty"`
+
+	// Traffic mode for routing user traffic
+	// +optional
+	// +kubebuilder:default=none
+	Traffic TrafficMode `json:"traffic,omitempty"`
+
+	// TrafficPercent is the percentage of traffic for split mode (0-100)
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=100
+	// +optional
+	// +kubebuilder:default=10
+	TrafficPercent *int32 `json:"trafficPercent,omitempty"`
+
+	// BaselineSelector selects production pods for template copying
+	// +optional
+	BaselineSelector map[string]string `json:"baselineSelector,omitempty"`
+
+	// Config contains experiment-specific configuration as key-value pairs
+	// +optional
+	Config map[string]string `json:"config,omitempty"`
+
+	// Enabled controls whether the experiment is active
+	// +optional
+	// +kubebuilder:default=true
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// TTL is the time-to-live for the experiment (e.g., "7d", "48h")
+	// +optional
+	TTL *string `json:"ttl,omitempty"`
+
+	// TargetClusters specifies which clusters run this experiment
+	// +optional
+	TargetClusters []string `json:"targetClusters,omitempty"`
+
+	// Host is the hostname for split mode canary Ingress
+	// +optional
+	Host *string `json:"host,omitempty"`
+
+	// GitWebhookSecret is the secret for validating git webhook signatures
+	// +optional
+	GitWebhookSecret *string `json:"gitWebhookSecret,omitempty"`
+
+	// GitProvider is the git provider type (github, gitlab, gitea)
+	// +optional
+	GitProvider *string `json:"gitProvider,omitempty"`
+
+	// DisableOnMerge controls whether experiment auto-disables when branch is merged
+	// +optional
+	DisableOnMerge *bool `json:"disableOnMerge,omitempty"`
+}
+
+// ExperimentStatus defines the observed state of Experiment
+type ExperimentStatus struct {
+	// Phase is the current lifecycle phase of the experiment
+	// +optional
+	Phase ExperimentPhase `json:"phase,omitempty"`
+
+	// PodsReady is a human-readable pod readiness count (e.g., "2/2")
+	// +optional
+	PodsReady string `json:"podsReady,omitempty"`
+
+	// TrafficServing is the actual traffic percentage being served
+	// +optional
+	TrafficServing string `json:"trafficServing,omitempty"`
+
+	// Conditions represent the current state of the Experiment resource
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// ObservedGeneration reflects the generation of the most recently observed Experiment
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// Message provides human-readable status message
+	// +optional
+	Message string `json:"message,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+
+// Experiment is the Schema for the experiments API
+type Experiment struct {
+	metav1.TypeMeta `json:",inline"`
+
+	// metadata is a standard object metadata
+	// +optional
+	metav1.ObjectMeta `json:"metadata,omitzero"`
+
+	// spec defines the desired state of Experiment
+	// +required
+	Spec ExperimentSpec `json:"spec"`
+
+	// status defines the observed state of Experiment
+	// +optional
+	Status ExperimentStatus `json:"status,omitzero"`
+}
+
+// +kubebuilder:object:root=true
+
+// ExperimentList contains a list of Experiment
+type ExperimentList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitzero"`
+	Items           []Experiment `json:"items"`
+}
+
+func init() {
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(SchemeGroupVersion, &Experiment{}, &ExperimentList{})
+		return nil
+	})
+}

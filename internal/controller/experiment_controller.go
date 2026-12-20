@@ -1,0 +1,480 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"fmt"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+
+	experimentalv1 "github.com/saleyn/expo/api/v1"
+)
+
+const (
+	experimentLabelKey = "experiment"
+	experimentNameLabelKey = "experiment-name"
+	experimentSourceLabelKey = "experiment-source"
+)
+
+// ExperimentReconciler reconciles a Experiment object
+type ExperimentReconciler struct {
+	client.Client
+	Scheme *runtime.Scheme
+}
+
+// +kubebuilder:rbac:groups=expo.k8s.io,resources=experiments,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=expo.k8s.io,resources=experiments/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=expo.k8s.io,resources=experiments/finalizers,verbs=update
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=ingresses,verbs=get;list;watch;create;update;patch;delete
+
+// Reconcile implements the reconciliation loop for Experiment resources
+func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+
+	// Fetch the Experiment resource
+	exp := &experimentalv1.Experiment{}
+	if err := r.Get(ctx, req.NamespacedName, exp); err != nil {
+		if apierrors.IsNotFound(err) {
+			log.V(1).Info("Experiment deleted", "experiment", req.NamespacedName)
+			return ctrl.Result{}, nil
+		}
+		log.Error(err, "Failed to get Experiment", "experiment", req.NamespacedName)
+		return ctrl.Result{}, err
+	}
+
+	log.Info("Reconciling Experiment",
+		"experiment", exp.Name,
+		"branch", exp.Spec.Branch,
+		"workloadType", exp.Spec.WorkloadType,
+		"traffic", exp.Spec.Traffic,
+	)
+
+	// Check if experiment is enabled
+	if !isEnabled(exp) {
+		log.Info("Experiment is disabled, cleaning up resources", "experiment", exp.Name)
+		if err := r.cleanupResources(ctx, exp); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{}, nil
+	}
+
+	// Update status to Pending initially
+	if exp.Status.Phase == "" {
+		exp.Status.Phase = experimentalv1.PhasePending
+		if err := r.Status().Update(ctx, exp); err != nil {
+			log.Error(err, "Failed to update Experiment status to Pending")
+			return ctrl.Result{}, err
+		}
+	}
+
+	// Reconcile ConfigMap if config is provided
+	if err := r.reconcileConfigMap(ctx, exp); err != nil {
+		log.Error(err, "Failed to reconcile ConfigMap")
+		exp.Status.Phase = experimentalv1.PhaseFailed
+		exp.Status.Message = fmt.Sprintf("Failed to reconcile ConfigMap: %v", err)
+		r.Status().Update(ctx, exp)
+		return ctrl.Result{}, err
+	}
+
+	// Reconcile workload (Deployment or StatefulSet)
+	if err := r.reconcileWorkload(ctx, exp); err != nil {
+		log.Error(err, "Failed to reconcile workload")
+		exp.Status.Phase = experimentalv1.PhaseFailed
+		exp.Status.Message = fmt.Sprintf("Failed to reconcile workload: %v", err)
+		r.Status().Update(ctx, exp)
+		return ctrl.Result{}, err
+	}
+
+	// Reconcile traffic routing based on mode
+	traffic := experimentalv1.TrafficModeNone
+	if exp.Spec.Traffic != "" {
+		traffic = exp.Spec.Traffic
+	}
+
+	if err := r.reconcileTraffic(ctx, exp, traffic); err != nil {
+		log.Error(err, "Failed to reconcile traffic", "mode", traffic)
+		exp.Status.Phase = experimentalv1.PhaseFailed
+		exp.Status.Message = fmt.Sprintf("Failed to reconcile traffic: %v", err)
+		r.Status().Update(ctx, exp)
+		return ctrl.Result{}, err
+	}
+
+	// TODO: Handle TTL expiration
+	// TODO: Validate gating conditions (single canary per host, cluster targeting)
+
+	// Update status to Running
+	exp.Status.Phase = experimentalv1.PhaseRunning
+	if err := r.Status().Update(ctx, exp); err != nil {
+		log.Error(err, "Failed to update Experiment status to Running")
+		return ctrl.Result{}, err
+	}
+
+	log.Info("Reconciliation complete", "experiment", exp.Name)
+	return ctrl.Result{}, nil
+}
+
+// isEnabled returns true if the experiment is enabled
+func isEnabled(exp *experimentalv1.Experiment) bool {
+	if exp.Spec.Enabled == nil {
+		return true
+	}
+	return *exp.Spec.Enabled
+}
+
+// reconcileConfigMap creates or updates the ConfigMap for the experiment
+func (r *ExperimentReconciler) reconcileConfigMap(ctx context.Context, exp *experimentalv1.Experiment) error {
+	log := logf.FromContext(ctx)
+
+	if len(exp.Spec.Config) == 0 {
+		log.V(1).Info("No config specified, skipping ConfigMap creation", "experiment", exp.Name)
+		return nil
+	}
+
+	configMapName := fmt.Sprintf("experiment-%s-config", exp.Name)
+	configMap := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      configMapName,
+			Namespace: exp.Namespace,
+			Labels: map[string]string{
+				"app.kubernetes.io/name":  "experiment",
+				experimentNameLabelKey:    exp.Name,
+				experimentLabelKey:        "true",
+			},
+		},
+		Data: exp.Spec.Config,
+	}
+
+	if err := r.Create(ctx, configMap); err != nil {
+		if apierrors.IsAlreadyExists(err) {
+			log.V(1).Info("ConfigMap already exists, updating", "configmap", configMapName)
+			if err := r.Update(ctx, configMap); err != nil {
+				return fmt.Errorf("failed to update ConfigMap: %w", err)
+			}
+		} else {
+			return fmt.Errorf("failed to create ConfigMap: %w", err)
+		}
+	}
+
+	log.Info("ConfigMap reconciled", "configmap", configMapName)
+	return nil
+}
+
+// reconcileWorkload creates or updates the Deployment or StatefulSet
+func (r *ExperimentReconciler) reconcileWorkload(ctx context.Context, exp *experimentalv1.Experiment) error {
+	switch exp.Spec.WorkloadType {
+	case experimentalv1.WorkloadTypeDeployment:
+		return r.reconcileDeployment(ctx, exp)
+	case experimentalv1.WorkloadTypeStatefulSet:
+		return r.reconcileStatefulSet(ctx, exp)
+	default:
+		return fmt.Errorf("unsupported workload type: %s", exp.Spec.WorkloadType)
+	}
+}
+
+// reconcileDeployment creates or updates the experiment Deployment
+func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *experimentalv1.Experiment) error {
+	log := logf.FromContext(ctx)
+
+	deploymentName := fmt.Sprintf("experiment-%s", exp.Name)
+	replicas := int32(1)
+	if exp.Spec.Replicas != nil {
+		replicas = *exp.Spec.Replicas
+	}
+
+	image := exp.Spec.Image
+	if image == nil {
+		defaultImage := fmt.Sprintf("ghcr.io/saleyn/experiment-k8s-controller:%s", exp.Spec.Branch)
+		image = &defaultImage
+	}
+
+	labels := map[string]string{
+		"app.kubernetes.io/name": "experiment",
+		experimentLabelKey:        "true",
+		experimentNameLabelKey:    exp.Name,
+	}
+
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      deploymentName,
+			Namespace: exp.Namespace,
+			Labels:    labels,
+		},
+		Spec: appsv1.DeploymentSpec{
+			Replicas: &replicas,
+			Selector: &metav1.LabelSelector{
+				MatchLabels: map[string]string{
+					experimentNameLabelKey: exp.Name,
+				},
+			},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{
+					Labels: labels,
+				},
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{
+						{
+							Name:  "experiment",
+							Image: *image,
+							Ports: []corev1.ContainerPort{
+								{
+									Name:          "http",
+									ContainerPort: 8080,
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	// Add ConfigMap volume if config exists
+	if len(exp.Spec.Config) > 0 {
+		configMapName := fmt.Sprintf("experiment-%s-config", exp.Name)
+		deployment.Spec.Template.Spec.Volumes = append(
+			deployment.Spec.Template.Spec.Volumes,
+			corev1.Volume{
+				Name: "config",
+				VolumeSource: corev1.VolumeSource{
+					ConfigMap: &corev1.ConfigMapVolumeSource{
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: configMapName,
+						},
+					},
+				},
+			},
+		)
+
+		deployment.Spec.Template.Spec.Containers[0].VolumeMounts = append(
+			deployment.Spec.Template.Spec.Containers[0].VolumeMounts,
+			corev1.VolumeMount{
+				Name:      "config",
+				MountPath: "/etc/config",
+			},
+		)
+	}
+
+	if err := r.Create(ctx, deployment); err != nil {
+		if apierrors.IsAlreadyExists(err) {
+			log.V(1).Info("Deployment already exists, updating", "deployment", deploymentName)
+			if err := r.Update(ctx, deployment); err != nil {
+				return fmt.Errorf("failed to update Deployment: %w", err)
+			}
+		} else {
+			return fmt.Errorf("failed to create Deployment: %w", err)
+		}
+	}
+
+	log.Info("Deployment reconciled", "deployment", deploymentName, "replicas", replicas)
+	return nil
+}
+
+// reconcileStatefulSet creates or updates the experiment StatefulSet
+func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *experimentalv1.Experiment) error {
+	log := logf.FromContext(ctx)
+
+	statefulSetName := fmt.Sprintf("experiment-%s", exp.Name)
+	replicas := int32(1)
+	if exp.Spec.Replicas != nil {
+		replicas = *exp.Spec.Replicas
+	}
+
+	image := exp.Spec.Image
+	if image == nil {
+		defaultImage := fmt.Sprintf("ghcr.io/saleyn/experiment-k8s-controller:%s", exp.Spec.Branch)
+		image = &defaultImage
+	}
+
+	labels := map[string]string{
+		"app.kubernetes.io/name": "experiment",
+		experimentLabelKey:        "true",
+		experimentNameLabelKey:    exp.Name,
+	}
+
+	statefulSet := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      statefulSetName,
+			Namespace: exp.Namespace,
+			Labels:    labels,
+		},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas: &replicas,
+			ServiceName: fmt.Sprintf("%s-headless", statefulSetName),
+			Selector: &metav1.LabelSelector{
+				MatchLabels: map[string]string{
+					experimentNameLabelKey: exp.Name,
+				},
+			},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{
+					Labels: labels,
+				},
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{
+						{
+							Name:  "experiment",
+							Image: *image,
+							Ports: []corev1.ContainerPort{
+								{
+									Name:          "http",
+									ContainerPort: 8080,
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	// Add ConfigMap volume if config exists
+	if len(exp.Spec.Config) > 0 {
+		configMapName := fmt.Sprintf("experiment-%s-config", exp.Name)
+		statefulSet.Spec.Template.Spec.Volumes = append(
+			statefulSet.Spec.Template.Spec.Volumes,
+			corev1.Volume{
+				Name: "config",
+				VolumeSource: corev1.VolumeSource{
+					ConfigMap: &corev1.ConfigMapVolumeSource{
+						LocalObjectReference: corev1.LocalObjectReference{
+							Name: configMapName,
+						},
+					},
+				},
+			},
+		)
+
+		statefulSet.Spec.Template.Spec.Containers[0].VolumeMounts = append(
+			statefulSet.Spec.Template.Spec.Containers[0].VolumeMounts,
+			corev1.VolumeMount{
+				Name:      "config",
+				MountPath: "/etc/config",
+			},
+		)
+	}
+
+	if err := r.Create(ctx, statefulSet); err != nil {
+		if apierrors.IsAlreadyExists(err) {
+			log.V(1).Info("StatefulSet already exists, updating", "statefulset", statefulSetName)
+			if err := r.Update(ctx, statefulSet); err != nil {
+				return fmt.Errorf("failed to update StatefulSet: %w", err)
+			}
+		} else {
+			return fmt.Errorf("failed to create StatefulSet: %w", err)
+		}
+	}
+
+	log.Info("StatefulSet reconciled", "statefulset", statefulSetName, "replicas", replicas)
+	return nil
+}
+
+// cleanupResources removes all resources associated with the experiment
+func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experimentalv1.Experiment) error {
+	log := logf.FromContext(ctx)
+
+	// Delete Deployment if workloadType is Deployment
+	if exp.Spec.WorkloadType == experimentalv1.WorkloadTypeDeployment {
+		deploymentName := fmt.Sprintf("experiment-%s", exp.Name)
+		if err := r.Delete(ctx, &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      deploymentName,
+				Namespace: exp.Namespace,
+			},
+		}); err != nil && !apierrors.IsNotFound(err) {
+			log.Error(err, "Failed to delete Deployment", "deployment", deploymentName)
+			return err
+		}
+		log.V(1).Info("Deleted Deployment", "deployment", deploymentName)
+	}
+
+	// Delete StatefulSet if workloadType is StatefulSet
+	if exp.Spec.WorkloadType == experimentalv1.WorkloadTypeStatefulSet {
+		statefulSetName := fmt.Sprintf("experiment-%s", exp.Name)
+		if err := r.Delete(ctx, &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      statefulSetName,
+				Namespace: exp.Namespace,
+			},
+		}); err != nil && !apierrors.IsNotFound(err) {
+			log.Error(err, "Failed to delete StatefulSet", "statefulset", statefulSetName)
+			return err
+		}
+		log.V(1).Info("Deleted StatefulSet", "statefulset", statefulSetName)
+	}
+
+	// Delete ConfigMap if it exists
+	configMapName := fmt.Sprintf("experiment-%s-config", exp.Name)
+	if err := r.Delete(ctx, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      configMapName,
+			Namespace: exp.Namespace,
+		},
+	}); err != nil && !apierrors.IsNotFound(err) {
+		log.Error(err, "Failed to delete ConfigMap", "configmap", configMapName)
+		return err
+	}
+
+	log.V(1).Info("Cleaned up resources for experiment", "experiment", exp.Name)
+	return nil
+}
+
+// reconcileTraffic handles traffic routing based on the traffic mode
+func (r *ExperimentReconciler) reconcileTraffic(ctx context.Context, exp *experimentalv1.Experiment, traffic experimentalv1.TrafficMode) error {
+	log := logf.FromContext(ctx)
+
+	switch traffic {
+	case experimentalv1.TrafficModeNone:
+		log.V(1).Info("Traffic mode: none (experiment pods isolated)", "experiment", exp.Name)
+		exp.Status.TrafficServing = "0%"
+		return nil
+
+	case experimentalv1.TrafficModeSplit:
+		log.Info("Traffic mode: split (manual canary)", "experiment", exp.Name)
+		// TODO: Implement split mode Service and Ingress creation
+		exp.Status.TrafficServing = fmt.Sprintf("%d%%", *exp.Spec.TrafficPercent)
+		return nil
+
+	case experimentalv1.TrafficModeAll:
+		log.Info("Traffic mode: all (experiment pods in production pool)", "experiment", exp.Name)
+		// TODO: Implement all mode Service modification
+		exp.Status.TrafficServing = "50%"
+		return nil
+
+	default:
+		return fmt.Errorf("unknown traffic mode: %s", traffic)
+	}
+}
+
+// SetupWithManager sets up the controller with the Manager.
+func (r *ExperimentReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&experimentalv1.Experiment{}).
+		Named("experiment").
+		Complete(r)
+}

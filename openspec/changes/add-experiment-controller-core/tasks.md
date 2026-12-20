@@ -79,13 +79,13 @@
 
 ## 8. TTL and Automatic Cleanup
 
-- [ ] 8.1 Implement TTL tracking: store creation time in Experiment status,
+- [x] 8.1 Implement TTL tracking: store creation time in Experiment status,
   implement timer logic to auto-disable experiment when TTL expires and verify
   experiment is auto-disabled after specified duration
-- [ ] 8.2 Implement cleanup reconciliation: when experiment is disabled via TTL
+- [x] 8.2 Implement cleanup reconciliation: when experiment is disabled via TTL
   (or manually set `enabled: false`), all resources (Deployment/StatefulSet,
   ConfigMap, Service, Ingress) are removed in single reconciliation
-- [ ] 8.3 Write test verifying orphaned resources do not remain after experiment
+- [x] 8.3 Write test verifying orphaned resources do not remain after experiment
   TTL expiry and verify no dangling ConfigMaps, Services, or Ingresses
 
 ## 9. Validation, Error Handling, and Cluster Targeting

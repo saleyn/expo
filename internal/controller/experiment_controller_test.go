@@ -27,7 +27,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	experimentalv1 "github.com/saleyn/experiment-k8s-controller/api/v1"
+	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
 
 var _ = Describe("Experiment Controller", func() {

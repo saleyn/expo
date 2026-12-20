@@ -270,6 +270,52 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			}, 10*time.Second, 1*time.Second).Should(Equal("0%"))
 		})
 	})
+
+	Describe("TTL and Auto-Cleanup", func() {
+
+		It("should auto-disable experiment when TTL expires", func() {
+			ttl := "1s"
+			exp := &experimentalv1.Experiment{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-ttl-cleanup",
+					Namespace: namespace,
+				},
+				Spec: experimentalv1.ExperimentSpec{
+					Branch:       "feature/test",
+					WorkloadType: experimentalv1.WorkloadTypeDeployment,
+					TTL:          &ttl,
+				},
+			}
+
+			By("Creating Experiment with 1s TTL")
+			Expect(k8sClient.Create(ctx, exp)).Should(Succeed())
+
+			By("Verifying Deployment is created")
+			deployment := &appsv1.Deployment{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, types.NamespacedName{
+					Name:      "experiment-test-ttl-cleanup",
+					Namespace: namespace,
+				}, deployment)
+			}, 10*time.Second, 1*time.Second).Should(Succeed())
+
+			By("Waiting for TTL to expire")
+			time.Sleep(2 * time.Second)
+
+			By("Verifying Experiment is auto-disabled")
+			updatedExp := &experimentalv1.Experiment{}
+			Eventually(func() experimentalv1.ExperimentPhase {
+				k8sClient.Get(ctx, types.NamespacedName{
+					Name:      exp.Name,
+					Namespace: namespace,
+				}, updatedExp)
+				return updatedExp.Status.Phase
+			}, 10*time.Second, 1*time.Second).Should(Equal(experimentalv1.PhaseDisabled))
+
+			By("Verifying message indicates TTL cleanup")
+			Expect(updatedExp.Status.Message).To(ContainSubstring("TTL"))
+		})
+	})
 })
 
 // Helper functions

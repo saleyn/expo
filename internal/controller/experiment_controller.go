@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -86,13 +87,29 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, nil
 	}
 
-	// Update status to Pending initially
+	// Initialize status fields if needed
 	if exp.Status.Phase == "" {
 		exp.Status.Phase = experimentalv1.PhasePending
+		exp.Status.ObservedGeneration = exp.Generation
 		if err := r.Status().Update(ctx, exp); err != nil {
 			log.Error(err, "Failed to update Experiment status to Pending")
 			return ctrl.Result{}, err
 		}
+	}
+
+	// Check TTL and auto-disable if expired
+	if exp.Spec.TTL != nil && isEnabled(exp) && shouldDisableDueToTTL(exp) {
+		log.Info("TTL expired, disabling experiment", "experiment", exp.Name, "ttl", exp.Spec.TTL)
+		enabled := false
+		exp.Spec.Enabled = &enabled
+		if err := r.Update(ctx, exp); err != nil {
+			log.Error(err, "Failed to auto-disable experiment due to TTL")
+			return ctrl.Result{}, err
+		}
+		exp.Status.Phase = experimentalv1.PhaseDisabled
+		exp.Status.Message = fmt.Sprintf("Experiment auto-disabled after TTL: %s", *exp.Spec.TTL)
+		r.Status().Update(ctx, exp)
+		return ctrl.Result{}, nil
 	}
 
 	// Reconcile ConfigMap if config is provided
@@ -127,7 +144,6 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
-	// TODO: Handle TTL expiration
 	// TODO: Validate gating conditions (single canary per host, cluster targeting)
 
 	// Update status to Running
@@ -147,6 +163,58 @@ func isEnabled(exp *experimentalv1.Experiment) bool {
 		return true
 	}
 	return *exp.Spec.Enabled
+}
+
+// shouldDisableDueToTTL checks if the experiment TTL has expired
+func shouldDisableDueToTTL(exp *experimentalv1.Experiment) bool {
+	if exp.Spec.TTL == nil {
+		return false
+	}
+
+	// Parse TTL duration
+	ttl := *exp.Spec.TTL
+	duration, err := parseDuration(ttl)
+	if err != nil {
+		return false
+	}
+
+	// Get creation time
+	creationTime := exp.ObjectMeta.CreationTimestamp.Time
+	expirationTime := creationTime.Add(duration)
+
+	return time.Now().After(expirationTime)
+}
+
+// parseDuration parses a duration string (e.g., "7d", "48h")
+func parseDuration(s string) (time.Duration, error) {
+	// Handle common formats: 7d, 48h, 30m, 60s
+	if len(s) == 0 {
+		return 0, fmt.Errorf("empty duration string")
+	}
+
+	var multiplier time.Duration
+	unit := s[len(s)-1:]
+
+	switch unit {
+	case "d":
+		multiplier = 24 * time.Hour
+	case "h":
+		multiplier = time.Hour
+	case "m":
+		multiplier = time.Minute
+	case "s":
+		multiplier = time.Second
+	default:
+		return time.ParseDuration(s)
+	}
+
+	numStr := s[:len(s)-1]
+	num, err := time.ParseDuration(numStr + "s")
+	if err != nil {
+		return 0, err
+	}
+
+	return num * multiplier / time.Second, nil
 }
 
 // reconcileConfigMap creates or updates the ConfigMap for the experiment

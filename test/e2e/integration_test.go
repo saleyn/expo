@@ -316,6 +316,63 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			Expect(updatedExp.Status.Message).To(ContainSubstring("TTL"))
 		})
 	})
+
+	Describe("Cluster Targeting", func() {
+
+		It("should skip reconciliation when not targeted for cluster", func() {
+			clusters := []string{"other-cluster"}
+			exp := &experimentalv1.Experiment{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-cluster-targeting",
+					Namespace: namespace,
+				},
+				Spec: experimentalv1.ExperimentSpec{
+					Branch:         "feature/test",
+					WorkloadType:   experimentalv1.WorkloadTypeDeployment,
+					TargetClusters: clusters,
+				},
+			}
+
+			By("Creating Experiment with wrong target cluster")
+			Expect(k8sClient.Create(ctx, exp)).Should(Succeed())
+
+			By("Verifying Deployment is NOT created (not targeted)")
+			deployment := &appsv1.Deployment{}
+			Consistently(func() error {
+				return k8sClient.Get(ctx, types.NamespacedName{
+					Name:      "experiment-test-cluster-targeting",
+					Namespace: namespace,
+				}, deployment)
+			}, 5*time.Second, 1*time.Second).Should(HaveOccurred())
+		})
+
+		It("should reconcile when targeted for this cluster", func() {
+			clusters := []string{"default-cluster"}
+			exp := &experimentalv1.Experiment{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-cluster-match",
+					Namespace: namespace,
+				},
+				Spec: experimentalv1.ExperimentSpec{
+					Branch:         "feature/test",
+					WorkloadType:   experimentalv1.WorkloadTypeDeployment,
+					TargetClusters: clusters,
+				},
+			}
+
+			By("Creating Experiment with matching target cluster")
+			Expect(k8sClient.Create(ctx, exp)).Should(Succeed())
+
+			By("Verifying Deployment is created")
+			deployment := &appsv1.Deployment{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, types.NamespacedName{
+					Name:      "experiment-test-cluster-match",
+					Namespace: namespace,
+				}, deployment)
+			}, 10*time.Second, 1*time.Second).Should(Succeed())
+		})
+	})
 })
 
 // Helper functions

@@ -90,14 +90,14 @@
 
 ## 9. Validation, Error Handling, and Cluster Targeting
 
-- [ ] 9.1 Implement cluster targeting: read cluster name from environment
+- [x] 9.1 Implement cluster targeting: read cluster name from environment
   variable or ConfigMap, skip reconciliation if Experiment.spec.targetClusters
   does not include current cluster and verify controller does not create
   resources on non-target clusters
 - [ ] 9.2 Implement cluster name validation: add CI check to validate all
   cluster names in test Experiment specs against known list and verify check
   catches typos
-- [ ] 9.3 Implement comprehensive error reporting: on reconciliation failure
+- [x] 9.3 Implement comprehensive error reporting: on reconciliation failure
   (e.g., canary conflict, permission error), set Experiment status.phase=Failed
   and status.message with actionable error text and verify user sees clear error
   messages

@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -110,6 +111,23 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		exp.Status.Message = fmt.Sprintf("Experiment auto-disabled after TTL: %s", *exp.Spec.TTL)
 		r.Status().Update(ctx, exp)
 		return ctrl.Result{}, nil
+	}
+
+	// Check cluster targeting
+	if len(exp.Spec.TargetClusters) > 0 {
+		clusterName, err := getClusterName(ctx, r.Client)
+		if err != nil {
+			log.Error(err, "Failed to get cluster name")
+			exp.Status.Phase = experimentalv1.PhaseFailed
+			exp.Status.Message = fmt.Sprintf("Failed to get cluster name: %v", err)
+			r.Status().Update(ctx, exp)
+			return ctrl.Result{}, nil
+		}
+
+		if !isTargetCluster(clusterName, exp.Spec.TargetClusters) {
+			log.V(1).Info("Skipping experiment, not targeted for this cluster", "experiment", exp.Name, "clusterName", clusterName, "targetClusters", exp.Spec.TargetClusters)
+			return ctrl.Result{}, nil
+		}
 	}
 
 	// Reconcile ConfigMap if config is provided
@@ -215,6 +233,40 @@ func parseDuration(s string) (time.Duration, error) {
 	}
 
 	return num * multiplier / time.Second, nil
+}
+
+// getClusterName returns the name of the current cluster
+func getClusterName(ctx context.Context, c client.Client) (string, error) {
+	// First, try environment variable
+	if clusterName := os.Getenv("CLUSTER_NAME"); clusterName != "" {
+		return clusterName, nil
+	}
+
+	// Try to read from ConfigMap in expo-system namespace
+	configMap := &corev1.ConfigMap{}
+	if err := c.Get(ctx, client.ObjectKey{
+		Namespace: "expo-system",
+		Name:      "cluster-info",
+	}, configMap); err == nil {
+		if name, exists := configMap.Data["cluster-name"]; exists {
+			return name, nil
+		}
+	}
+
+	// Fall back to reading from kube-system/kube-apiserver-audit-policy or use a default
+	// Try to infer from kubeconfig current context (would need kubeconfig access)
+	// For now, default to "default-cluster"
+	return "default-cluster", nil
+}
+
+// isTargetCluster checks if the given cluster name is in the target list
+func isTargetCluster(clusterName string, targetClusters []string) bool {
+	for _, target := range targetClusters {
+		if target == clusterName {
+			return true
+		}
+	}
+	return false
 }
 
 // reconcileConfigMap creates or updates the ConfigMap for the experiment

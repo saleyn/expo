@@ -1,0 +1,40 @@
+---
+# Isolated Experiment (traffic: none)
+#
+# This experiment runs in complete isolation with no user traffic.
+# Perfect for testing feature branches without any risk.
+#
+# Features:
+# - No traffic routing (0% of requests)
+# - Pods are labeled with experiment=true
+# - Production pods are excluded from routing
+# - Can coexist with other experiments
+#
+apiVersion: expo.k8s.io/v1
+kind: Experiment
+metadata:
+  name: checkout-v2-isolated
+  namespace: production
+spec:
+  branch: feature/checkout-v2
+  workloadType: Deployment
+  replicas: 2
+  image: ghcr.io/mycompany/api:feature-checkout-v2
+  traffic: none
+  ttl: "7d"
+  config:
+    LOG_LEVEL: debug
+    FEATURE_FLAG: checkout_v2
+  enabled: true
+---
+# Example: Traffic isolated (no user requests routed)
+#
+# Status will show:
+# - phase: Running
+# - podsReady: 2/2
+# - trafficServing: 0%
+#
+# Resources created:
+# - Deployment: experiment-checkout-v2-isolated
+# - ConfigMap: experiment-checkout-v2-isolated-config
+# - Service: None (experiment pods not in production pool)

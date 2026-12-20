@@ -1,0 +1,68 @@
+---
+# Multi-Cluster Experiment
+#
+# This experiment targets specific clusters in your infrastructure.
+# Perfect for gradual rollout across regions or testing on specific clusters.
+#
+# Features:
+# - targetClusters filters which clusters run the experiment
+# - Skips reconciliation if not targeted for the cluster
+# - Use with ArgoCD/Flux to auto-deploy to multiple clusters
+# - Cluster name from CLUSTER_NAME env var or cluster-info ConfigMap
+#
+apiVersion: expo.k8s.io/v1
+kind: Experiment
+metadata:
+  name: new-auth-us-west
+  namespace: production
+spec:
+  branch: feature/oauth2-integration
+  workloadType: StatefulSet
+  replicas: 2
+
+  # Only run on specific clusters
+  targetClusters:
+    - us-west-1
+    - us-west-2
+
+  traffic: split
+  trafficPercent: 5
+  host: api.us-west.example.com
+
+  ttl: "21d"
+  config:
+    AUTH_PROVIDER: oauth2
+    LOG_LEVEL: debug
+  enabled: true
+---
+# Example: Multi-cluster rollout
+#
+# Resources created on matching clusters only:
+# - StatefulSet: experiment-new-auth-us-west (on us-west-1, us-west-2)
+# - ConfigMap: experiment-new-auth-us-west-config (on us-west-1, us-west-2)
+# - Service and Ingress: (on us-west-1, us-west-2)
+#
+# Resources NOT created on other clusters:
+# - Skips reconciliation on eu-central-1, ap-south-1, etc.
+#
+# How clusters are identified:
+# 1. CLUSTER_NAME environment variable (if set in controller Deployment)
+# 2. cluster-info ConfigMap in expo-system namespace
+# 3. Defaults to "default-cluster"
+#
+# Setting cluster name in Deployment:
+#   spec:
+#     containers:
+#     - name: manager
+#       env:
+#       - name: CLUSTER_NAME
+#         value: "us-west-1"
+#
+# Setting via ConfigMap:
+#   apiVersion: v1
+#   kind: ConfigMap
+#   metadata:
+#     name: cluster-info
+#     namespace: expo-system
+#   data:
+#     cluster-name: "us-west-1"

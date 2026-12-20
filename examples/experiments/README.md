@@ -1,0 +1,223 @@
+# Experiment Examples
+
+This directory contains practical examples of Experiment resources for different use cases.
+
+## Examples
+
+### [isolated-experiment.yaml](isolated-experiment.yaml)
+**Isolated experiments with no user traffic**
+
+Best for:
+- Testing new features safely
+- Integration testing in production cluster
+- Validating infrastructure changes
+- Risk-free feature branch testing
+
+Features:
+- `traffic: none` mode
+- Zero user impact
+- Can coexist with other experiments
+- Automatic cleanup after TTL
+
+### [canary-experiment.yaml](canary-experiment.yaml)
+**Gradual rollout with controlled traffic**
+
+Best for:
+- Progressive feature rollout
+- Measuring impact before full deployment
+- Gradual performance testing
+- Quick rollback capability
+
+Features:
+- `traffic: split` mode with NGINX canary
+- Adjustable `trafficPercent` (0-100)
+- Live traffic percentage adjustment
+- One canary per hostname (conflict detection)
+
+### [shared-pool-experiment.yaml](shared-pool-experiment.yaml)
+**New code integrated with production pool**
+
+Best for:
+- Testing code that must coexist with existing code
+- Load balancing experimental pods equally
+- Features that need production traffic patterns
+- Simple deployment with automatic distribution
+
+Features:
+- `traffic: all` mode
+- Automatic load balancing by replica count
+- No separate routing configuration
+- Straightforward failure modes
+
+### [multi-cluster-experiment.yaml](multi-cluster-experiment.yaml)
+**Testing across multiple clusters**
+
+Best for:
+- Multi-region rollouts
+- Gradual cluster-by-cluster deployment
+- Regional feature testing
+- Cluster-specific validation
+
+Features:
+- `targetClusters` specification
+- Skips reconciliation on non-target clusters
+- Works with GitOps (ArgoCD, Flux)
+- Cluster detection via environment or ConfigMap
+
+## Common Patterns
+
+### Quick Start Checklist
+
+1. **Choose Traffic Mode**
+   - `none` for safe testing
+   - `split` for canary rollout
+   - `all` for load balancing
+
+2. **Set TTL** (Time-To-Live)
+   - `7d` for typical feature branches
+   - `14d` for longer testing
+   - `1d` for quick experiments
+   - TTL auto-cleanup prevents resource waste
+
+3. **Configure Replicas**
+   - Start with 1-2 replicas
+   - Increase with confidence
+   - For `split` mode: start conservative
+   - For `all` mode: match production replicas initially
+
+4. **Add Configuration**
+   - Use `config` section for feature flags
+   - Override defaults in experiment ConfigMap
+   - Easy tuning without redeploy
+
+5. **Monitor and Adjust**
+   - Check status: `kubectl describe experiment <name>`
+   - Adjust traffic: `kubectl patch experiment <name> -p '{"spec":{"trafficPercent":25}}'`
+   - Review logs: `kubectl logs -l experiment=<name>`
+
+### Advanced Patterns
+
+**Progressive Canary Rollout**
+```yaml
+# Day 1: 5% traffic
+trafficPercent: 5
+# Day 2: 10% traffic (patch and monitor)
+# Day 3: 25% traffic (patch and monitor)
+# Day 4: Full rollout or merge branch
+```
+
+**Testing Multiple Variants**
+```yaml
+# experiment-v1.yaml
+traffic: split
+host: api.example.com
+trafficPercent: 30
+
+# experiment-v2.yaml
+traffic: split
+host: api-v2.example.com  # Different host
+trafficPercent: 20
+
+# Two experiments on different hosts run simultaneously
+```
+
+**Cluster-Specific Rollout**
+```yaml
+# us-west-only.yaml
+targetClusters: ["us-west-1", "us-west-2"]
+
+# eu-central-only.yaml
+targetClusters: ["eu-central-1"]
+
+# Same branch deployed differently per cluster
+```
+
+**Long-Running Validation**
+```yaml
+# Run for extended period
+traffic: all
+replicas: 1
+ttl: "30d"  # Long TTL
+
+# Monitor performance over time
+# Adjust as needed without TTL pressure
+```
+
+## Configuration Best Practices
+
+### ConfigMap Usage
+```yaml
+config:
+  FEATURE_FLAG: "true"
+  LOG_LEVEL: debug
+  CACHE_ENABLED: "false"
+  TIMEOUT_MS: "5000"
+```
+
+Environment variables from ConfigMap are:
+- Automatically mounted
+- Updated on ConfigMap changes
+- Visible via `env` or volume mount
+
+### Naming Conventions
+- Use descriptive experiment names: `checkout-v2`, `payment-retry-v3`
+- Match branch name pattern: `feature/checkout-v2` → `checkout-v2-experiment`
+- Use lowercase with hyphens
+
+### Resource Planning
+```yaml
+# Conservative (safe, good for initial testing)
+replicas: 1-2
+traffic: none
+ttl: "7d"
+
+# Moderate (gradual production testing)
+replicas: 2-3
+traffic: split
+trafficPercent: 10
+ttl: "14d"
+
+# Production-like (full load testing)
+replicas: match-production
+traffic: all
+ttl: "21d"
+```
+
+## Troubleshooting
+
+### Experiment stuck in Pending
+```bash
+# Check status and conditions
+kubectl describe experiment <name>
+
+# View controller logs
+kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager
+```
+
+### Canary traffic not splitting
+```bash
+# Verify Service exists
+kubectl get svc experiment-<name>-svc
+
+# Check Ingress is created
+kubectl get ingress experiment-<name>-ingress
+
+# Verify NGINX has canary annotations
+kubectl get ingress experiment-<name>-ingress -o yaml
+```
+
+### Experiment stuck after TTL expiry
+```bash
+# Check if cleanup happened
+kubectl get deployments
+kubectl get configmaps
+
+# Manual cleanup if needed
+kubectl delete experiment <name>
+```
+
+## See Also
+
+- [API Reference](../../docs/api.md) - Complete CRD specification
+- [Troubleshooting Guide](../../docs/troubleshooting.md) - Common issues
+- [Best Practices](../../docs/best-practices.md) - Design patterns

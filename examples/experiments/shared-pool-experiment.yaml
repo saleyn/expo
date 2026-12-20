@@ -1,0 +1,57 @@
+---
+# Shared Pool Experiment (traffic: all)
+#
+# This experiment joins the production service pool as equals.
+# Perfect for load balancing new code with existing traffic.
+#
+# Features:
+# - Experiment pods join production Service endpoints
+# - Automatic load balancing across all pods
+# - No explicit traffic percentage (determined by replica ratio)
+# - Simplest deployment pattern
+#
+apiVersion: expo.k8s.io/v1
+kind: Experiment
+metadata:
+  name: db-optimization-pool
+  namespace: production
+spec:
+  branch: feature/db-optimization
+  workloadType: Deployment
+  replicas: 2
+  image: ghcr.io/mycompany/api:feature-db-optimization
+
+  # Shared pool mode
+  traffic: all
+
+  ttl: "10d"
+  config:
+    QUERY_OPTIMIZATION: "true"
+    LOG_SLOW_QUERIES: "true"
+    LOG_LEVEL: info
+  enabled: true
+---
+# Example: Shared production pool
+#
+# Status will show:
+# - phase: Running
+# - podsReady: 2/2
+# - trafficServing: Proportional (depends on total replicas)
+#   If production has 4 replicas and experiment has 2:
+#   trafficServing: 33% (2 of 6 total pods)
+#
+# Resources created:
+# - Deployment: experiment-db-optimization-pool
+# - ConfigMap: experiment-db-optimization-pool-config
+# - Service: None (uses production service)
+# - Ingress: None (uses production ingress)
+#
+# Load distribution:
+# - If total pods = 4 (prod) + 2 (experiment) = 6
+# - Each pod gets ~16.7% of traffic
+# - Experiment receives ~33% of traffic total
+#
+# Safety properties:
+# - Errors in experiment affect 33% of users (mitigation: start with 1 replica)
+# - Rollback: simply delete the experiment resource
+# - Progressive validation: start with 1 replica, increase as confidence grows

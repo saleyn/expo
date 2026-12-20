@@ -151,7 +151,7 @@
 
 ## 13. RBAC and Permissions
 
-- [ ] 13.1 Generate RBAC manifests with `make manifests` defining controller
+- [x] 13.1 Generate RBAC manifests with `make manifests` defining controller
   permissions (get, list, watch Experiments; get, list,
   watch/create/update/patch Deployments, StatefulSets, Services, Ingresses,
   ConfigMaps) and verify RBAC manifest is generated
@@ -165,7 +165,7 @@
 - [x] 14.1 Create API documentation in `docs/api.md` describing Experiment CRD
   fields, traffic modes, TTL, and git webhook configuration and verify
   documentation matches spec.md requirements
-- [ ] 14.2 Write example Experiment YAML files for common patterns: `traffic:
+- [x] 14.2 Write example Experiment YAML files for common patterns: `traffic:
   none` (validation), `traffic: split` (manual canary), `traffic: all` (shared
   pool) and verify examples are valid and representative
 - [ ] 14.3 Document git webhook setup for GitHub/GitLab including: creating

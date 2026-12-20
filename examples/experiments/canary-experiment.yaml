@@ -1,0 +1,59 @@
+---
+# Canary Experiment (traffic: split)
+#
+# This experiment receives a controlled percentage of live traffic.
+# Perfect for gradually rolling out risky changes with rollback capability.
+#
+# Features:
+# - Manual traffic control with weighted routing
+# - NGINX canary annotations for smooth traffic split
+# - Can adjust trafficPercent live without redeployment
+# - One canary per host (conflict detection prevents overlaps)
+#
+apiVersion: expo.k8s.io/v1
+kind: Experiment
+metadata:
+  name: payment-retry-canary
+  namespace: production
+spec:
+  branch: feature/payment-retry-v2
+  workloadType: Deployment
+  replicas: 3
+  image: ghcr.io/mycompany/api:feature-payment-retry-v2
+
+  # Canary traffic mode
+  traffic: split
+  trafficPercent: 10  # Start with 10% of traffic
+  host: api.example.com
+
+  ttl: "14d"
+  config:
+    RETRY_ENABLED: "true"
+    RETRY_MAX_ATTEMPTS: "5"
+    LOG_LEVEL: debug
+  enabled: true
+---
+# Example: Canary traffic split
+#
+# Status will show:
+# - phase: Running
+# - podsReady: 3/3
+# - trafficServing: 10%
+#
+# Resources created:
+# - Deployment: experiment-payment-retry-canary
+# - ConfigMap: experiment-payment-retry-canary-config
+# - Service: experiment-payment-retry-canary-svc
+# - Ingress: experiment-payment-retry-canary-ingress
+#   (with NGINX canary annotations)
+#
+# To adjust traffic live:
+#   kubectl patch experiment payment-retry-canary \
+#     -p '{"spec":{"trafficPercent":20}}'
+#
+# Gradual rollout process:
+# 1. Start: trafficPercent: 10
+# 2. Monitor metrics and logs
+# 3. Increase: trafficPercent: 25
+# 4. Continue monitoring
+# 5. Full rollout: trafficPercent: 100 (or delete and merge)

@@ -107,12 +107,15 @@ kubectl patch experiment feature-checkout-v2 \
 ## Documentation
 
 - **[API Reference](docs/api.md)** - Complete CRD specification with examples
+- **[CLI Reference](docs/cli.md)** - Command-line tool usage and examples
+- **[Example Experiments](examples/experiments/README.md)** - YAML examples and patterns
+- **[Testing Guide](test/README.md)** - How to run tests with k3d and podman
 - **[Design Document](openspec/changes/add-experiment-controller-core/design.md)** - Architecture and decisions
 - **[Specifications](openspec/changes/add-experiment-controller-core/specs/)** - Detailed requirements
 
 ## Project Status
 
-**Current:** 24/75 tasks complete (32%)
+**Current:** 32/75 tasks complete (43%)
 
 **Completed:**
 - ✅ Full CRD implementation with all spec fields
@@ -123,22 +126,24 @@ kubectl patch experiment feature-checkout-v2 \
 - ✅ TTL and automatic cleanup
 - ✅ Cluster targeting support
 - ✅ Status conditions (Reconciling, ConfigValid, TrafficRouted)
+- ✅ Canary conflict detection
+- ✅ RBAC manifests with proper permissions
 - ✅ Comprehensive API documentation
+- ✅ Example YAML files and patterns
+- ✅ CLI tool (`exp` command) with 5 subcommands
 - ✅ Testing infrastructure (unit, integration, e2e)
 - ✅ GitHub Actions CI/CD workflow with k3d + podman
 - ✅ Error reporting and status messages
 
 **In Progress:**
-- 🔄 Canary conflict detection
-- 🔄 Git webhook integration
-- 🔄 RBAC manifest verification
+- 🔄 Git webhook integration (branch events, auto-disable)
+- 🔄 Deployment manifests and HA setup
+- 🔄 Additional documentation (best practices, troubleshooting)
 
 **Upcoming:**
-- 📋 CLI tool (`exp` command)
 - 📋 Webhook server implementation
 - 📋 Example repository structure
-- 📋 Deployment manifests and HA setup
-- 📋 Additional documentation
+- 📋 More integration tests
 
 ## Contributing
 

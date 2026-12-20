@@ -106,16 +106,26 @@ kubectl patch experiment feature-checkout-v2 \
 
 ## Documentation
 
-- **[API Reference](docs/api.md)** - Complete CRD specification with examples
+**Getting Started:**
+- **[Quick Start](docs/quickstart.md)** - Get running in 10 minutes
+- **[Deployment Guide](docs/deployment.md)** - Production setup with HA and webhooks
 - **[CLI Reference](docs/cli.md)** - Command-line tool usage and examples
-- **[Example Experiments](examples/experiments/README.md)** - YAML examples and patterns
-- **[Testing Guide](test/README.md)** - How to run tests with k3d and podman
-- **[Design Document](openspec/changes/add-experiment-controller-core/design.md)** - Architecture and decisions
-- **[Specifications](openspec/changes/add-experiment-controller-core/specs/)** - Detailed requirements
+
+**Reference & Learning:**
+- **[API Reference](docs/api.md)** - Complete CRD specification
+- **[Best Practices](docs/best-practices.md)** - Team workflows and safety patterns
+- **[Webhook Setup](docs/webhook-setup.md)** - GitHub/GitLab integration
+- **[Troubleshooting](docs/troubleshooting.md)** - Common issues and solutions
+
+**Examples & Design:**
+- **[Example Experiments](examples/experiments/README.md)** - YAML patterns
+- **[Testing Guide](test/README.md)** - Run tests with k3d and podman
+- **[Design Document](openspec/changes/add-experiment-controller-core/design.md)** - Architecture
+- **[Specifications](openspec/changes/add-experiment-controller-core/specs/)** - Requirements
 
 ## Project Status
 
-**Current:** 32/75 tasks complete (43%)
+**Current:** 40/75 tasks complete (53%)
 
 **Completed:**
 - ✅ Full CRD implementation with all spec fields
@@ -128,22 +138,33 @@ kubectl patch experiment feature-checkout-v2 \
 - ✅ Status conditions (Reconciling, ConfigValid, TrafficRouted)
 - ✅ Canary conflict detection
 - ✅ RBAC manifests with proper permissions
+- ✅ Git webhook integration (GitHub, GitLab, Gitea)
+- ✅ HA deployment with leader election
+- ✅ Webhook server with branch event handling
 - ✅ Comprehensive API documentation
-- ✅ Example YAML files and patterns
 - ✅ CLI tool (`exp` command) with 5 subcommands
+- ✅ Example YAML files and patterns
+- ✅ Deployment guide (HA, monitoring, webhooks)
+- ✅ Best practices and team workflows
+- ✅ Troubleshooting guide with solutions
+- ✅ Quick-start guide
 - ✅ Testing infrastructure (unit, integration, e2e)
 - ✅ GitHub Actions CI/CD workflow with k3d + podman
 - ✅ Error reporting and status messages
 
 **In Progress:**
-- 🔄 Git webhook integration (branch events, auto-disable)
-- 🔄 Deployment manifests and HA setup
-- 🔄 Additional documentation (best practices, troubleshooting)
+- 🔄 Webhook integration tests (10.7)
+- 🔄 Integration and validation workflows (16.1-16.4)
+- 🔄 Example repository structure (14.7-14.8)
 
-**Upcoming:**
-- 📋 Webhook server implementation
-- 📋 Example repository structure
-- 📋 More integration tests
+**Remaining:**
+- 📋 Pod template copying from baseline (3.4)
+- 📋 Config override documentation (4.3)
+- 📋 Canary traffic tests (6.4, 7.2)
+- 📋 Cluster validation checks (9.2)
+- 📋 Webhook RBAC and testing (13.2-13.3)
+- 📋 Integration and validation (16.1-16.4)
+- 📋 Example repo structure (14.7-14.8)
 
 ## Contributing
 

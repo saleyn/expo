@@ -62,7 +62,6 @@ type ExperimentReconciler struct {
 func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
-	// Fetch the Experiment resource
 	exp := &experimentalv1.Experiment{}
 	if err := r.Get(ctx, req.NamespacedName, exp); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -80,7 +79,6 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		"traffic", exp.Spec.Traffic,
 	)
 
-	// Check if experiment is enabled
 	if !isEnabled(exp) {
 		log.Info("Experiment is disabled, cleaning up resources", "experiment", exp.Name)
 		if err := r.cleanupResources(ctx, exp); err != nil {
@@ -89,49 +87,95 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, nil
 	}
 
-	// Initialize status fields if needed
-	if exp.Status.Phase == "" {
-		exp.Status.Phase = experimentalv1.PhasePending
-		exp.Status.ObservedGeneration = exp.Generation
-		setCondition(&exp.Status, "Reconciling", metav1.ConditionTrue, "Starting", "Experiment reconciliation started")
-		if err := r.Status().Update(ctx, exp); err != nil {
-			if !apierrors.IsConflict(err) {
-				log.Error(err, "Failed to update Experiment status to Pending")
-				return ctrl.Result{}, err
-			}
-			// Conflict is OK - object was modified, will retry on next reconciliation
-			return ctrl.Result{RequeueAfter: time.Second}, nil
-		}
+	result, err := r.initializeStatus(ctx, exp)
+	if err != nil {
+		return result, err
+	}
+	if result.Requeue || result.RequeueAfter > 0 {
+		return result, nil
 	}
 
-	// Check TTL and auto-disable if expired
-	if exp.Spec.TTL != nil && isEnabled(exp) && shouldDisableDueToTTL(exp) {
-		log.Info("TTL expired, disabling experiment", "experiment", exp.Name, "ttl", exp.Spec.TTL)
-		enabled := false
-		exp.Spec.Enabled = &enabled
-		if err := r.Update(ctx, exp); err != nil {
-			log.Error(err, "Failed to auto-disable experiment due to TTL")
-			return ctrl.Result{}, err
-		}
-		exp.Status.Phase = experimentalv1.PhaseDisabled
-		exp.Status.Message = fmt.Sprintf("Experiment auto-disabled after TTL: %s", *exp.Spec.TTL)
-		if err := r.Status().Update(ctx, exp); err != nil {
-			log.Error(err, "Failed to update Experiment status")
-		}
+	if handled, result, err := r.handleTTLExpiration(ctx, exp); handled {
+		return result, err
+	}
+
+	if skip := r.validateTargetCluster(ctx, exp); skip {
 		return ctrl.Result{}, nil
 	}
 
-	// Check cluster targeting
-	if len(exp.Spec.TargetClusters) > 0 {
-		clusterName := getClusterName(ctx, r.Client)
-
-		if !isTargetCluster(clusterName, exp.Spec.TargetClusters) {
-			log.V(1).Info("Skipping experiment, not targeted for this cluster", "experiment", exp.Name, "clusterName", clusterName, "targetClusters", exp.Spec.TargetClusters)
-			return ctrl.Result{}, nil
-		}
+	if result, err := r.reconcileResources(ctx, exp); err != nil || result.Requeue || result.RequeueAfter > 0 {
+		return result, err
 	}
 
-	// Reconcile ConfigMap if config is provided
+	if result, err := r.updateReconcilationStatus(ctx, exp); err != nil || result.Requeue || result.RequeueAfter > 0 {
+		return result, err
+	}
+
+	log.Info("Reconciliation complete", "experiment", exp.Name)
+
+	return r.requeueIfTTLSet(ctx, exp)
+}
+
+func (r *ExperimentReconciler) initializeStatus(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+
+	if exp.Status.Phase != "" {
+		return ctrl.Result{}, nil
+	}
+
+	exp.Status.Phase = experimentalv1.PhasePending
+	exp.Status.ObservedGeneration = exp.Generation
+	setCondition(&exp.Status, "Reconciling", metav1.ConditionTrue, "Starting", "Experiment reconciliation started")
+	if err := r.Status().Update(ctx, exp); err != nil {
+		if !apierrors.IsConflict(err) {
+			log.Error(err, "Failed to update Experiment status to Pending")
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: time.Second}, nil
+	}
+	return ctrl.Result{}, nil
+}
+
+func (r *ExperimentReconciler) handleTTLExpiration(ctx context.Context, exp *experimentalv1.Experiment) (bool, ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+
+	if exp.Spec.TTL == nil || !isEnabled(exp) || !shouldDisableDueToTTL(exp) {
+		return false, ctrl.Result{}, nil
+	}
+
+	log.Info("TTL expired, disabling experiment", "experiment", exp.Name, "ttl", exp.Spec.TTL)
+	enabled := false
+	exp.Spec.Enabled = &enabled
+	if err := r.Update(ctx, exp); err != nil {
+		log.Error(err, "Failed to auto-disable experiment due to TTL")
+		return true, ctrl.Result{}, err
+	}
+	exp.Status.Phase = experimentalv1.PhaseDisabled
+	exp.Status.Message = fmt.Sprintf("Experiment auto-disabled after TTL: %s", *exp.Spec.TTL)
+	if err := r.Status().Update(ctx, exp); err != nil {
+		log.Error(err, "Failed to update Experiment status")
+	}
+	return true, ctrl.Result{}, nil
+}
+
+func (r *ExperimentReconciler) validateTargetCluster(ctx context.Context, exp *experimentalv1.Experiment) bool {
+	log := logf.FromContext(ctx)
+
+	if len(exp.Spec.TargetClusters) == 0 {
+		return false
+	}
+
+	clusterName := getClusterName(ctx, r.Client)
+	if !isTargetCluster(clusterName, exp.Spec.TargetClusters) {
+		log.V(1).Info("Skipping experiment, not targeted for this cluster", "experiment", exp.Name, "clusterName", clusterName, "targetClusters", exp.Spec.TargetClusters)
+		return true
+	}
+	return false
+}
+
+func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+
 	if err := r.reconcileConfigMap(ctx, exp); err != nil {
 		log.Error(err, "Failed to reconcile ConfigMap")
 		exp.Status.Phase = experimentalv1.PhaseFailed
@@ -144,7 +188,6 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	setCondition(&exp.Status, "ConfigValid", metav1.ConditionTrue, "ConfigReady", "Configuration is valid")
 
-	// Reconcile workload (Deployment or StatefulSet)
 	if err := r.reconcileWorkload(ctx, exp); err != nil {
 		log.Error(err, "Failed to reconcile workload")
 		exp.Status.Phase = experimentalv1.PhaseFailed
@@ -155,7 +198,6 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
-	// Check for canary conflicts before reconciling traffic
 	traffic := experimentalv1.TrafficModeNone
 	if exp.Spec.Traffic != "" {
 		traffic = exp.Spec.Traffic
@@ -186,9 +228,12 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	setCondition(&exp.Status, "TrafficRouted", metav1.ConditionTrue, "TrafficReady", fmt.Sprintf("Traffic routing configured for mode: %s", traffic))
 
-	// TODO: Validate gating conditions (single canary per host, cluster targeting)
+	return ctrl.Result{}, nil
+}
 
-	// Update status to Running
+func (r *ExperimentReconciler) updateReconcilationStatus(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+
 	exp.Status.Phase = experimentalv1.PhaseRunning
 	exp.Status.ObservedGeneration = exp.Generation
 	setCondition(&exp.Status, "Reconciling", metav1.ConditionFalse, "Complete", "Experiment reconciliation complete")
@@ -200,27 +245,32 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		log.Error(err, "Failed to update Experiment status to Running")
 		return ctrl.Result{}, err
 	}
+	return ctrl.Result{}, nil
+}
 
-	log.Info("Reconciliation complete", "experiment", exp.Name)
+func (r *ExperimentReconciler) requeueIfTTLSet(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
 
-	// If TTL is set, requeue to check expiration at the right time
-	if exp.Spec.TTL != nil && isEnabled(exp) && !shouldDisableDueToTTL(exp) {
-		ttlStr := *exp.Spec.TTL
-		duration, err := parseDuration(ttlStr)
-		if err == nil {
-			creationTime := exp.CreationTimestamp.Time
-			expirationTime := creationTime.Add(duration)
-			timeUntilExpiry := time.Until(expirationTime)
-			if timeUntilExpiry > 0 {
-				// Add 100ms buffer to ensure we catch the expiration
-				requeueAfter := timeUntilExpiry + 100*time.Millisecond
-				log.V(1).Info("Requeuing to check TTL expiration", "experiment", exp.Name, "requeueAfter", requeueAfter)
-				return ctrl.Result{RequeueAfter: requeueAfter}, nil
-			}
-		}
+	if exp.Spec.TTL == nil || !isEnabled(exp) || shouldDisableDueToTTL(exp) {
+		return ctrl.Result{}, nil
 	}
 
-	return ctrl.Result{}, nil
+	ttlStr := *exp.Spec.TTL
+	duration, err := parseDuration(ttlStr)
+	if err != nil {
+		return ctrl.Result{}, nil
+	}
+
+	creationTime := exp.CreationTimestamp.Time
+	expirationTime := creationTime.Add(duration)
+	timeUntilExpiry := time.Until(expirationTime)
+	if timeUntilExpiry <= 0 {
+		return ctrl.Result{}, nil
+	}
+
+	requeueAfter := timeUntilExpiry + 100*time.Millisecond
+	log.V(1).Info("Requeuing to check TTL expiration", "experiment", exp.Name, "requeueAfter", requeueAfter)
+	return ctrl.Result{RequeueAfter: requeueAfter}, nil
 }
 
 // isEnabled returns true if the experiment is enabled

@@ -129,12 +129,12 @@
 
 ## 11. Status Subresource and Conditions
 
-- [ ] 11.1 Implement Experiment status subresource: phase (Pending, Running,
+- [x] 11.1 Implement Experiment status subresource: phase (Pending, Running,
   Disabled, Failed), podsReady, trafficServing, conditions, observedGeneration
   and verify status is updated during reconciliation
-- [ ] 11.2 Implement condition updates: add conditions like Reconciling,
+- [x] 11.2 Implement condition updates: add conditions like Reconciling,
   ConfigValid, TrafficRouted and verify conditions reflect reconciliation state
-- [ ] 11.3 Write integration test verifying status updates correctly as pods
+- [x] 11.3 Write integration test verifying status updates correctly as pods
   reconcile and transitions through phases and verify status.podsReady reflects
   actual pod readiness
 

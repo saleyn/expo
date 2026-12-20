@@ -168,6 +168,54 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 				return updatedExp.Status.Phase
 			}, 10*time.Second, 1*time.Second).Should(Equal(experimentalv1.PhaseRunning))
 		})
+
+		It("should set conditions during reconciliation", func() {
+			exp := &experimentalv1.Experiment{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-conditions",
+					Namespace: namespace,
+				},
+				Spec: experimentalv1.ExperimentSpec{
+					Branch:       "feature/test",
+					WorkloadType: experimentalv1.WorkloadTypeDeployment,
+					Config: map[string]string{
+						"DEBUG": "true",
+					},
+				},
+			}
+
+			By("Creating Experiment")
+			Expect(k8sClient.Create(ctx, exp)).Should(Succeed())
+
+			By("Verifying ConfigValid condition is set")
+			updatedExp := &experimentalv1.Experiment{}
+			Eventually(func() bool {
+				k8sClient.Get(ctx, types.NamespacedName{
+					Name:      exp.Name,
+					Namespace: namespace,
+				}, updatedExp)
+				for _, cond := range updatedExp.Status.Conditions {
+					if cond.Type == "ConfigValid" && cond.Status == metav1.ConditionTrue {
+						return true
+					}
+				}
+				return false
+			}, 10*time.Second, 1*time.Second).Should(BeTrue())
+
+			By("Verifying TrafficRouted condition is set")
+			Eventually(func() bool {
+				k8sClient.Get(ctx, types.NamespacedName{
+					Name:      exp.Name,
+					Namespace: namespace,
+				}, updatedExp)
+				for _, cond := range updatedExp.Status.Conditions {
+					if cond.Type == "TrafficRouted" && cond.Status == metav1.ConditionTrue {
+						return true
+					}
+				}
+				return false
+			}, 10*time.Second, 1*time.Second).Should(BeTrue())
+		})
 	})
 
 	Describe("Experiment Cleanup", func() {

@@ -92,6 +92,7 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if exp.Status.Phase == "" {
 		exp.Status.Phase = experimentalv1.PhasePending
 		exp.Status.ObservedGeneration = exp.Generation
+		setCondition(&exp.Status, "Reconciling", metav1.ConditionTrue, "Starting", "Experiment reconciliation started")
 		if err := r.Status().Update(ctx, exp); err != nil {
 			log.Error(err, "Failed to update Experiment status to Pending")
 			return ctrl.Result{}, err
@@ -135,9 +136,11 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		log.Error(err, "Failed to reconcile ConfigMap")
 		exp.Status.Phase = experimentalv1.PhaseFailed
 		exp.Status.Message = fmt.Sprintf("Failed to reconcile ConfigMap: %v", err)
+		setCondition(&exp.Status, "ConfigValid", metav1.ConditionFalse, "ConfigMapError", fmt.Sprintf("Failed to reconcile ConfigMap: %v", err))
 		r.Status().Update(ctx, exp)
 		return ctrl.Result{}, err
 	}
+	setCondition(&exp.Status, "ConfigValid", metav1.ConditionTrue, "ConfigReady", "Configuration is valid")
 
 	// Reconcile workload (Deployment or StatefulSet)
 	if err := r.reconcileWorkload(ctx, exp); err != nil {
@@ -158,14 +161,18 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		log.Error(err, "Failed to reconcile traffic", "mode", traffic)
 		exp.Status.Phase = experimentalv1.PhaseFailed
 		exp.Status.Message = fmt.Sprintf("Failed to reconcile traffic: %v", err)
+		setCondition(&exp.Status, "TrafficRouted", metav1.ConditionFalse, "TrafficError", fmt.Sprintf("Failed to reconcile traffic: %v", err))
 		r.Status().Update(ctx, exp)
 		return ctrl.Result{}, err
 	}
+	setCondition(&exp.Status, "TrafficRouted", metav1.ConditionTrue, "TrafficReady", fmt.Sprintf("Traffic routing configured for mode: %s", traffic))
 
 	// TODO: Validate gating conditions (single canary per host, cluster targeting)
 
 	// Update status to Running
 	exp.Status.Phase = experimentalv1.PhaseRunning
+	exp.Status.ObservedGeneration = exp.Generation
+	setCondition(&exp.Status, "Reconciling", metav1.ConditionFalse, "Complete", "Experiment reconciliation complete")
 	if err := r.Status().Update(ctx, exp); err != nil {
 		log.Error(err, "Failed to update Experiment status to Running")
 		return ctrl.Result{}, err
@@ -267,6 +274,32 @@ func isTargetCluster(clusterName string, targetClusters []string) bool {
 		}
 	}
 	return false
+}
+
+// setCondition updates or adds a condition to the status
+func setCondition(status *experimentalv1.ExperimentStatus, condType string, condStatus metav1.ConditionStatus, reason, message string) {
+	condition := metav1.Condition{
+		Type:               condType,
+		Status:             condStatus,
+		ObservedGeneration: status.ObservedGeneration,
+		Reason:             reason,
+		Message:            message,
+		LastTransitionTime: metav1.Now(),
+	}
+
+	// Find and update existing condition or append new one
+	found := false
+	for i, cond := range status.Conditions {
+		if cond.Type == condType {
+			status.Conditions[i] = condition
+			found = true
+			break
+		}
+	}
+
+	if !found {
+		status.Conditions = append(status.Conditions, condition)
+	}
 }
 
 // reconcileConfigMap creates or updates the ConfigMap for the experiment

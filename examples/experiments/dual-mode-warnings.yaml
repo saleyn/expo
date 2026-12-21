@@ -36,5 +36,6 @@ experiments:
     mode: dynamic
     traffic: split
     trafficPercent: 15
+    host: api.example.com
     ttl: "24h"                          # ✓ This is active and respected in dynamic mode
     enabled: true

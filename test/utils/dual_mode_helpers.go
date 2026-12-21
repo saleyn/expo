@@ -44,64 +44,85 @@ experiments:
 `, name, branch)
 }
 
-// ExpDynamicModeYAML returns a Helm values file for a dynamic-mode experiment
+// ExpDynamicModeYAML returns an Experiment CR YAML for dynamic-mode testing
 func ExpDynamicModeYAML(name, branch string) string {
 	return fmt.Sprintf(`
-globals:
-  mode: dynamic
-  registry: ghcr.io/test/experiment
-  containerPort: 8080
-
-experiments:
-  - name: %s
-    branch: %s
-    mode: dynamic
-    replicas: 1
-    ttl: "24h"
-    enabled: true
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-%s
+  namespace: default
+  labels:
+    app.kubernetes.io/managed-by: expo
+spec:
+  branch: %s
+  workloadType: Deployment
+  replicas: 1
+  traffic: none
+  ttl: "24h"
 `, name, branch)
 }
 
-// ExpDynamicModeWithTrafficYAML returns a dynamic experiment with traffic splitting
+// ExpDynamicModeWithTrafficYAML returns a dynamic experiment CR with traffic splitting
 func ExpDynamicModeWithTrafficYAML(name, branch string, trafficPercent int) string {
 	return fmt.Sprintf(`
-globals:
-  mode: dynamic
-  registry: ghcr.io/test/experiment
-  containerPort: 8080
-
-experiments:
-  - name: %s
-    branch: %s
-    mode: dynamic
-    traffic: split
-    trafficPercent: %d
-    host: api.example.com
-    replicas: 1
-    ttl: "24h"
-    enabled: true
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-%s
+  namespace: default
+  labels:
+    app.kubernetes.io/managed-by: expo
+spec:
+  branch: %s
+  workloadType: Deployment
+  replicas: 1
+  traffic: split
+  trafficPercent: %d
+  host: api.example.com
+  ttl: "24h"
 `, name, branch, trafficPercent)
 }
 
-// ExpBothModesYAML returns experiment configs for both synced and dynamic modes
+// ExpBothModesYAML returns Kubernetes resources for both synced and dynamic modes
 func ExpBothModesYAML(name, branch string) string {
 	return fmt.Sprintf(`
-globals:
-  registry: ghcr.io/test/experiment
-  containerPort: 8080
-
-experiments:
-  - name: %s-syn
-    branch: %s
-    mode: synced
-    replicas: 1
-    enabled: true
-
-  - name: %s-dyn
-    branch: %s
-    mode: dynamic
-    replicas: 1
-    ttl: "24h"
-    enabled: true
-`, name, branch, name, branch)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: experiment-syn-%s-syn
+  namespace: default
+  labels:
+    app.kubernetes.io/managed-by: gitops
+    experiment: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      experiment-name: %s-syn
+  template:
+    metadata:
+      labels:
+        experiment-name: %s-syn
+        experiment: "true"
+    spec:
+      containers:
+      - name: test-app
+        image: busybox:latest
+        command: ["sleep", "3600"]
+---
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-%s-dyn
+  namespace: default
+  labels:
+    app.kubernetes.io/managed-by: expo
+spec:
+  branch: %s
+  workloadType: Deployment
+  replicas: 1
+  traffic: none
+`, name, name, name, name, branch)
 }

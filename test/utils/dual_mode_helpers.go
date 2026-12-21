@@ -71,7 +71,6 @@ spec:
   workloadType: Deployment
   replicas: 1
   traffic: none
-  ttl: "24h"
 `, name, branch)
 }
 
@@ -92,7 +91,6 @@ spec:
   traffic: split
   trafficPercent: %d
   host: api.example.com
-  ttl: "24h"
 `, name, branch, trafficPercent)
 }
 

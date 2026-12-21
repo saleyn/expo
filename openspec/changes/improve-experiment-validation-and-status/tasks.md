@@ -31,9 +31,9 @@
 
 ## 5. Status Conditions: ResourcesCreated
 
-- [ ] 5.1 Add ResourcesCreated condition to Experiment status struct. Verify: `kubectl describe experiment` shows ResourcesCreated condition
-- [ ] 5.2 Set ResourcesCreated=false with message "Waiting for Deployment creation" when workload creation is pending. Verify: Create experiment, check ResourcesCreated is false initially, then true after Deployment appears
-- [ ] 5.3 Set ResourcesCreated=false with specific error messages when creation fails (quota exceeded, image pull error, etc.). Verify: Create experiment that hits quota limit, check ResourcesCreated=false with quota error message
+- [x] 5.1 Add ResourcesCreated condition to Experiment status struct. Verify: `kubectl describe experiment` shows ResourcesCreated condition
+- [x] 5.2 Set ResourcesCreated=false with message "Waiting for Deployment creation" when workload creation is pending. Verify: Create experiment, check ResourcesCreated is false initially, then true after Deployment appears
+- [x] 5.3 Set ResourcesCreated=false with specific error messages when creation fails (quota exceeded, image pull error, etc.). Verify: Create experiment that hits quota limit, check ResourcesCreated=false with quota error message
 - [ ] 5.4 Add integration test for ResourcesCreated condition lifecycle. Verify: `go test ./test/integration/... -run ResourcesCreated` passes
 
 ## 6. Status Conditions: TrafficRouted

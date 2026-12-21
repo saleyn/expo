@@ -20,7 +20,6 @@ limitations under the License.
 package e2e
 
 import (
-	"fmt"
 	"os/exec"
 
 	. "github.com/onsi/ginkgo/v2"

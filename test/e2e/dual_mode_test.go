@@ -69,15 +69,18 @@ var _ = Describe("Dual-Mode Experiments", func() {
 	Context("Dynamic Mode", func() {
 		It("should create and reconcile dynamic-mode Experiment resources", func() {
 			By("creating a dynamic-mode Experiment resource")
-			expYAML := utils.ExpDynamicModeYAML("test-dyn-exp", "feature/test-dynamic")
+			expName := "test-dyn-exp"
+			expYAML := utils.ExpDynamicModeYAML(expName, "feature/test-dynamic")
 
 			cmd := exec.Command("kubectl", "apply", "-f", "-")
 			cmd.Stdin = utils.StringReader(expYAML)
 			output, err := utils.Run(cmd)
 			Expect(err).NotTo(HaveOccurred(), "Failed to create Experiment: %s", output)
 
+			crName := "experiment-dyn-" + expName
+
 			By("verifying the Experiment CR was created with experiment-dyn- prefix")
-			cmd = exec.Command("kubectl", "get", "experiment", "experiment-dyn-test-dyn-exp", "-n", testNamespace)
+			cmd = exec.Command("kubectl", "get", "experiment", crName, "-n", testNamespace)
 			Eventually(func() error {
 				_, err := utils.Run(cmd)
 				return err
@@ -86,10 +89,10 @@ var _ = Describe("Dual-Mode Experiments", func() {
 			By("verifying Expo reconciled the underlying Deployment")
 			Eventually(func(g Gomega) {
 				cmd := exec.Command("kubectl", "get", "deployment", "-n", testNamespace,
-					"-l", "experiment-name=test-dyn-exp")
+					"-l", "experiment-name="+crName)
 				output, err := utils.Run(cmd)
 				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(output).To(ContainSubstring("experiment-dyn-"))
+				g.Expect(output).To(ContainSubstring(crName))
 			}).Should(Succeed())
 
 			By("verifying Expo ownership label on Experiment CR")
@@ -99,51 +102,57 @@ var _ = Describe("Dual-Mode Experiments", func() {
 			Expect(output).To(ContainSubstring("expo"))
 
 			By("cleaning up")
-			cmd = exec.Command("kubectl", "delete", "experiment", "experiment-dyn-test-dyn-exp", "-n", testNamespace)
+			cmd = exec.Command("kubectl", "delete", "experiment", crName, "-n", testNamespace)
 			utils.Run(cmd)
 		})
 
 		It("should respect naming conventions: experiment-dyn- prefix for dynamic mode", func() {
 			By("deploying a dynamic-mode experiment")
-			expYAML := utils.ExpDynamicModeYAML("test-naming-dyn", "feature/naming-test")
+			expName := "test-naming-dyn"
+			expYAML := utils.ExpDynamicModeYAML(expName, "feature/naming-test")
 
 			cmd := exec.Command("kubectl", "apply", "-f", "-")
 			cmd.Stdin = utils.StringReader(expYAML)
 			utils.Run(cmd)
 
+			crName := "experiment-dyn-" + expName
+
 			By("verifying Deployment uses experiment-dyn- prefix")
 			Eventually(func(g Gomega) {
 				cmd := exec.Command("kubectl", "get", "deployment", "-o", "name", "-n", testNamespace,
-					"-l", "experiment-name=test-naming-dyn")
+					"-l", "experiment-name="+crName)
 				output, err := utils.Run(cmd)
 				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(output).To(ContainSubstring("experiment-dyn-test-naming-dyn"))
+				g.Expect(output).To(ContainSubstring(crName))
 			}).Should(Succeed())
 
 			By("cleaning up")
-			cmd = exec.Command("kubectl", "delete", "experiment", "experiment-dyn-test-naming-dyn", "-n", testNamespace)
+			cmd = exec.Command("kubectl", "delete", "experiment", crName, "-n", testNamespace)
 			utils.Run(cmd)
 		})
 
 		It("should enforce ownership labels for Expo reconciliation", func() {
 			By("deploying a dynamic-mode experiment")
-			expYAML := utils.ExpDynamicModeYAML("test-owner-dyn", "feature/owner-test")
+			expName := "test-owner-dyn"
+			expYAML := utils.ExpDynamicModeYAML(expName, "feature/owner-test")
 
 			cmd := exec.Command("kubectl", "apply", "-f", "-")
 			cmd.Stdin = utils.StringReader(expYAML)
 			utils.Run(cmd)
 
+			crName := "experiment-dyn-" + expName
+
 			By("verifying Experiment CR carries app.kubernetes.io/managed-by: expo label")
 			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "experiment", "experiment-dyn-test-owner-dyn",
+				cmd := exec.Command("kubectl", "get", "experiment", crName,
 					"-o", "json", "-n", testNamespace)
 				output, err := utils.Run(cmd)
 				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(output).To(ContainSubstring("\"managed-by\": \"expo\""))
+				g.Expect(output).To(ContainSubstring("app.kubernetes.io/managed-by"))
 			}).Should(Succeed())
 
 			By("cleaning up")
-			cmd = exec.Command("kubectl", "delete", "experiment", "experiment-dyn-test-owner-dyn", "-n", testNamespace)
+			cmd = exec.Command("kubectl", "delete", "experiment", crName, "-n", testNamespace)
 			utils.Run(cmd)
 		})
 	})

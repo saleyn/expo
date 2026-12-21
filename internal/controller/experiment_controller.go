@@ -234,11 +234,15 @@ func (r *ExperimentReconciler) validateTargetCluster(ctx context.Context, exp *e
 func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *experimentalv1.Experiment) error {
 	log := logf.FromContext(ctx)
 
+	// Set ResourcesCreated=false initially to indicate we're working on creating resources
+	setCondition(&exp.Status, experimentalv1.ConditionResourcesCreated, metav1.ConditionFalse, "CreatingResources", "Waiting for workload creation")
+
 	if err := r.reconcileConfigMap(ctx, exp); err != nil {
 		log.Error(err, "Failed to reconcile ConfigMap")
 		exp.Status.Phase = experimentalv1.PhaseFailed
 		exp.Status.Message = fmt.Sprintf("Failed to reconcile ConfigMap: %v", err)
 		setCondition(&exp.Status, "ConfigValid", metav1.ConditionFalse, "ConfigMapError", fmt.Sprintf("Failed to reconcile ConfigMap: %v", err))
+		setCondition(&exp.Status, experimentalv1.ConditionResourcesCreated, metav1.ConditionFalse, "ConfigError", fmt.Sprintf("Failed to create ConfigMap: %v", err))
 		if err := r.Status().Update(ctx, exp); err != nil {
 			log.Error(err, "Failed to update Experiment status")
 		}
@@ -250,11 +254,15 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		log.Error(err, "Failed to reconcile workload")
 		exp.Status.Phase = experimentalv1.PhaseFailed
 		exp.Status.Message = fmt.Sprintf("Failed to reconcile workload: %v", err)
+		setCondition(&exp.Status, experimentalv1.ConditionResourcesCreated, metav1.ConditionFalse, "WorkloadError", fmt.Sprintf("Failed to create workload: %v", err))
 		if err := r.Status().Update(ctx, exp); err != nil {
 			log.Error(err, "Failed to update Experiment status")
 		}
 		return err
 	}
+
+	// Set ResourcesCreated=true after workload is successfully created
+	setCondition(&exp.Status, experimentalv1.ConditionResourcesCreated, metav1.ConditionTrue, "DeploymentReady", "Workload deployment created and ready")
 
 	traffic := experimentalv1.TrafficModeNone
 	if exp.Spec.Traffic != "" {

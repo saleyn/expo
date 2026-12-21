@@ -533,7 +533,7 @@ func (r *ExperimentReconciler) getPodTemplateFromBaseline(ctx context.Context, e
 func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *experimentalv1.Experiment) error {
 	log := logf.FromContext(ctx)
 
-	deploymentName := fmt.Sprintf("experiment-%s", exp.Name)
+	deploymentName := exp.Name
 	replicas := int32(1)
 	if exp.Spec.Replicas != nil {
 		replicas = *exp.Spec.Replicas
@@ -646,7 +646,7 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *experimentalv1.Experiment) error {
 	log := logf.FromContext(ctx)
 
-	statefulSetName := fmt.Sprintf("experiment-%s", exp.Name)
+	statefulSetName := exp.Name
 	replicas := int32(1)
 	if exp.Spec.Replicas != nil {
 		replicas = *exp.Spec.Replicas
@@ -762,7 +762,7 @@ func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experi
 
 	// Delete Deployment if workloadType is Deployment
 	if exp.Spec.WorkloadType == experimentalv1.WorkloadTypeDeployment {
-		deploymentName := fmt.Sprintf("experiment-%s", exp.Name)
+		deploymentName := exp.Name
 		if err := r.Delete(ctx, &appsv1.Deployment{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      deploymentName,
@@ -777,7 +777,7 @@ func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experi
 
 	// Delete StatefulSet if workloadType is StatefulSet
 	if exp.Spec.WorkloadType == experimentalv1.WorkloadTypeStatefulSet {
-		statefulSetName := fmt.Sprintf("experiment-%s", exp.Name)
+		statefulSetName := exp.Name
 		if err := r.Delete(ctx, &appsv1.StatefulSet{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      statefulSetName,

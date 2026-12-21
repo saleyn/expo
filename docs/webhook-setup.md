@@ -192,12 +192,12 @@ git checkout -b feature/db-opt-prod
 
 1. **Check controller is running:**
    ```bash
-   kubectl get pod -n expo-system -l app=expo-controller
+   kubectl get pod -n expo-system -l app.kubernetes.io/name=expo-controller-manager
    ```
 
 2. **Verify webhook port is exposed:**
    ```bash
-   kubectl port-forward -n expo-system svc/expo-webhook 8443:8443
+   kubectl port-forward -n expo-system svc/expo-webhook-service 8443:443
    ```
 
 3. **Check git provider webhook logs:**
@@ -238,7 +238,7 @@ git checkout -b feature/db-opt-prod
 
 2. **Verify webhook event was received:**
    ```bash
-   kubectl logs -n expo-system -l app=expo-controller | grep webhook
+   kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager | grep webhook
    ```
 
 3. **Check RBAC permissions:**
@@ -285,7 +285,7 @@ Track all webhook-triggered changes:
 kubectl get experiments -o jsonpath='{.items[*].status.message}'
 
 # Check controller logs for webhook events
-kubectl logs -n expo-system -l app=expo-controller | grep -i webhook
+kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager | grep -i webhook
 ```
 
 ## Best Practices

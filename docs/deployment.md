@@ -172,7 +172,7 @@ Prometheus metrics are exposed on port 8080:
 ```bash
 # Port forward to access metrics
 kubectl port-forward -n expo-system \
-  svc/expo-metrics-service 8080:8080
+  deployment/expo-controller-manager 8080:8080
 
 # Query metrics
 curl http://localhost:8080/metrics

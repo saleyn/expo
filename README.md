@@ -116,6 +116,7 @@ kubectl patch experiment feature-checkout-v2 \
 - **[Best Practices](docs/best-practices.md)** - Team workflows and safety patterns
 - **[Webhook Setup](docs/webhook-setup.md)** - GitHub/GitLab integration
 - **[Troubleshooting](docs/troubleshooting.md)** - Common issues and solutions
+- **[Configuration Overrides](docs/config-overrides.md)** - Merging configuration across experiments and environments
 
 **Examples & Design:**
 - **[Example Experiments](examples/experiments/README.md)** - YAML patterns
@@ -179,6 +180,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
 ## License
 
-Copyright 2026 Serge Aleynikov.
+Copyright (c) 2026 Serge Aleynikov.
 
 Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for the full text.

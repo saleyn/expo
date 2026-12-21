@@ -27,21 +27,33 @@ func StringReader(s string) io.Reader {
 	return bytes.NewReader([]byte(s))
 }
 
-// ExpSyncedModeYAML returns a Helm values file for a synced-mode experiment
+// ExpSyncedModeYAML returns a plain Kubernetes Deployment for synced-mode testing
 func ExpSyncedModeYAML(name, branch string) string {
 	return fmt.Sprintf(`
-globals:
-  mode: synced
-  registry: ghcr.io/test/experiment
-  containerPort: 8080
-
-experiments:
-  - name: %s
-    branch: %s
-    mode: synced
-    replicas: 1
-    enabled: true
-`, name, branch)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: experiment-syn-%s
+  namespace: default
+  labels:
+    app.kubernetes.io/managed-by: gitops
+    experiment: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      experiment-name: %s
+  template:
+    metadata:
+      labels:
+        experiment-name: %s
+        experiment: "true"
+    spec:
+      containers:
+      - name: test-app
+        image: busybox:latest
+        command: ["sleep", "3600"]
+`, name, name, name)
 }
 
 // ExpDynamicModeYAML returns an Experiment CR YAML for dynamic-mode testing

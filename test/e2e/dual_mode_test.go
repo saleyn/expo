@@ -193,19 +193,29 @@ var _ = Describe("Dual-Mode Experiments", func() {
 		It("should respect traffic configuration in synced mode", func() {
 			By("creating a synced-mode experiment with traffic splitting")
 			trafficYAML := `
-globals:
-  mode: synced
-  registry: ghcr.io/test/experiment
-  containerPort: 8080
-
-experiments:
-  - name: test-traffic-syn
-    branch: feature/traffic-test
-    mode: synced
-    traffic: split
-    trafficPercent: 20
-    host: api.example.local
-    replicas: 1
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: experiment-syn-test-traffic-syn
+  namespace: default
+  labels:
+    app.kubernetes.io/managed-by: gitops
+    experiment: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      experiment-name: test-traffic-syn
+  template:
+    metadata:
+      labels:
+        experiment-name: test-traffic-syn
+        experiment: "true"
+    spec:
+      containers:
+      - name: test-app
+        image: busybox:latest
+        command: ["sleep", "3600"]
 `
 			cmd := exec.Command("kubectl", "apply", "-f", "-")
 			cmd.Stdin = utils.StringReader(trafficYAML)

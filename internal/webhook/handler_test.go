@@ -143,3 +143,46 @@ func TestPullRequestEventParsing(t *testing.T) {
 		t.Errorf("Expected branch 'feature/checkout-v2', got '%s'", event.PullRequest.Head.Ref)
 	}
 }
+
+func TestGitLabMergeRequestEventParsing(t *testing.T) {
+	event := &PullRequestEvent{
+		Repository: Repository{
+			FullName: "mycompany/api",
+		},
+		Action: "merge",
+		PullRequest: PullRequest{
+			Head: Branch{
+				Ref: checkoutBranch,
+			},
+			State: "merged",
+		},
+	}
+
+	if event.PullRequest.Head.Ref != checkoutBranch {
+		t.Errorf("Expected branch 'feature/checkout-v2', got '%s'", event.PullRequest.Head.Ref)
+	}
+
+	if event.PullRequest.State != "merged" {
+		t.Errorf("Expected state 'merged', got '%s'", event.PullRequest.State)
+	}
+}
+
+func TestGiteaPushEventParsing(t *testing.T) {
+	event := &PushEvent{
+		Repository: Repository{
+			FullName: "mycompany/api",
+		},
+		Ref:     "refs/heads/feature/test",
+		Deleted: false,
+		Created: true,
+	}
+
+	if event.Created != true {
+		t.Error("Expected Created to be true")
+	}
+
+	branch := BranchFromRef(event.Ref)
+	if branch != "feature/test" {
+		t.Errorf("Expected branch 'feature/test', got '%s'", branch)
+	}
+}

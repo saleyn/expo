@@ -122,6 +122,9 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return result, nil
 	}
 
+	// Set ControllerActive condition to indicate the controller is actively reconciling
+	setCondition(&exp.Status, experimentalv1.ConditionControllerActive, metav1.ConditionTrue, "Reconciling", "Controller is actively reconciling this experiment")
+
 	if handled, err := r.handleTTLExpiration(ctx, exp); handled {
 		return ctrl.Result{}, err
 	}
@@ -129,6 +132,31 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if skip := r.validateTargetCluster(ctx, exp); skip {
 		return ctrl.Result{}, nil
 	}
+
+	if err := r.validateBaselineSelector(ctx, exp); err != nil {
+		log.Error(err, "Baseline selector validation failed", "experiment", exp.Name)
+		exp.Status.Phase = experimentalv1.PhaseFailed
+		exp.Status.Message = fmt.Sprintf("Baseline selector validation failed: %v", err)
+		setCondition(&exp.Status, experimentalv1.ConditionSpecValid, metav1.ConditionFalse, "BaselineSelectorError", err.Error())
+		if statusErr := r.Status().Update(ctx, exp); statusErr != nil {
+			log.Error(statusErr, "Failed to update Experiment status")
+		}
+		return ctrl.Result{}, nil
+	}
+
+	if err := r.validateClusterTargeting(ctx, exp); err != nil {
+		log.Error(err, "Cluster targeting validation failed", "experiment", exp.Name)
+		exp.Status.Phase = experimentalv1.PhaseFailed
+		exp.Status.Message = fmt.Sprintf("Cluster targeting validation failed: %v", err)
+		setCondition(&exp.Status, experimentalv1.ConditionSpecValid, metav1.ConditionFalse, "ClusterTargetingError", err.Error())
+		if statusErr := r.Status().Update(ctx, exp); statusErr != nil {
+			log.Error(statusErr, "Failed to update Experiment status")
+		}
+		return ctrl.Result{}, nil
+	}
+
+	// All validations passed, set SpecValid=true
+	setCondition(&exp.Status, experimentalv1.ConditionSpecValid, metav1.ConditionTrue, "Valid", "Experiment specification is valid")
 
 	if err := r.reconcileResources(ctx, exp); err != nil {
 		if errors.Is(err, errCanaryConflict) {
@@ -944,6 +972,49 @@ func (r *ExperimentReconciler) reconcileAllMode(ctx context.Context, exp *experi
 	// This is typically done by the application owner, not the controller
 	log.Info("All mode: experiment pods will be included in production Service via label selector",
 		"experiment", exp.Name)
+}
+
+// validateBaselineSelector checks if baselineSelector matches at least one pod
+func (r *ExperimentReconciler) validateBaselineSelector(ctx context.Context, exp *experimentalv1.Experiment) error {
+	log := logf.FromContext(ctx)
+
+	// If no baselineSelector is specified, validation passes (selector is optional)
+	if len(exp.Spec.BaselineSelector) == 0 {
+		return nil
+	}
+
+	// Find pods matching the selector
+	podList := &corev1.PodList{}
+	if err := r.List(ctx, podList, client.InNamespace(exp.Namespace), client.MatchingLabels(exp.Spec.BaselineSelector)); err != nil {
+		return fmt.Errorf("failed to query baseline pods: %w", err)
+	}
+
+	if len(podList.Items) == 0 {
+		log.Info("No baseline pods found", "experiment", exp.Name, "selector", exp.Spec.BaselineSelector)
+		return fmt.Errorf("no pods found matching baseline selector: %v", exp.Spec.BaselineSelector)
+	}
+
+	log.V(1).Info("Baseline selector validation passed", "experiment", exp.Name, "podCount", len(podList.Items))
+	return nil
+}
+
+// validateClusterTargeting re-validates that the experiment targets this cluster
+func (r *ExperimentReconciler) validateClusterTargeting(ctx context.Context, exp *experimentalv1.Experiment) error {
+	log := logf.FromContext(ctx)
+
+	// If no targetClusters specified, it applies to all clusters (validation passes)
+	if len(exp.Spec.TargetClusters) == 0 {
+		return nil
+	}
+
+	clusterName := getClusterName(ctx, r.Client)
+	if !isTargetCluster(clusterName, exp.Spec.TargetClusters) {
+		log.Info("Cluster targeting validation failed", "experiment", exp.Name, "clusterName", clusterName, "targetClusters", exp.Spec.TargetClusters)
+		return fmt.Errorf("experiment does not target this cluster '%s'; targeted clusters: %v", clusterName, exp.Spec.TargetClusters)
+	}
+
+	log.V(1).Info("Cluster targeting validation passed", "experiment", exp.Name, "clusterName", clusterName)
+	return nil
 }
 
 // SetupWithManager sets up the controller with the Manager.

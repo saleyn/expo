@@ -54,6 +54,15 @@ const (
 	PhaseFailed   ExperimentPhase = "Failed"
 )
 
+// Condition types for Experiment status
+const (
+	ConditionControllerActive = "ControllerActive"
+	ConditionSpecValid        = "SpecValid"
+	ConditionResourcesCreated = "ResourcesCreated"
+	ConditionTrafficRouted    = "TrafficRouted"
+	ConditionReady            = "Ready"
+)
+
 // ExperimentSpec defines the desired state of Experiment
 type ExperimentSpec struct {
 	// Branch is the git branch name or image tag identifier

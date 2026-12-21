@@ -1,0 +1,135 @@
+/*
+Copyright (c) 2026 Serge Aleynikov.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package webhook
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	admissionv1 "k8s.io/api/admission/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	experimentalv1 "github.com/saleyn/expo/api/v1"
+)
+
+// Admission webhook validation functions support all git providers (GitHub, GitLab, Gitea, etc.)
+// since they validate Experiment CRs at the Kubernetes API level, independent of git provider.
+
+// AdmissionValidator validates Experiment resources at admission time
+type AdmissionValidator struct {
+	validClusterNames map[string]bool
+}
+
+// NewAdmissionValidator creates a new admission validator
+func NewAdmissionValidator(clusterNames []string) *AdmissionValidator {
+	clusters := make(map[string]bool)
+	for _, name := range clusterNames {
+		clusters[name] = true
+	}
+	return &AdmissionValidator{
+		validClusterNames: clusters,
+	}
+}
+
+// ValidateExperiment validates an Experiment resource
+func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview) *admissionv1.AdmissionResponse {
+	logger := log.Log.WithValues("operation", ar.Request.Operation, "name", ar.Request.Name, "namespace", ar.Request.Namespace)
+
+	var exp experimentalv1.Experiment
+	if err := json.Unmarshal(ar.Request.Object.Raw, &exp); err != nil {
+		logger.Error(err, "Failed to unmarshal Experiment")
+		return admissionResponse(false, fmt.Sprintf("Failed to unmarshal Experiment: %v", err))
+	}
+
+	logger = logger.WithValues("experimentName", exp.Name)
+
+	// Collect all validation errors
+	var allErrors []string
+
+	// 1. Validate naming convention
+	if !strings.HasPrefix(exp.Name, "experiment-dyn-") {
+		allErrors = append(allErrors, fmt.Sprintf(
+			"Experiment name must follow convention: experiment-dyn-* (e.g., experiment-dyn-checkout-v2), got: %s",
+			exp.Name,
+		))
+	}
+
+	// 2. Validate traffic mode
+	if exp.Spec.Traffic != "" && exp.Spec.Traffic != experimentalv1.TrafficModeNone &&
+		exp.Spec.Traffic != experimentalv1.TrafficModeSplit && exp.Spec.Traffic != experimentalv1.TrafficModeAll {
+		allErrors = append(allErrors, fmt.Sprintf(
+			"Invalid traffic mode '%s': must be 'none', 'split', or 'all'",
+			exp.Spec.Traffic,
+		))
+	}
+
+	// 3. Validate traffic mode prerequisites
+	if (exp.Spec.Traffic == experimentalv1.TrafficModeSplit || exp.Spec.Traffic == experimentalv1.TrafficModeAll) &&
+		(exp.Spec.Host == nil || *exp.Spec.Host == "") {
+		allErrors = append(allErrors, fmt.Sprintf(
+			"host field is required when traffic mode is '%s'",
+			exp.Spec.Traffic,
+		))
+	}
+
+	// 4. Validate workload type
+	if exp.Spec.WorkloadType != experimentalv1.WorkloadTypeDeployment &&
+		exp.Spec.WorkloadType != experimentalv1.WorkloadTypeStatefulSet {
+		allErrors = append(allErrors, fmt.Sprintf(
+			"Invalid workloadType '%s': must be 'Deployment' or 'StatefulSet'",
+			exp.Spec.WorkloadType,
+		))
+	}
+
+	// 5. Validate cluster targeting (if clusters are configured)
+	if len(av.validClusterNames) > 0 {
+		for _, cluster := range exp.Spec.TargetClusters {
+			if !av.validClusterNames[cluster] {
+				validClusters := make([]string, 0, len(av.validClusterNames))
+				for name := range av.validClusterNames {
+					validClusters = append(validClusters, name)
+				}
+				allErrors = append(allErrors, fmt.Sprintf(
+					"Invalid cluster name '%s'. Valid clusters: %s",
+					cluster,
+					strings.Join(validClusters, ", "),
+				))
+			}
+		}
+	}
+
+	if len(allErrors) > 0 {
+		errorMsg := strings.Join(allErrors, "; ")
+		logger.Info("Validation failed", "errors", errorMsg)
+		return admissionResponse(false, errorMsg)
+	}
+
+	logger.Info("Validation passed")
+	return admissionResponse(true, "Validation passed")
+}
+
+// admissionResponse creates an admission response
+func admissionResponse(allowed bool, message string) *admissionv1.AdmissionResponse {
+	return &admissionv1.AdmissionResponse{
+		Allowed: allowed,
+		Result: &metav1.Status{
+			Message: message,
+		},
+	}
+}

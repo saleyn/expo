@@ -123,8 +123,9 @@ exp lint -R experiments/
 cat experiment.yaml | exp lint -
 ```
 
-`exp create --dry-run` is syntactic sugar for the same validation: it assembles
-the experiment and checks it without contacting the cluster.
+`exp create --dry-run` runs the same validation on the experiment it would create,
+without contacting the cluster. `create` has no mode option, so it validates the
+`Experiment` CR form only; use `exp lint` for Helm-values files in either mode.
 
 ```bash
 exp create feature/checkout-v2 --traffic split --host app.example.com --dry-run
@@ -153,8 +154,10 @@ experiments:
 Validate synced-mode experiments:
 ```bash
 exp lint examples/experiments/dual-mode-example.yaml
-# Warns if TTL or dynamic fields are used in synced mode
+# Fails (exit 1) if a synced experiment sets ttl, or a trafficPercent other than the default 10
 ```
+
+Mode is checked only in the Helm-values form (`globals.mode` and `experiments[].mode`).
 
 **Dynamic Mode** (Expo owns the lifecycle):
 ```yaml
@@ -171,7 +174,9 @@ spec:
   ttl: "7d"  # Auto-cleanup supported in dynamic mode
 ```
 
-Validate dynamic-mode experiments:
+`Experiment` CRs have no `mode` field, so lint does not check mode on them. The example
+below is a dynamic-mode experiment in CR form:
+
 ```bash
 exp lint - <<EOF
 apiVersion: expo.aleynikov.org/v1
@@ -220,9 +225,9 @@ and [Best Practices](docs/best-practices.md#dual-mode-experiments-synced-vs-dyna
 
 See [Implementation Complete](IMPLEMENTATION_COMPLETE.md) for full status and [Fixes Applied](FIXES_APPLIED.md) for recent improvements.
 
-**Test Status:** 9/10 passing (100% dual-mode tests) ✅  
-**Documentation:** Complete ✅  
-**Production Ready:** Yes ✅  
+**Test Status:** 9/10 passing (100% dual-mode tests) ✅
+**Documentation:** Complete ✅
+**Production Ready:** Yes ✅
 
 **All Implemented Features:**
 - Full CRD implementation with all spec fields
@@ -278,39 +283,77 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
 ## Expo vs. Helm + Argo CD
 
-A common question is why run a controller at all when you could keep experiment specs in Git and let Argo CD sync them. Both work — they are different enforcement models:
+A common question is why run a controller at all when you could keep experiment
+specs in Git and let Argo CD sync them. Both work — they are different
+enforcement models, and dual mode (`mode: synced` or `mode: dynamic`, set per
+experiment in the same values file) lets you use each where it fits:
 
-- **Helm + Argo CD is a sync loop against Git** - the desired state is whatever the last commit rendered, and nothing changes it until a human commits.
-- **Expo is a control loop** - the controller watches `Experiment` resources and reconciles on its own schedule, so it can act without a Git change.
+- **Synced mode (Helm + Argo CD) is a sync loop against Git** - the desired state
+  is whatever the last commit rendered, and nothing changes it until a human
+  commits. Expo validates these experiments but does not reconcile them.
+- **Dynamic mode (Expo) is a control loop** - the controller watches the
+  `Experiment` resources it owns and reconciles on its own schedule, so it can
+  act without a Git change.
 
 Nearly every difference below follows from that distinction.
 
-### When Expo wins
+### When dynamic mode (Expo) wins
 
-- **Time- and event-driven enforcement** - `ttl: "7d"` auto-disables on a schedule the controller owns; Git has no clock. Webhooks can disable an experiment when its branch merges.
-- **Frictionless traffic dialing** - `kubectl patch ... trafficPercent=25` reconciles in seconds, which is the right ergonomics for a human watching a manual canary. No commit/push/review/sync round trip.
-- **Typed validation** - the CRD rejects an invalid `traffic` mode or an out-of-range `trafficPercent` at apply time, instead of silently rendering nothing on a typo.
-- **Real status** - `conditions`, pod readiness, and served traffic come from observed cluster state, not "Synced/Healthy" against Git.
+- **Time- and event-driven enforcement** - `ttl: "7d"` auto-disables on a
+  schedule the controller owns; Git has no clock. Webhooks can disable an
+  experiment when its branch merges.
+- **Frictionless traffic dialing** - `kubectl patch ... trafficPercent=25`
+  reconciles in seconds, which is the right ergonomics for a human watching a
+  manual canary. No commit/push/review/sync round trip.
+- **Typed validation** - the CRD rejects an invalid `traffic` mode or an
+  out-of-range `trafficPercent` at apply time. Synced-mode values are checked by
+  `exp lint` before they are committed instead.
+- **Real status** - `conditions`, pod readiness, and served traffic come from
+  observed cluster state. Synced experiments have no Expo status; Argo CD
+  reports "Synced/Healthy" against Git.
 
-### When Helm + Argo CD wins
+### When synced mode (Helm + Argo CD) wins
 
-- **Audit trail** - every change is a reviewable, revertable commit; a `kubectl patch` is an imperative mutation with no durable record of who moved the dial.
-- **No new privileged component** - Helm has no cluster footprint and you likely already run Argo CD, whereas Expo is a controller (cluster-admin to install) that you must monitor, upgrade, and keep running for TTLs and patches to reconcile.
-- **Maturity and generality** - graduated, battle-tested tooling, and the chart renders arbitrary resources (NetworkPolicy, HPA, ServiceMonitor) that Expo's CRD does not model.
+- **Audit trail** - every change to a synced experiment is a reviewable,
+  revertable commit. A `kubectl patch` on a dynamic experiment is an imperative
+  mutation with no durable record of who moved the dial.
+- **No controller to run** - synced experiments need only Helm and Argo CD,
+  which you likely already run. Dynamic experiments need Expo installed: a
+  controller (cluster-admin to install) that you must monitor, upgrade, and keep
+  running for TTLs and patches to reconcile.
+- **Maturity and generality** - graduated, battle-tested tooling, and the chart
+  renders arbitrary resources (NetworkPolicy, HPA, ServiceMonitor) that Expo's
+  CRD does not model.
 
 ### Running both
 
-If Argo CD manages your `Experiment` resources from Git, a live `kubectl patch` creates drift — and with self-heal enabled, Argo CD reverts it on its next cycle, silently undoing the canary adjustment. Pick one owner per field: Git (and give up the fast dial) or imperative (and give up the audit trail).
+Dual mode runs both models from one values file, so ownership is decided per
+experiment by its `mode`. The conflict to avoid is a dynamic experiment whose
+`Experiment` CR is also synced by Argo CD: a live `kubectl patch` of its
+`trafficPercent` then drifts from Git, and with self-heal enabled Argo CD
+reverts it on its next cycle. Keep dynamic experiments out of Argo CD's sync
+scope (or exclude them from self-heal); dynamic resources are labeled
+`app.kubernetes.io/managed-by: expo` for that purpose. Synced experiments never
+create `Experiment` CRs, so this drift cannot happen to them — but their dial
+changes go through Git, not `kubectl patch`.
 
 ### Rule of thumb
 
-Reach for Expo when experiments are short-lived, dialed by hand, and expected to expire on their own. Prefer Helm + Argo CD when experiments are long-lived, rarely adjusted, and the audit trail matters. Expo complements [Argo Rollouts](https://argoproj.github.io/argo-rollouts/) rather than replacing it — see the [article](https://aleynikov.org/blog/2026-12-19-experimentation-pods.md) for the full comparison.
+Use dynamic mode when experiments are short-lived, dialed by hand, and expected
+to expire on their own. Use synced mode when experiments are long-lived, rarely
+adjusted, and the audit trail matters. Expo complements [Argo
+Rollouts](https://argoproj.github.io/argo-rollouts/) rather than replacing it —
+see the [article](https://aleynikov.org/blog/2026-12-19-experimentation-pods.md)
+for the full comparison.
+
 
 ## Related Projects
 
-- [Argo Rollouts](https://argoproj.github.io/argo-rollouts/) - Automated canary deployments
+- [Argo Rollouts](https://argoproj.github.io/argo-rollouts/) - Automated canary
+  deployments
 - [Flagger](https://flagger.app/) - Progressive delivery platform
-- [Kubebuilder](https://book.kubebuilder.io/) - Framework for building Kubernetes operators
+- [Kubebuilder](https://book.kubebuilder.io/) - Framework for building
+  Kubernetes operators
 
 ## License
 

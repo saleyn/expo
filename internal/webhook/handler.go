@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"strings"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -95,20 +96,9 @@ func (h *ExperimentHandler) disableExperimentsForBranch(ctx context.Context, bra
 		if exp.Spec.Branch == branch {
 			logger.Info("Disabling experiment", "experiment", exp.Name, "namespace", exp.Namespace)
 
-			// Set enabled to false
-			enabled := false
-			experiments.Items[i].Spec.Enabled = &enabled
-
-			if err := h.client.Update(ctx, &experiments.Items[i]); err != nil {
+			message := fmt.Sprintf("Auto-disabled: branch '%s' was deleted", branch)
+			if err := h.disableExperiment(ctx, client.ObjectKeyFromObject(&experiments.Items[i]), message); err != nil {
 				logger.Error(err, "Failed to disable experiment", "experiment", exp.Name)
-				continue
-			}
-
-			// Update status
-			experiments.Items[i].Status.Phase = experimentalv1.PhaseDisabled
-			experiments.Items[i].Status.Message = fmt.Sprintf("Auto-disabled: branch '%s' was deleted", branch)
-			if err := h.client.Status().Update(ctx, &experiments.Items[i]); err != nil {
-				logger.Error(err, "Failed to update status after disabling experiment", "experiment", exp.Name)
 				continue
 			}
 
@@ -118,6 +108,40 @@ func (h *ExperimentHandler) disableExperimentsForBranch(ctx context.Context, bra
 
 	logger.Info("Disabled experiments for deleted branch", "count", disabled, "branch", branch)
 	return nil
+}
+
+// disableExperiment sets spec.enabled=false and records the Disabled phase with message.
+// The controller updates the same object concurrently, so each write re-reads the latest
+// object and retries on conflict.
+func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.ObjectKey, message string) error {
+	const attempts = 5
+	var err error
+	for range attempts {
+		exp := &experimentalv1.Experiment{}
+		if err = h.client.Get(ctx, key, exp); err != nil {
+			return err
+		}
+
+		enabled := false
+		exp.Spec.Enabled = &enabled
+		if err = h.client.Update(ctx, exp); err != nil {
+			if apierrors.IsConflict(err) {
+				continue
+			}
+			return err
+		}
+
+		exp.Status.Phase = experimentalv1.PhaseDisabled
+		exp.Status.Message = message
+		if err = h.client.Status().Update(ctx, exp); err != nil {
+			if apierrors.IsConflict(err) {
+				continue
+			}
+			return err
+		}
+		return nil
+	}
+	return err
 }
 
 // disableExperimentsOnMerge disables experiments with disableOnMerge flag
@@ -136,19 +160,9 @@ func (h *ExperimentHandler) disableExperimentsOnMerge(ctx context.Context, branc
 		if exp.Spec.Branch == branch && exp.Spec.DisableOnMerge != nil && *exp.Spec.DisableOnMerge {
 			logger.Info("Disabling experiment on merge", "experiment", exp.Name, "namespace", exp.Namespace)
 
-			enabled := false
-			experiments.Items[i].Spec.Enabled = &enabled
-
-			if err := h.client.Update(ctx, &experiments.Items[i]); err != nil {
+			message := fmt.Sprintf("Auto-disabled: branch '%s' was merged", branch)
+			if err := h.disableExperiment(ctx, client.ObjectKeyFromObject(&experiments.Items[i]), message); err != nil {
 				logger.Error(err, "Failed to disable experiment", "experiment", exp.Name)
-				continue
-			}
-
-			// Update status
-			experiments.Items[i].Status.Phase = experimentalv1.PhaseDisabled
-			experiments.Items[i].Status.Message = fmt.Sprintf("Auto-disabled: branch '%s' was merged", branch)
-			if err := h.client.Status().Update(ctx, &experiments.Items[i]); err != nil {
-				logger.Error(err, "Failed to update status after disabling experiment", "experiment", exp.Name)
 				continue
 			}
 

@@ -1,0 +1,45 @@
+# Example: Dual-mode experiments
+# This file demonstrates both synced (GitOps-managed) and dynamic (Expo-managed) modes
+
+globals:
+  mode: synced                          # Default to synced (GitOps tool syncs)
+  registry: ghcr.io/saleyn/experiment-k8s-controller
+  defaultReplicas: 1
+  containerPort: 8080
+  traffic: none
+  trafficPercent: 10
+
+experiments:
+  # Synced mode: GitOps tool (ArgoCD, Flux, etc.) manages this
+  # Git is the source of truth; changes require Git commits
+  - name: checkout-v2-synced
+    branch: feature/checkout-v2
+    mode: synced                        # Explicitly GitOps-managed
+    replicas: 2
+    traffic: split
+    trafficPercent: 10                  # Note: static in synced mode; change requires Git commit
+    host: api.staging.example.com
+    enabled: true
+
+  # Dynamic mode: Expo manages this
+  # Live traffic dial, TTL-based cleanup, imperative control
+  - name: payment-retry-dynamic
+    branch: feature/payment-retry
+    mode: dynamic                       # Explicitly Expo-managed
+    replicas: 2
+    traffic: split
+    trafficPercent: 10                  # Note: live-adjustable in dynamic mode
+    host: api-dynamic.staging.example.com
+    ttl: "7d"                           # Auto-disable after 7 days (Expo-only feature)
+    config:
+      FEATURE_FLAG: "true"
+      LOG_LEVEL: "debug"
+    enabled: true
+
+  # Synced mode with default: inherits mode from globals
+  - name: auth-upgrade
+    branch: feature/auth-upgrade
+    # mode: synced (inherited from globals)
+    replicas: 1
+    traffic: none
+    enabled: true

@@ -70,79 +70,166 @@ var _ = Describe("Dual-Mode Experiments", func() {
 	Context("Dynamic Mode", func() {
 		It("should create and reconcile dynamic-mode Experiment resources", func() {
 			By("creating a dynamic-mode Experiment resource")
-			// Apply an Experiment CR with mode indicator (via labels) set to "dynamic"
-			expYAML := `
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: test-dynamic-exp
-  namespace: default
-  labels:
-    app.kubernetes.io/managed-by: expo
-spec:
-  branch: feature/test-dynamic
-  workloadType: Deployment
-  replicas: 1
-  traffic: none
-  ttl: "1h"
-`
+			expYAML := utils.ExpDynamicModeYAML("test-dyn-exp", "feature/test-dynamic")
+
 			cmd := exec.Command("kubectl", "apply", "-f", "-")
 			cmd.Stdin = utils.StringReader(expYAML)
 			output, err := utils.Run(cmd)
 			Expect(err).NotTo(HaveOccurred(), "Failed to create Experiment: %s", output)
 
-			By("verifying the Experiment resource was created")
-			cmd = exec.Command("kubectl", "get", "experiment", "test-dynamic-exp", "-n", testNamespace)
-			output, err = utils.Run(cmd)
-			Expect(err).NotTo(HaveOccurred(), "Experiment should exist")
-			Expect(output).To(ContainSubstring("test-dynamic-exp"))
+			By("verifying the Experiment CR was created with experiment-dyn- prefix")
+			cmd = exec.Command("kubectl", "get", "experiment", "experiment-dyn-test-dyn-exp", "-n", testNamespace)
+			Eventually(func() error {
+				_, err := utils.Run(cmd)
+				return err
+			}).Should(Succeed())
 
 			By("verifying Expo reconciled the underlying Deployment")
 			Eventually(func(g Gomega) {
 				cmd := exec.Command("kubectl", "get", "deployment", "-n", testNamespace,
-					"-l", fmt.Sprintf("experiment-name=test-dynamic-exp"))
+					"-l", "experiment-name=test-dyn-exp")
 				output, err := utils.Run(cmd)
 				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(output).To(ContainSubstring("experiment-name"))
+				g.Expect(output).To(ContainSubstring("experiment-dyn-"))
 			}).Should(Succeed())
 
+			By("verifying Expo ownership label on Experiment CR")
+			cmd = exec.Command("kubectl", "get", "experiment", "experiment-dyn-test-dyn-exp", "-o", "json", "-n", testNamespace)
+			output, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(ContainSubstring("expo"))
+
 			By("cleaning up")
-			cmd = exec.Command("kubectl", "delete", "experiment", "test-dynamic-exp", "-n", testNamespace)
+			cmd = exec.Command("kubectl", "delete", "experiment", "experiment-dyn-test-dyn-exp", "-n", testNamespace)
 			utils.Run(cmd)
 		})
 
-		It("should respect naming conventions: experiment-dyn- prefix", func() {
-			By("verifying pod names use experiment-dyn- prefix for dynamic mode")
-			// When an Experiment CR is created, the underlying Deployment should use
-			// the experiment-dyn-<name> naming convention
-			Skip("Verified via dynamic mode Deployment reconciliation test")
+		It("should respect naming conventions: experiment-dyn- prefix for dynamic mode", func() {
+			By("deploying a dynamic-mode experiment")
+			expYAML := utils.ExpDynamicModeYAML("test-naming-dyn", "feature/naming-test")
+
+			cmd := exec.Command("kubectl", "apply", "-f", "-")
+			cmd.Stdin = utils.StringReader(expYAML)
+			utils.Run(cmd)
+
+			By("verifying Deployment uses experiment-dyn- prefix")
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "deployment", "-o", "name", "-n", testNamespace,
+					"-l", "experiment-name=test-naming-dyn")
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(output).To(ContainSubstring("experiment-dyn-test-naming-dyn"))
+			}).Should(Succeed())
+
+			By("cleaning up")
+			cmd = exec.Command("kubectl", "delete", "experiment", "experiment-dyn-test-naming-dyn", "-n", testNamespace)
+			utils.Run(cmd)
 		})
 
 		It("should enforce ownership labels for Expo reconciliation", func() {
-			By("verifying experiments carry app.kubernetes.io/managed-by: expo label")
-			// Experiment CRs should be labeled to indicate Expo ownership,
-			// so Expo can distinguish dynamic-mode experiments from other resources
-			Skip("Label verification tested via dynamic mode creation test")
+			By("deploying a dynamic-mode experiment")
+			expYAML := utils.ExpDynamicModeYAML("test-owner-dyn", "feature/owner-test")
+
+			cmd := exec.Command("kubectl", "apply", "-f", "-")
+			cmd.Stdin = utils.StringReader(expYAML)
+			utils.Run(cmd)
+
+			By("verifying Experiment CR carries app.kubernetes.io/managed-by: expo label")
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "experiment", "experiment-dyn-test-owner-dyn",
+					"-o", "json", "-n", testNamespace)
+				output, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(output).To(ContainSubstring("\"managed-by\": \"expo\""))
+			}).Should(Succeed())
+
+			By("cleaning up")
+			cmd = exec.Command("kubectl", "delete", "experiment", "experiment-dyn-test-owner-dyn", "-n", testNamespace)
+			utils.Run(cmd)
 		})
 	})
 
 	Context("Naming Conventions", func() {
 		It("should isolate same-branch experiments in both modes", func() {
-			By("verifying experiment-syn- and experiment-dyn- prefixes prevent collisions")
-			// When the same branch runs in both synced and dynamic modes,
-			// the naming convention ensures no collision:
-			// - Synced: Deployment named "experiment-syn-<name>"
-			// - Dynamic: Deployment created by Expo named "experiment-dyn-<name>"
-			Skip("Naming convention verified via Helm templating + dynamic mode tests")
+			By("deploying both synced and dynamic modes for same branch")
+			bothModesYAML := utils.ExpBothModesYAML("test-collision", "feature/collision-test")
+
+			cmd := exec.Command("kubectl", "apply", "-f", "-")
+			cmd.Stdin = utils.StringReader(bothModesYAML)
+			output, err := utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to deploy both modes: %s", output)
+
+			By("verifying synced-mode Deployment exists with experiment-syn- prefix")
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "deployment", "experiment-syn-test-collision-syn",
+					"-n", testNamespace)
+				_, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+			}).Should(Succeed())
+
+			By("verifying dynamic-mode Experiment CR exists with experiment-dyn- prefix")
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "experiment", "experiment-dyn-test-collision-dyn",
+					"-n", testNamespace)
+				_, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+			}).Should(Succeed())
+
+			By("verifying both resources coexist without naming collision")
+			cmd = exec.Command("kubectl", "get", "all", "-n", testNamespace, "-o", "name")
+			output, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(ContainSubstring("experiment-syn-test-collision-syn"))
+			Expect(output).To(ContainSubstring("experiment-dyn-test-collision-dyn"))
+
+			By("cleaning up")
+			cmd = exec.Command("kubectl", "delete", "deployment", "experiment-syn-test-collision-syn", "-n", testNamespace)
+			utils.Run(cmd)
+			cmd = exec.Command("kubectl", "delete", "experiment", "experiment-dyn-test-collision-dyn", "-n", testNamespace)
+			utils.Run(cmd)
 		})
 	})
 
-	Context("Mode Validation", func() {
-		It("should validate mode field via exp lint", func() {
-			By("running exp lint on dual-mode experiment files")
-			// This test verifies that exp lint correctly parses mode field
-			// and applies mode-aware validation rules
-			Skip("exp lint CLI validation tested separately")
+	Context("Traffic Configuration", func() {
+		It("should respect traffic configuration in synced mode", func() {
+			By("creating a synced-mode experiment with traffic splitting")
+			trafficYAML := `
+globals:
+  mode: synced
+  registry: ghcr.io/test/experiment
+  containerPort: 8080
+
+experiments:
+  - name: test-traffic-syn
+    branch: feature/traffic-test
+    mode: synced
+    traffic: split
+    trafficPercent: 20
+    host: api.example.local
+    replicas: 1
+`
+			cmd := exec.Command("kubectl", "apply", "-f", "-")
+			cmd.Stdin = utils.StringReader(trafficYAML)
+			output, err := utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to create synced-mode with traffic: %s", output)
+
+			By("verifying Deployment is created with correct prefix")
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "deployment", "experiment-syn-test-traffic-syn",
+					"-n", testNamespace)
+				_, err := utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred())
+			}).Should(Succeed())
+
+			By("confirming no Experiment CR interference in synced mode")
+			cmd = exec.Command("kubectl", "get", "experiment", "-n", testNamespace, "-o", "name")
+			output, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).NotTo(ContainSubstring("test-traffic"))
+
+			By("cleaning up")
+			cmd = exec.Command("kubectl", "delete", "deployment", "experiment-syn-test-traffic-syn", "-n", testNamespace)
+			utils.Run(cmd)
 		})
 	})
 })

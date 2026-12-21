@@ -468,8 +468,145 @@ Include:
 
 ---
 
+## Dual-Mode Experiments
+
+### Synced-mode experiment not responding to live traffic patches
+
+**Symptom:** You patch `trafficPercent` on a synced-mode experiment but traffic doesn't change
+
+**Root cause:** Synced mode is Git-driven. Traffic configuration is static and controlled by Git commits, not by Expo. This is by design to maintain Git as the single source of truth.
+
+**Check the mode:**
+```bash
+kubectl get experiment <name> -o yaml | grep -A 5 "metadata:"
+# or via Helm values
+grep "mode:" experiments/my-exp.yaml
+```
+
+**If `mode: synced`:**
+Traffic changes require a Git commit. You cannot adjust traffic dynamically in synced mode.
+
+**Solution:**
+1. **For real-time control:** Switch to `mode: dynamic`
+   ```yaml
+   # experiments/my-exp.yaml
+   - name: checkout-v2
+     mode: dynamic          # Changed from synced
+     traffic: split
+     trafficPercent: 10
+   ```
+
+2. **To use Git control:** Make a Git commit to change traffic
+   ```bash
+   # Edit experiments/my-exp.yaml
+   # Change: trafficPercent: 10 → trafficPercent: 20
+   git commit -am "Increase experiment traffic to 20%"
+   git push origin feature/checkout-v2
+   # GitOps tool syncs automatically
+   ```
+
+**Prevention:**
+Use `exp lint` to validate mode compatibility:
+```bash
+exp lint examples/experiments/
+
+# Warns about non-default trafficPercent in synced mode:
+# "spec.trafficPercent is static in synced mode; to adjust traffic dial live, use mode: dynamic"
+```
+
+### TTL field ignored in synced mode
+
+**Symptom:** You set `ttl: "7d"` on a synced experiment, but it doesn't auto-cleanup
+
+**Root cause:** TTL is a dynamic feature, only supported in `mode: dynamic`. In synced mode, Git owns the lifecycle and cleanup must happen through Git removal.
+
+**Check the mode:**
+```bash
+grep -A 5 "mode:" experiments/my-exp.yaml
+```
+
+**If `mode: synced` with TTL:**
+TTL is ignored. The experiment will not auto-cleanup.
+
+**Solution:**
+1. **For automatic cleanup:** Switch to `mode: dynamic`
+   ```yaml
+   # experiments/my-exp.yaml
+   - name: checkout-v2
+     mode: dynamic          # Changed from synced
+     ttl: "7d"             # Now respected
+   ```
+
+2. **For Git-based control:** Remove TTL and manage via Git
+   ```yaml
+   # experiments/my-exp.yaml
+   - name: checkout-v2
+     mode: synced
+     # Remove: ttl: "7d"
+   ```
+   Then delete the experiment config from Git when done.
+
+**Prevention:**
+Run `exp lint` before committing:
+```bash
+exp lint examples/experiments/
+
+# Warns about TTL in synced mode:
+# "spec.ttl is ignored in synced mode (Git owns expiry, not Expo)"
+```
+
+### Mode mismatch causing resource conflicts
+
+**Symptom:** Same experiment running in both synced and dynamic modes, causing duplicate resources
+
+**Root cause:** If you deploy the same experiment as both a Helm-rendered synced resource AND as an Experiment CR, you'll have duplicate pods.
+
+**Check for duplicates:**
+```bash
+# List all experiment resources
+kubectl get pod,deployment,experiment -A | grep experiment-<name>
+
+# Should see EITHER:
+# - Deployment with experiment-syn- prefix (synced), OR
+# - Experiment CR + Deployment with experiment-dyn- prefix (dynamic)
+# Not both!
+```
+
+**Solution:**
+1. **Choose one mode per experiment**
+   - Remove the synced version from Git if using dynamic
+   - Delete the Experiment CR if using synced
+
+2. **If you need both modes (hybrid):**
+   Use different experiment names:
+   ```yaml
+   # experiments/globals.yaml
+   # Default mode for experiments without explicit mode
+   mode: synced
+
+   experiments:
+     # Synced: Git manages this
+     - name: checkout-v2-stable
+       branch: feature/checkout
+       mode: synced
+     
+     # Dynamic: Expo manages this
+     - name: checkout-v2-test
+       branch: feature/checkout
+       mode: dynamic
+   ```
+   Different names prevent conflicts.
+
+**Prevention:**
+Name experiments distinctly per mode if running both:
+- Synced experiments: `<feature>-stable`, `<feature>-prod`
+- Dynamic experiments: `<feature>-test`, `<feature>-canary`
+
+---
+
 ## See Also
 
 - [Deployment Guide](deployment.md) - Setup help
 - [CLI Reference](cli.md) - Command usage
 - [Best Practices](best-practices.md) - Prevention strategies
+- [Dual-Mode Guide](helm-templating-dual-mode.md) - Mode configuration details

@@ -1,0 +1,118 @@
+# experiment-crd Specification
+
+## Purpose
+
+Defines the `Experiment` custom resource that users declare to run experimental
+code alongside production workloads, controlling replica count, image,
+configuration, traffic exposure, and automatic cleanup.
+
+## Requirements
+
+### Requirement: Experiment CRD exists and is valid
+
+The system SHALL provide a Kubernetes CustomResourceDefinition named
+`experiments.experimental.k8s.io` with API version `v1`. The CRD SHALL be
+installed in the cluster and MUST accept `Experiment` resources in the
+`experimental.k8s.io/v1` API group.
+
+#### Scenario: CRD is installed
+- **WHEN** a cluster has the experiment controller running
+- **THEN** `kubectl api-resources` includes `experiments` with API group
+  `experimental.k8s.io`
+
+### Requirement: Experiment resource schema
+
+An `Experiment` resource MUST include the following spec fields:
+
+- `branch` (string, required): Git branch name or image tag identifier (e.g.,
+  `feature/checkout-v2`).
+- `image` (string, optional): Container image URI. If omitted, derived from
+  registry + branch name.
+- `replicas` (integer, optional, default 1): Number of pod replicas for the
+  experiment.
+- `workloadType` (enum: `Deployment` or `StatefulSet`, required): Type of
+  workload to create.
+- `baselineSelector` (map[string]string, optional): Label selector to identify
+  production pods. Used for traffic routing and validation.
+- `traffic` (enum: `none`, `split`, `all`, optional, default `none`): Traffic
+  mode (see traffic-routing spec).
+- `trafficPercent` (integer, optional, default 10): Percentage of traffic for
+  `split` mode (0-100).
+- `config` (map[string]string, optional): Configuration key-value pairs as a
+  ConfigMap. Experiment pods receive these as environment variables or mounted
+  files.
+- `enabled` (boolean, optional, default true): Whether the experiment is active.
+  When false, resources are removed.
+- `ttl` (duration string, optional): Time-to-live. After this duration from
+  creation, the experiment is automatically disabled and cleaned up (e.g., `7d`,
+  `48h`).
+- `targetClusters` ([]string, optional): List of cluster names where the
+  experiment runs. If empty, runs on all clusters.
+- `host` (string, optional): Hostname for `split` mode canary Ingress. Required
+  if multiple experiments use `split` on the same hostname.
+
+#### Scenario: Experiment resource is valid
+- **WHEN** a user creates an `Experiment` with required fields (branch,
+  workloadType) and optional defaults
+- **THEN** the resource is accepted and stored in etcd with status `phase:
+  Pending`
+
+#### Scenario: Experiment resource with explicit image
+- **WHEN** a user specifies both `branch` and `image` fields
+- **THEN** the `image` field takes precedence and is used instead of deriving
+  from branch
+
+### Requirement: Experiment status reflects resource state
+
+An `Experiment` resource MUST have a status subresource with the following
+fields:
+
+- `phase` (enum: `Pending`, `Running`, `Disabled`, `Failed`): Current lifecycle
+  phase.
+- `podsReady` (string): Human-readable pod readiness (e.g., `2/2`).
+- `trafficServing` (string): For `split` mode, the actual traffic percentage
+  being served (e.g., `10%`).
+- `conditions` ([]Condition): Detailed status conditions (e.g., `Reconciling`,
+  `ConfigValid`, `TrafficRouted`).
+- `observedGeneration` (integer): Matches the resource's metadata.generation
+  when status is current.
+- `message` (string, optional): Human-readable status message.
+
+#### Scenario: Experiment status updates as pods reconcile
+- **WHEN** an `Experiment` is created and the controller creates underlying pods
+- **THEN** status.phase transitions to `Running` and status.podsReady reflects
+  the actual count (e.g., `2/2`)
+
+#### Scenario: Experiment status reflects failures
+- **WHEN** the controller encounters a reconciliation error (e.g., invalid
+  ConfigMap data, conflicting canary Ingress)
+- **THEN** status.phase becomes `Failed` and status.message describes the error
+
+### Requirement: CRD validation accepts valid experiments and rejects invalid ones
+
+The CRD schema MUST include OpenAPI validation rules that:
+- Require `branch` and `workloadType` fields.
+- Reject `trafficPercent` values outside 0-100 for `split` mode.
+- Reject `ttl` with invalid duration format.
+- Reject `traffic: split` with no `baselineSelector` or `host`.
+
+#### Scenario: Valid experiment is accepted
+- **WHEN** a user creates an Experiment with `branch: feature/test` and
+  `workloadType: Deployment`
+- **THEN** validation passes and the resource is created
+
+#### Scenario: Invalid traffic percentage is rejected
+- **WHEN** a user creates an Experiment with `traffic: split` and
+  `trafficPercent: 150`
+- **THEN** validation fails with an error message describing the range
+  requirement
+
+### Requirement: Experiment resource is namespaced
+
+An `Experiment` MUST be a namespaced resource. Each experiment exists in a
+Kubernetes namespace and is isolated from experiments in other namespaces.
+
+#### Scenario: Experiments in different namespaces are independent
+- **WHEN** two users create experiments with the same name in different
+  namespaces
+- **THEN** both resources coexist and are managed independently

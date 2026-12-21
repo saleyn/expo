@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -42,6 +43,11 @@ const (
 	experimentNameLabelKey   = "experiment-name"
 	experimentSourceLabelKey = "experiment-source"
 )
+
+// errCanaryConflict reports that the experiment's canary host is already used by another experiment.
+// The experiment status is already set to Failed when it is returned, so Reconcile must stop
+// without updating the status again.
+var errCanaryConflict = errors.New("canary host already in use by another experiment")
 
 // ExperimentReconciler reconciles a Experiment object
 type ExperimentReconciler struct {
@@ -81,6 +87,15 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 	if !isEnabled(exp) {
 		log.Info("Experiment is disabled, cleaning up resources", "experiment", exp.Name)
+		// Record Disabled before removing resources so the status is already final when they are gone.
+		// Patch only the phase so a status message written by another actor (e.g. the webhook) is kept.
+		if exp.Status.Phase != experimentalv1.PhaseDisabled {
+			patch := client.MergeFrom(exp.DeepCopy())
+			exp.Status.Phase = experimentalv1.PhaseDisabled
+			if err := r.Status().Patch(ctx, exp, patch); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
 		if err := r.cleanupResources(ctx, exp); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -91,23 +106,26 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err != nil {
 		return result, err
 	}
-	if result.Requeue || result.RequeueAfter > 0 {
+	if !result.IsZero() {
 		return result, nil
 	}
 
-	if handled, result, err := r.handleTTLExpiration(ctx, exp); handled {
-		return result, err
+	if handled, err := r.handleTTLExpiration(ctx, exp); handled {
+		return ctrl.Result{}, err
 	}
 
 	if skip := r.validateTargetCluster(ctx, exp); skip {
 		return ctrl.Result{}, nil
 	}
 
-	if result, err := r.reconcileResources(ctx, exp); err != nil || result.Requeue || result.RequeueAfter > 0 {
-		return result, err
+	if err := r.reconcileResources(ctx, exp); err != nil {
+		if errors.Is(err, errCanaryConflict) {
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, err
 	}
 
-	if result, err := r.updateReconcilationStatus(ctx, exp); err != nil || result.Requeue || result.RequeueAfter > 0 {
+	if result, err := r.updateReconcilationStatus(ctx, exp); err != nil || !result.IsZero() {
 		return result, err
 	}
 
@@ -136,11 +154,11 @@ func (r *ExperimentReconciler) initializeStatus(ctx context.Context, exp *experi
 	return ctrl.Result{}, nil
 }
 
-func (r *ExperimentReconciler) handleTTLExpiration(ctx context.Context, exp *experimentalv1.Experiment) (bool, ctrl.Result, error) {
+func (r *ExperimentReconciler) handleTTLExpiration(ctx context.Context, exp *experimentalv1.Experiment) (bool, error) {
 	log := logf.FromContext(ctx)
 
 	if exp.Spec.TTL == nil || !isEnabled(exp) || !shouldDisableDueToTTL(exp) {
-		return false, ctrl.Result{}, nil
+		return false, nil
 	}
 
 	log.Info("TTL expired, disabling experiment", "experiment", exp.Name, "ttl", exp.Spec.TTL)
@@ -148,14 +166,14 @@ func (r *ExperimentReconciler) handleTTLExpiration(ctx context.Context, exp *exp
 	exp.Spec.Enabled = &enabled
 	if err := r.Update(ctx, exp); err != nil {
 		log.Error(err, "Failed to auto-disable experiment due to TTL")
-		return true, ctrl.Result{}, err
+		return true, err
 	}
 	exp.Status.Phase = experimentalv1.PhaseDisabled
 	exp.Status.Message = fmt.Sprintf("Experiment auto-disabled after TTL: %s", *exp.Spec.TTL)
 	if err := r.Status().Update(ctx, exp); err != nil {
 		log.Error(err, "Failed to update Experiment status")
 	}
-	return true, ctrl.Result{}, nil
+	return true, nil
 }
 
 func (r *ExperimentReconciler) validateTargetCluster(ctx context.Context, exp *experimentalv1.Experiment) bool {
@@ -173,7 +191,7 @@ func (r *ExperimentReconciler) validateTargetCluster(ctx context.Context, exp *e
 	return false
 }
 
-func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
+func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *experimentalv1.Experiment) error {
 	log := logf.FromContext(ctx)
 
 	if err := r.reconcileConfigMap(ctx, exp); err != nil {
@@ -184,7 +202,7 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		if err := r.Status().Update(ctx, exp); err != nil {
 			log.Error(err, "Failed to update Experiment status")
 		}
-		return ctrl.Result{}, err
+		return err
 	}
 	setCondition(&exp.Status, "ConfigValid", metav1.ConditionTrue, "ConfigReady", "Configuration is valid")
 
@@ -195,7 +213,7 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		if err := r.Status().Update(ctx, exp); err != nil {
 			log.Error(err, "Failed to update Experiment status")
 		}
-		return ctrl.Result{}, err
+		return err
 	}
 
 	traffic := experimentalv1.TrafficModeNone
@@ -212,7 +230,7 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 			if err := r.Status().Update(ctx, exp); err != nil {
 				log.Error(err, "Failed to update Experiment status")
 			}
-			return ctrl.Result{}, nil
+			return errCanaryConflict
 		}
 	}
 
@@ -224,11 +242,11 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		if err := r.Status().Update(ctx, exp); err != nil {
 			log.Error(err, "Failed to update Experiment status")
 		}
-		return ctrl.Result{}, err
+		return err
 	}
 	setCondition(&exp.Status, "TrafficRouted", metav1.ConditionTrue, "TrafficReady", fmt.Sprintf("Traffic routing configured for mode: %s", traffic))
 
-	return ctrl.Result{}, nil
+	return nil
 }
 
 func (r *ExperimentReconciler) updateReconcilationStatus(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {

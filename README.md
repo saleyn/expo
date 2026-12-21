@@ -104,6 +104,92 @@ kubectl patch experiment feature-checkout-v2 \
   -p ‘{"spec":{"enabled":false}}’
 ```
 
+### Lint Experiment Manifests
+
+Validate manifests locally before they reach the cluster. `exp lint` applies the
+same field constraints the CRD enforces (traffic mode, traffic percent, workload
+type, required fields) plus the controller's semantic rules, so a typo is caught
+instead of silently rendering nothing.
+
+```bash
+# A single file, a directory, or a glob
+exp lint experiments/checkout-v2.yaml
+exp lint experiments/
+
+# Recurse into subdirectories
+exp lint -R experiments/
+
+# Read from stdin
+cat experiment.yaml | exp lint -
+```
+
+`exp create --dry-run` is syntactic sugar for the same validation: it assembles
+the experiment and checks it without contacting the cluster.
+
+```bash
+exp create feature/checkout-v2 --traffic split --host app.example.com --dry-run
+```
+
+### Dual-Mode Experiments
+
+Expo supports two modes for managing experiments: **synced** (Git-driven via GitOps tools)
+and **dynamic** (Expo-managed with real-time control).
+
+**Synced Mode** (Git owns the lifecycle):
+```yaml
+globals:
+  mode: synced
+  registry: ghcr.io/my-org/my-app
+
+experiments:
+  - name: checkout-v2
+    branch: feature/checkout
+    mode: synced
+    traffic: split
+    trafficPercent: 10
+    host: api.example.com
+```
+
+Validate synced-mode experiments:
+```bash
+exp lint examples/experiments/dual-mode-example.yaml
+# Warns if TTL or dynamic fields are used in synced mode
+```
+
+**Dynamic Mode** (Expo owns the lifecycle):
+```yaml
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-checkout-v2
+spec:
+  branch: feature/checkout
+  replicas: 2
+  traffic: split
+  trafficPercent: 10
+  host: api.example.com
+  ttl: "7d"  # Auto-cleanup supported in dynamic mode
+```
+
+Validate dynamic-mode experiments:
+```bash
+exp lint - <<EOF
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-checkout-v2
+spec:
+  branch: feature/checkout
+  traffic: split
+  trafficPercent: 10
+  host: api.example.com
+  ttl: "7d"
+EOF
+```
+
+For comprehensive mode comparison and when to use each, see [Dual-Mode Guide](docs/helm-templating-dual-mode.md)
+and [Best Practices](docs/best-practices.md#dual-mode-experiments-synced-vs-dynamic).
+
 ## Documentation
 
 **Getting Started:**
@@ -171,6 +257,36 @@ We welcome contributions! Areas we need help with:
 - CLI tool development
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+
+## Expo vs. Helm + Argo CD
+
+A common question is why run a controller at all when you could keep experiment specs in Git and let Argo CD sync them. Both work — they are different enforcement models:
+
+- **Helm + Argo CD is a sync loop against Git** - the desired state is whatever the last commit rendered, and nothing changes it until a human commits.
+- **Expo is a control loop** - the controller watches `Experiment` resources and reconciles on its own schedule, so it can act without a Git change.
+
+Nearly every difference below follows from that distinction.
+
+### When Expo wins
+
+- **Time- and event-driven enforcement** - `ttl: "7d"` auto-disables on a schedule the controller owns; Git has no clock. Webhooks can disable an experiment when its branch merges.
+- **Frictionless traffic dialing** - `kubectl patch ... trafficPercent=25` reconciles in seconds, which is the right ergonomics for a human watching a manual canary. No commit/push/review/sync round trip.
+- **Typed validation** - the CRD rejects an invalid `traffic` mode or an out-of-range `trafficPercent` at apply time, instead of silently rendering nothing on a typo.
+- **Real status** - `conditions`, pod readiness, and served traffic come from observed cluster state, not "Synced/Healthy" against Git.
+
+### When Helm + Argo CD wins
+
+- **Audit trail** - every change is a reviewable, revertable commit; a `kubectl patch` is an imperative mutation with no durable record of who moved the dial.
+- **No new privileged component** - Helm has no cluster footprint and you likely already run Argo CD, whereas Expo is a controller (cluster-admin to install) that you must monitor, upgrade, and keep running for TTLs and patches to reconcile.
+- **Maturity and generality** - graduated, battle-tested tooling, and the chart renders arbitrary resources (NetworkPolicy, HPA, ServiceMonitor) that Expo's CRD does not model.
+
+### Running both
+
+If Argo CD manages your `Experiment` resources from Git, a live `kubectl patch` creates drift — and with self-heal enabled, Argo CD reverts it on its next cycle, silently undoing the canary adjustment. Pick one owner per field: Git (and give up the fast dial) or imperative (and give up the audit trail).
+
+### Rule of thumb
+
+Reach for Expo when experiments are short-lived, dialed by hand, and expected to expire on their own. Prefer Helm + Argo CD when experiments are long-lived, rarely adjusted, and the audit trail matters. Expo complements [Argo Rollouts](https://argoproj.github.io/argo-rollouts/) rather than replacing it — see the [article](https://aleynikov.org/blog/2026-12-19-experimentation-pods.md) for the full comparison.
 
 ## Related Projects
 

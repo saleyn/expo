@@ -62,6 +62,18 @@ vet: ## Run go vet against code.
 test: manifests generate fmt vet setup-envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 
+.PHONY: test-unit
+test-unit: setup-envtest ## Run unit tests (envtest, no cluster required) and write coverage.out.
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -coverprofile coverage.out
+
+.PHONY: test-integration
+test-integration: ## Run k3d integration specs against the current kubeconfig cluster (controller must already be deployed).
+	E2E_EXTERNAL_CLUSTER=true go test -tags=e2e ./test/e2e/ -v -ginkgo.v -ginkgo.focus="Experiment Controller on k3d"
+
+.PHONY: test-verbose
+test-verbose: setup-envtest ## Run unit tests with verbose output.
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test -v $$(go list ./... | grep -v /e2e) -coverprofile coverage.out
+
 # TODO(user): To use a different vendor for e2e tests, modify the setup under 'tests/e2e'.
 # The default setup assumes Kind is pre-installed and builds/loads the Manager Docker image locally.
 # kubectl kuberc is disabled by default for test isolation; enable with:
@@ -94,23 +106,22 @@ cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
 	@$(KIND) delete cluster --name $(KIND_CLUSTER)
 
 K3D_CLUSTER ?= expo-test
-K3D_REGISTRY ?= expo-registry
+K3D_IMG ?= localhost/expo:k3d
+K3D_PODMAN_SOCKET ?= /run/podman/podman.sock
 
+# k3d runs on rootful podman (sudo); see test/run-k3d-tests.sh.
 .PHONY: test-k3d
-test-k3d: ## Run e2e tests with k3d (creates cluster, deploys controller, runs tests, cleans up)
-	@./test/run-k3d-tests.sh $(K3D_CLUSTER) $(K3D_REGISTRY) $(IMG) true
+test-k3d: ## Run e2e tests on a k3d cluster; the cluster is deleted when the run ends.
+	@./test/run-k3d-tests.sh $(K3D_CLUSTER) $(K3D_IMG) true
 
 .PHONY: test-k3d-keep
-test-k3d-keep: ## Run e2e tests with k3d but keep the cluster running for debugging
-	@./test/run-k3d-tests.sh $(K3D_CLUSTER) $(K3D_REGISTRY) $(IMG) false
-
-.PHONY: k3d-setup
-k3d-setup: ## Create a k3d cluster for testing (manual setup)
-	@./test/k3d-setup.sh $(K3D_CLUSTER) $(K3D_REGISTRY)
+test-k3d-keep: ## Run e2e tests on a k3d cluster and keep the cluster for debugging.
+	@./test/run-k3d-tests.sh $(K3D_CLUSTER) $(K3D_IMG) false
 
 .PHONY: k3d-cleanup
-k3d-cleanup: ## Delete the k3d test cluster
-	@k3d cluster delete $(K3D_CLUSTER)
+k3d-cleanup: ## Delete the k3d test cluster and stop the rootful podman API service.
+	@sudo env DOCKER_HOST=unix://$(K3D_PODMAN_SOCKET) k3d cluster delete $(K3D_CLUSTER) || true
+	@sudo pkill -f "podman system service --time=0 unix://$(K3D_PODMAN_SOCKET)" || true
 
 .PHONY: k3d-logs
 k3d-logs: ## View controller logs from k3d cluster

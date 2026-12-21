@@ -279,16 +279,16 @@ spec:
 			By("verifying configmap is created")
 			Eventually(func() string {
 				cmd := exec.Command("kubectl", "get", "configmap", "-n", experimentNamespace,
-					"-o", "jsonpath={.items[?(@.metadata.name=='experiment-test-config')].metadata.name}")
+					"-o", "jsonpath={.items[?(@.metadata.name=='experiment-test-config-config')].metadata.name}")
 				output, err := utils.Run(cmd)
 				if err != nil {
 					return ""
 				}
 				return strings.TrimSpace(output)
-			}, 30*time.Second, 1*time.Second).Should(Equal("experiment-test-config"))
+			}, 30*time.Second, 1*time.Second).Should(Equal("experiment-test-config-config"))
 
 			By("verifying configmap contains correct data")
-			cmd = exec.Command("kubectl", "get", "configmap", "experiment-test-config",
+			cmd = exec.Command("kubectl", "get", "configmap", "experiment-test-config-config",
 				"-n", experimentNamespace, "-o", "jsonpath={.data.LOG_LEVEL}")
 			output, err := utils.Run(cmd)
 			Expect(err).NotTo(HaveOccurred())

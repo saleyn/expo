@@ -1,0 +1,304 @@
+# Helm Values Schema for Dual-Mode Experiments
+
+This document describes the Helm values schema for declaring experiments that can be managed by either ArgoCD (synced mode) or Expo (dynamic mode).
+
+## Overview
+
+Teams declare experiments in a Helm values file (typically `experiments/globals.yaml` and `experiments/*.yaml` as described in the [article](https://aleynikov.org/blog/2026-12-19-experimentation-pods.md)). Each experiment MUST include a `mode` field that determines how Helm renders it:
+
+- **`mode: synced`** → renders as plain Kubernetes objects (Deployment, Service, Ingress) for ArgoCD to sync declaratively
+- **`mode: dynamic`** → renders as an `Experiment` CR for Expo to reconcile with live traffic dial and TTL
+
+## Globals
+
+The `experiments/globals.yaml` file sets defaults for all experiments:
+
+```yaml
+# experiments/globals.yaml
+registry: ghcr.io/my-org/my-app
+defaultReplicas: 1
+containerPort: 8080
+traffic: none
+trafficPercent: 10
+workloadType: Deployment
+mode: synced                # Default mode for all experiments (can be overridden per-experiment)
+clusters:
+  - staging-eu
+  - staging-us
+  - production
+```
+
+**Mode default selection:**
+- If your cluster uses **a GitOps tool** (ArgoCD, Flux, Kargo, etc.), set `mode: synced` in globals (safest, declarative, Git is source of truth)
+- If your cluster uses **Expo only** (no GitOps tool), set `mode: dynamic` in globals (live dial, TTL-based cleanup, imperative control)
+- If unspecified, defaults to `synced` (safest)
+
+## Experiment Schema
+
+Each experiment in an `experiments/*.yaml` file MUST include:
+
+### Required Fields
+
+- **`name`** (string): Unique experiment identifier (e.g., `checkout-v2`). Used to generate pod names and resource names.
+- **`branch`** (string): Git branch name or image tag identifier (e.g., `feature/checkout-v2`).
+
+### Mode Field
+
+- **`mode`** (enum: `synced`, `dynamic`, default: from globals or `synced`): Determines how this experiment is rendered and managed. Inherits the default from `globals.yaml`, or falls back to `synced` if not specified anywhere. Set to `synced` for GitOps-managed experiments (Git is source of truth, any GitOps tool works). Set to `dynamic` to enable live traffic dial and TTL-based auto-cleanup via Expo. Can be overridden per-experiment.
+
+### Optional Fields
+
+- **`replicas`** (integer, default: from globals): Number of pod replicas
+- **`workloadType`** (enum: `Deployment`, `StatefulSet`, default: from globals): Workload type to create
+- **`traffic`** (enum: `none`, `split`, `all`, default: from globals): Traffic routing mode
+- **`trafficPercent`** (integer, 0-100, default: from globals): Traffic percentage for split mode
+- **`host`** (string, required if traffic=split): Hostname for canary Ingress
+- **`config`** (object, optional): Key-value configuration pairs as a ConfigMap
+- **`enabled`** (boolean, default: true): Whether the experiment is active
+- **`ttl`** (string, optional, e.g., `"7d"`, `"48h"`): Time-to-live for the experiment (dynamic mode only)
+- **`targetClusters`** (array of strings, optional): List of cluster names where the experiment runs
+- **`image`** (string, optional): Container image URI. If omitted, derived from registry + branch
+
+## Mode-Specific Behavior
+
+### Synced Mode (`mode: synced`)
+
+Experiments in synced mode are rendered as standard Kubernetes objects. Git is the source of truth. A GitOps tool (ArgoCD, Flux, Kargo, etc.) syncs them declaratively.
+
+**Pod naming:** `experiment-syn-<name>` (e.g., `experiment-syn-checkout-v2`)
+
+**Rendered resources:**
+- `Deployment` or `StatefulSet` (based on workloadType)
+- `ConfigMap` (if config is present)
+- `Service` (if traffic mode requires it)
+- `Ingress` (if traffic=split)
+
+**Ownership labels:** `app.kubernetes.io/managed-by: gitops` (or GitOps-tool-specific labels)
+
+**Mode-specific notes:**
+- `ttl` field is **not rendered** (Git owns expiry via deletion)
+- Traffic dial is **static** (requires Git commit to change)
+- Cleanup is **manual** (delete the experiment spec from Git)
+- Works with any GitOps tool (ArgoCD, Flux, Kargo, etc.)
+
+### Dynamic Mode (`mode: dynamic`)
+
+Experiments in dynamic mode are rendered as `Experiment` CRs. Expo owns the lifecycle.
+
+**Pod naming:** `experiment-dyn-<name>` (e.g., `experiment-dyn-checkout-v2`)
+
+**Rendered resource:** Single `Experiment` CR with all spec fields
+
+**Ownership labels:** `app.kubernetes.io/managed-by: expo`
+
+**Mode-specific features:**
+- `ttl` field **is active** (Expo auto-disables after the duration)
+- Traffic dial is **live** (use `kubectl patch` or `exp set-traffic` to change)
+- Cleanup is **automatic** (TTL expires or manual disable via `kubectl patch`)
+
+## Examples
+
+### Synced Mode: GitOps-managed Canary
+
+```yaml
+# experiments/checkout-v2-synced.yaml
+experiments:
+  - name: checkout-v2
+    branch: feature/checkout-v2
+    mode: synced              # ArgoCD owns this
+    replicas: 2
+    traffic: split
+    trafficPercent: 10        # Note: static in synced mode
+    host: api.example.com
+    enabled: true
+```
+
+Helm renders a `Deployment`, `Service`, and canary `Ingress`. ArgoCD syncs it. To adjust traffic or disable, edit the YAML and commit.
+
+### Dynamic Mode: Live-dialed Experiment
+
+```yaml
+# experiments/payment-retry-dynamic.yaml
+experiments:
+  - name: payment-retry
+    branch: feature/payment-retry
+    mode: dynamic             # Expo owns this
+    replicas: 2
+    traffic: split
+    trafficPercent: 10        # Note: live-adjustable in dynamic mode
+    host: api-dyn.example.com
+    ttl: "7d"                 # Auto-disable after 7 days
+    config:
+      FEATURE_FLAG: "true"
+      LOG_LEVEL: "debug"
+```
+
+Helm renders an `Experiment` CR. Expo reconciles it. To adjust traffic, run:
+```bash
+kubectl patch experiment experiment-dyn-payment-retry -p '{"spec":{"trafficPercent":25}}'
+```
+
+### Both Modes for the Same Branch
+
+Teams can declare the same branch in both modes to compare:
+
+```yaml
+# experiments/auth-upgrade.yaml
+experiments:
+  - name: auth-upgrade-argocd
+    branch: feature/auth-upgrade
+    mode: synced
+    replicas: 1
+    traffic: none
+    enabled: true
+
+  - name: auth-upgrade-expo
+    branch: feature/auth-upgrade
+    mode: dynamic
+    replicas: 1
+    traffic: none
+    ttl: "24h"
+```
+
+This creates:
+- `experiment-syn-auth-upgrade-argocd` (ArgoCD-managed Deployment)
+- `experiment-dyn-auth-upgrade-expo` (Expo-managed Experiment CR)
+
+Both can run simultaneously without collision.
+
+## Validation
+
+When using `exp lint` or `exp create --dry-run`, mode-aware validation applies:
+
+**Synced mode warnings:**
+- If `ttl` is set: warning that TTL is ignored (Git owns expiry)
+- If `trafficPercent` is non-default: warning that traffic is static (requires Git edits)
+
+**Dynamic mode:**
+- Validates that `ttl` format is correct (e.g., `7d`, `48h`)
+- Validates that `trafficPercent` is 0-100
+
+## Helm Templating
+
+A team's Helm chart should fork on the `mode` field:
+
+```yaml
+{{- range .Values.experiments }}
+{{- if eq .mode "synced" }}
+# Render plain Deployment / Service / Ingress
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: experiment-syn-{{ .name }}
+  ...
+{{- else if eq .mode "dynamic" }}
+# Render Experiment CR
+---
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-{{ .name }}
+  ...
+{{- end }}
+{{- end }}
+```
+
+See the [article](https://aleynikov.org/blog/2026-12-19-experimentation-pods.md) for complete Helm template examples.
+
+## Validation
+
+### JSON Schema (for values.schema.json)
+
+Teams can add JSON schema validation to their Helm chart to validate the mode field early:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "experiments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["synced", "dynamic"],
+            "default": "synced"
+          },
+          "replicas": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "workloadType": {
+            "type": "string",
+            "enum": ["Deployment", "StatefulSet"]
+          },
+          "traffic": {
+            "type": "string",
+            "enum": ["none", "split", "all"]
+          },
+          "trafficPercent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "ttl": {
+            "type": "string",
+            "pattern": "^[0-9]+(d|h|m|s)$"
+          }
+        },
+        "required": ["name", "branch"]
+      }
+    }
+  }
+}
+```
+
+### Helm Chart Validation (Chart.yaml)
+
+Add validation metadata to `Chart.yaml`:
+
+```yaml
+apiVersion: v2
+name: experiments
+version: 1.0.0
+
+# Enable values schema validation
+kubeVersion: ">=1.20"
+
+# Optional: add a maintenance note
+home: https://github.com/saleyn/expo
+sources:
+  - https://github.com/saleyn/expo
+```
+
+### CLI Validation (exp lint)
+
+The `exp lint` command validates the mode field and warns about mode-incompatible settings:
+
+```bash
+# Valid: synced mode with no dynamic-only fields
+exp lint experiments/checkout-v2.yaml
+# Output: ✓ checkout-v2 is valid
+
+# Warning: synced mode with TTL set (TTL is not used in GitOps mode)
+exp lint experiments/payment.yaml
+# Output: ⚠ payment-retry: spec.ttl is ignored in synced mode (Git owns expiry)
+
+# Error: invalid mode
+exp lint experiments/broken.yaml
+# Output: ✗ broken: spec.mode must be synced or dynamic, got "invalid"
+```
+
+See [CLI Reference](cli.md) for details on `exp lint` and `exp create --dry-run`.

@@ -63,9 +63,10 @@ spec:
         args:
           - --leader-elect
           - --health-probe-bind-address=:8081
-          - --metrics-bind-addr=:8080
+          - --metrics-bind-address=:8080
           - --webhook-port=8443
-        image: expo:latest
+        image: controller:latest
+        imagePullPolicy: IfNotPresent
         name: manager
         env:
         - name: CLUSTER_NAME

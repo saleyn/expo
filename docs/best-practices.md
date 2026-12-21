@@ -433,9 +433,182 @@ This ensures:
 - [ ] Notify team of abort
 - [ ] Schedule post-mortem if critical
 
+## Dual-Mode Experiments: Synced vs Dynamic
+
+Expo supports two modes for managing experiments, each suited to different team workflows and infrastructure stacks.
+
+### Mode: Synced (Git-Driven)
+
+Use `mode: synced` when your team uses a GitOps tool (ArgoCD, Flux, Kargo) and Git is your single source of truth.
+
+**Characteristics:**
+- **Source of truth:** Git repository (declarative)
+- **Resource naming:** `experiment-syn-<name>`
+- **Owner:** GitOps tool
+- **Traffic dial:** Static (requires Git commit to change)
+- **TTL/Cleanup:** Manual (requires Git removal)
+
+**When to use:**
+- Your team uses ArgoCD, Flux, or Kargo for deployments
+- All infrastructure changes must be version-controlled in Git
+- You can tolerate the latency of making changes via Git commit
+- Full audit trail through Git history is required
+
+**Example:**
+```yaml
+globals:
+  mode: synced
+  registry: ghcr.io/my-org/my-app
+
+experiments:
+  - name: checkout-v2
+    branch: feature/checkout-refactor
+    mode: synced
+    traffic: split
+    trafficPercent: 10
+    host: api.example.com
+```
+
+**Workflow:**
+1. Commit experiment config to Git
+2. GitOps tool syncs to cluster
+3. Helm renders plain Kubernetes Deployment (`experiment-syn-*`)
+4. Expo controller ignores (owns only `experiment-dyn-*` resources)
+
+**Important:** TTL and dynamic traffic percent warnings in synced mode indicate incompatible fields. Use `exp lint` to validate before committing.
+
+### Mode: Dynamic (Expo-Managed)
+
+Use `mode: dynamic` when you need Expo to control the full experiment lifecycle with real-time traffic adjustments and automatic cleanup.
+
+**Characteristics:**
+- **Source of truth:** Kubernetes Experiment CRs (imperative/declarative)
+- **Resource naming:** `experiment-dyn-<name>`
+- **Owner:** Expo controller
+- **Traffic dial:** Real-time (can patch without Git)
+- **TTL/Cleanup:** Automatic (controller respects TTL)
+
+**When to use:**
+- You don't use a GitOps tool (or don't require Git for all changes)
+- You need to adjust traffic dials in real-time
+- You want automatic cleanup via TTL expiration
+- You need programmatic control via Kubernetes API
+
+**Example:**
+```yaml
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-checkout-v2
+  labels:
+    app.kubernetes.io/managed-by: expo
+spec:
+  branch: feature/checkout-refactor
+  replicas: 2
+  traffic: split
+  trafficPercent: 20
+  host: api.example.com
+  ttl: "7d"  # Auto-cleanup in 7 days
+  config:
+    LOG_LEVEL: debug
+```
+
+**Workflow:**
+1. Create Experiment CR via kubectl or API
+2. Expo controller watches for Experiment CRs
+3. Controller creates underlying Deployment (`experiment-dyn-*`)
+4. Controller manages traffic dial and respects TTL
+5. Patch trafficPercent to adjust traffic in real-time
+6. Controller auto-cleans up when TTL expires
+
+**Advantages:** Real-time control, no Git overhead, automatic cleanup
+
+### Hybrid Mode: Both Synced and Dynamic
+
+You can run both modes in the same cluster, each managing different experiment types:
+
+```yaml
+# experiments/globals.yaml - default to synced
+mode: synced
+registry: ghcr.io/my-org/my-app
+
+experiments:
+  # Long-running: GitOps manages it
+  - name: checkout-v2
+    branch: main/checkout-refactor
+    mode: synced
+    traffic: split
+    trafficPercent: 10
+
+  # Quick test: Expo manages it
+  - name: payment-flow-test
+    branch: feature/payment-flow
+    mode: dynamic
+    traffic: split
+    trafficPercent: 5
+    ttl: "24h"
+```
+
+**Use this pattern when:**
+- Stable long-running experiments benefit from Git audit trail
+- Quick A/B tests benefit from real-time traffic control
+- Team has both GitOps tool and Expo deployment
+
+**Naming prevents collisions:** Same branch can run in both modes with distinct prefixes (`experiment-syn-` vs `experiment-dyn-`)
+
+### Mode Validation
+
+Always validate your mode configuration with `exp lint`:
+
+```bash
+exp lint examples/experiments/
+
+# Warnings for mode mismatches:
+# - TTL in synced mode (ignored by Git)
+# - Non-default trafficPercent in synced mode (static, requires Git)
+```
+
+Address warnings before deploying:
+- **TTL in synced:** Remove TTL or switch to `mode: dynamic`
+- **TrafficPercent in synced:** Keep default or switch to `mode: dynamic`
+
+### Migration Path
+
+#### From Synced to Dynamic
+
+If you need real-time traffic control:
+
+```yaml
+# Before: synced-mode in Git
+- name: checkout-v2
+  mode: synced
+  traffic: split
+  trafficPercent: 10
+
+# After: dynamic-mode via Experiment CR
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-checkout-v2
+spec:
+  traffic: split
+  trafficPercent: 10
+  ttl: "7d"
+```
+
+Then manage the Experiment CR directly instead of through Git.
+
+#### From Dynamic to Synced
+
+If you need Git-based control:
+
+Create a new experiment config in `experiments/checkout-v2.yaml` with `mode: synced` and let ArgoCD/Flux sync it. Delete the old Experiment CR.
+
 ## See Also
 
 - [CLI Reference](cli.md) - Command usage
 - [API Reference](api.md) - Experiment specification
+- [Helm Values Schema](helm-values-schema.md) - Dual-mode configuration
+- [Helm Templating Guide](helm-templating-dual-mode.md) - Mode-based rendering patterns
 - [Webhook Setup](webhook-setup.md) - Automatic cleanup
 - [Deployment Guide](deployment.md) - Production setup

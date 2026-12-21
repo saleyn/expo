@@ -1,150 +1,151 @@
 #!/bin/bash
-# k3d test runner - Sets up cluster, deploys controller, and runs e2e tests
+# k3d test runner: creates a k3d cluster, deploys the controller, runs the e2e suite,
+# and deletes the cluster on exit.
+#
+# k3s needs cgroup controllers (cpuset) that rootless podman cannot delegate, so the
+# cluster runs on rootful podman. Only the podman API service and the k3d commands run
+# under sudo; the Go build, the image build and the kubectl/go test calls run as the
+# invoking user. Nothing outside this run is changed.
+#
+# Usage: test/run-k3d-tests.sh [CLUSTER_NAME] [IMAGE] [CLEANUP=true|false]
 
-set -e
+set -euo pipefail
 
 CLUSTER_NAME="${1:-expo-test}"
-REGISTRY_NAME="${2:-expo-registry}"
-IMG="${3:-localhost:5000/expo:latest}"
-CLEANUP="${4:-true}"
+IMG="${2:-localhost/expo:k3d}"
+CLEANUP="${3:-true}"
+
+PODMAN_SOCKET="/run/podman/podman.sock"
+DOCKER_HOST_VALUE="unix://${PODMAN_SOCKET}"
+WORKDIR="$(mktemp -d)"
+export KUBECONFIG="${WORKDIR}/kubeconfig"
+SERVICE_PID=""
 
 echo "=================================================="
 echo "Expo Controller k3d Test Suite"
 echo "=================================================="
-echo "Cluster: $CLUSTER_NAME"
-echo "Registry: $REGISTRY_NAME"
-echo "Image: $IMG"
-echo "Cleanup after tests: $CLEANUP"
+echo "Cluster:  ${CLUSTER_NAME}"
+echo "Image:    ${IMG}"
+echo "Cleanup:  ${CLEANUP}"
 echo "=================================================="
 
-# Check dependencies
+# k3d talks to the rootful podman API socket.
+k3d_root() {
+  sudo env DOCKER_HOST="${DOCKER_HOST_VALUE}" k3d "$@"
+}
+
 check_deps() {
-  local deps=("k3d" "kubectl" "podman" "go")
-  for dep in "${deps[@]}"; do
+  local dep
+  for dep in k3d kubectl podman go sudo; do
     if ! command -v "$dep" &> /dev/null; then
-      echo "ERROR: $dep is not installed"
+      echo "ERROR: ${dep} is not installed"
       exit 1
     fi
   done
+  if ! sudo -n true 2> /dev/null; then
+    echo "ERROR: passwordless sudo is required to run podman as root for k3d"
+    exit 1
+  fi
 }
 
-# Setup k3d cluster
-setup_cluster() {
+start_podman_service() {
   echo ""
-  echo "1️⃣  Setting up k3d cluster..."
+  echo "1️⃣  Starting rootful podman API service..."
+  sudo podman system service --time=0 "${DOCKER_HOST_VALUE}" > "${WORKDIR}/podman-service.log" 2>&1 &
+  SERVICE_PID=$!
+  for _ in $(seq 1 30); do
+    if sudo test -S "${PODMAN_SOCKET}"; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "ERROR: podman API socket did not appear; see ${WORKDIR}/podman-service.log"
+  exit 1
+}
 
-  # Check if cluster already exists
-  if k3d cluster list | grep -q "$CLUSTER_NAME"; then
-    echo "   Cluster $CLUSTER_NAME already exists, reusing..."
-    k3d cluster start "$CLUSTER_NAME" 2>/dev/null || true
-  else
-    echo "   Creating new cluster $CLUSTER_NAME..."
-    ./test/k3d-setup.sh "$CLUSTER_NAME" "$REGISTRY_NAME"
+create_cluster() {
+  echo ""
+  echo "2️⃣  Creating k3d cluster ${CLUSTER_NAME}..."
+  if k3d_root cluster list 2> /dev/null | grep -q "^${CLUSTER_NAME} "; then
+    echo "ERROR: cluster ${CLUSTER_NAME} already exists; delete it or choose another name"
+    exit 1
   fi
-
-  # Wait for cluster to be ready
-  echo "   Waiting for cluster to be ready..."
-  kubectl wait --for=condition=ready node --all --timeout=300s || true
+  k3d_root cluster create "${CLUSTER_NAME}" \
+    --agents=2 \
+    --servers=1 \
+    --no-lb \
+    --kubeconfig-update-default=false \
+    --kubeconfig-switch-context=false \
+    --wait
+  # Written as the invoking user, so the kubeconfig is not root-owned.
+  k3d_root kubeconfig get "${CLUSTER_NAME}" > "${KUBECONFIG}"
+  kubectl wait --for=condition=Ready node --all --timeout=300s
   kubectl get nodes
 }
 
-# Build and push controller image
-build_controller() {
+build_and_import_image() {
   echo ""
-  echo "2️⃣  Building and pushing controller image..."
-
-  echo "   Building image: $IMG"
-  make docker-build IMG="$IMG"
-
-  echo "   Pushing image: $IMG"
-  make docker-push IMG="$IMG"
+  echo "3️⃣  Building controller image ${IMG} and importing it into the cluster..."
+  make docker-build IMG="${IMG}" CONTAINER_TOOL=podman
+  podman save -o "${WORKDIR}/controller.tar" "${IMG}"
+  k3d_root image import "${WORKDIR}/controller.tar" -c "${CLUSTER_NAME}"
 }
 
-# Deploy controller
 deploy_controller() {
   echo ""
-  echo "3️⃣  Deploying controller..."
-
-  echo "   Installing CRDs..."
+  echo "4️⃣  Deploying controller..."
   make install
-
-  echo "   Deploying controller..."
-  make deploy IMG="$IMG"
-
-  echo "   Waiting for controller to be ready..."
+  make deploy IMG="${IMG}"
   kubectl rollout status deployment/expo-controller-manager -n expo-system --timeout=300s
-
   kubectl get deployment -n expo-system
 }
 
-# Run e2e tests
 run_tests() {
   echo ""
-  echo "4️⃣  Running e2e tests..."
-  echo ""
-
-  go test -v -tags=e2e ./test/e2e/...
-  TEST_RESULT=$?
-
-  return $TEST_RESULT
+  echo "5️⃣  Running e2e tests against the cluster..."
+  E2E_EXTERNAL_CLUSTER=true go test -v -tags=e2e ./test/e2e/ -ginkgo.v
 }
 
-# Cleanup
 cleanup() {
-  if [ "$CLEANUP" != "true" ]; then
+  local status=$?
+  trap - EXIT
+  if [ "${CLEANUP}" = "true" ]; then
     echo ""
-    echo "⏭️  Skipping cleanup (use 'false' as 4th arg to keep cluster)"
-    return
+    echo "🧹 Deleting cluster ${CLUSTER_NAME} and stopping podman service..."
+    k3d_root cluster delete "${CLUSTER_NAME}" || true
+    if [ -n "${SERVICE_PID}" ]; then
+      sudo pkill -f "podman system service --time=0 ${DOCKER_HOST_VALUE}" || true
+    fi
+    rm -rf "${WORKDIR}"
+  else
+    echo ""
+    echo "📌 Cluster ${CLUSTER_NAME} and the podman service are still running."
+    echo "   Use it:   KUBECONFIG=${KUBECONFIG} kubectl get pods -A"
+    echo "   Delete:   make k3d-cleanup K3D_CLUSTER=${CLUSTER_NAME}"
   fi
-
-  echo ""
-  echo "🧹 Cleaning up..."
-
-  echo "   Undeploying controller..."
-  make undeploy || true
-
-  echo "   Uninstalling CRDs..."
-  make uninstall || true
-
-  echo "   Deleting cluster..."
-  k3d cluster delete "$CLUSTER_NAME" || true
-
-  echo "   Cleaning up registry..."
-  podman stop "$REGISTRY_NAME" 2>/dev/null || true
-  podman rm "$REGISTRY_NAME" 2>/dev/null || true
+  exit "${status}"
 }
 
-# Main execution
 main() {
   check_deps
-
   trap cleanup EXIT
 
-  setup_cluster
-  build_controller
+  start_podman_service
+  create_cluster
+  build_and_import_image
   deploy_controller
-  run_tests
 
-  local exit_code=$?
+  local result=0
+  run_tests || result=$?
 
-  if [ $exit_code -eq 0 ]; then
+  if [ "${result}" -eq 0 ]; then
     echo ""
     echo "✅ All tests passed!"
   else
     echo ""
-    echo "❌ Tests failed with exit code $exit_code"
+    echo "❌ Tests failed with exit code ${result}"
   fi
-
-  if [ "$CLEANUP" = "true" ]; then
-    cleanup
-  else
-    echo ""
-    echo "📌 Cluster is still running!"
-    echo "   To use it: kubectl --context=k3d-$CLUSTER_NAME <command>"
-    echo "   To delete: k3d cluster delete $CLUSTER_NAME"
-  fi
-
-  exit $exit_code
+  exit "${result}"
 }
 
 main

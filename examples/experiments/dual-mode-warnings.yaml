@@ -1,0 +1,40 @@
+# Example: Mode-incompatible warnings
+# This file demonstrates cases where exp lint will warn about mode mismatches
+
+globals:
+  mode: synced
+  registry: ghcr.io/saleyn/experiment-k8s-controller
+  defaultReplicas: 1
+  containerPort: 8080
+
+experiments:
+  # WARNING: synced mode with TTL set
+  # TTL is ignored in synced mode (Git owns expiry, not Expo)
+  # exp lint will warn: "spec.ttl is ignored in synced mode"
+  - name: checkout-with-ttl
+    branch: feature/checkout
+    mode: synced
+    replicas: 1
+    ttl: "7d"                           # ⚠ This is ignored in synced mode
+    enabled: true
+
+  # WARNING: synced mode with non-default trafficPercent
+  # Traffic dial is static in synced mode; change requires Git commit
+  # exp lint will warn: "spec.trafficPercent is static in synced mode"
+  - name: auth-with-traffic
+    branch: feature/auth
+    mode: synced
+    traffic: split
+    trafficPercent: 25                  # ⚠ This requires Git commit to change
+    host: api.example.com
+    enabled: true
+
+  # VALID: dynamic mode with TTL and traffic settings
+  # These features are fully utilized in dynamic mode
+  - name: payment-dynamic
+    branch: feature/payment
+    mode: dynamic
+    traffic: split
+    trafficPercent: 15
+    ttl: "24h"                          # ✓ This is active and respected in dynamic mode
+    enabled: true

@@ -236,6 +236,18 @@
 - [x] 17.8 Add CLI tests: unit tests for config loading, command argument parsing,
   and integration tests for each command against test cluster and verify test
   coverage exceeds 80%
+- [x] 17.9 Implement `exp lint <path>` command: validate Experiment manifests
+  client-side against the CRD field constraints (traffic mode, traffic percent,
+  workload type, required fields) and the controller's semantic rules (split
+  mode requires a host, TTL format, git provider), support multi-document YAML,
+  stdin, and a directory mode with a `--recursive` flag, and verify a typo is
+  caught locally instead of silently rendering nothing
+- [x] 17.10 Implement `exp create --dry-run` as syntactic sugar for `exp lint`:
+  assemble the experiment and validate it without contacting the cluster, and
+  verify it shares the same validation core as `exp lint`
+- [x] 17.11 Add lint and dry-run tests: positive and negative unit tests for the
+  shared validation, TTL format parsing, multi-document and directory linting,
+  and command-level tests for `exp lint` and `exp create --dry-run`
 
 ## 18. CI/CD Workflow - k3d Integration Tests
 

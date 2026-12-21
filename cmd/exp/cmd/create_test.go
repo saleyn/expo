@@ -17,6 +17,7 @@ limitations under the License.
 package cmd
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -125,6 +126,52 @@ func TestCreateCmdValidation(t *testing.T) {
 			// This test validates the error conditions
 		})
 	}
+}
+
+func TestCreateDryRun(t *testing.T) {
+	baseOpts := func() *CreateOptions {
+		return &CreateOptions{
+			Namespace: defaultNamespace,
+			Workload:  "Deployment",
+			Replicas:  1,
+			Traffic:   trafficNone,
+			Enabled:   true,
+			DryRun:    true,
+			Config:    make(map[string]string),
+		}
+	}
+
+	t.Run("valid experiment passes dry-run", func(t *testing.T) {
+		if err := runCreate("feature/checkout-v2", baseOpts()); err != nil {
+			t.Errorf("expected dry-run to pass, got error: %v", err)
+		}
+	})
+
+	t.Run("invalid ttl fails dry-run", func(t *testing.T) {
+		opts := baseOpts()
+		opts.TTL = "7days"
+		err := runCreate("feature/checkout-v2", opts)
+		if err == nil {
+			t.Fatal("expected dry-run to fail on bad ttl, got nil")
+		}
+		if !strings.Contains(err.Error(), "dry-run failed") {
+			t.Errorf("expected 'dry-run failed' error, got: %v", err)
+		}
+	})
+
+	t.Run("invalid traffic percent fails dry-run", func(t *testing.T) {
+		opts := baseOpts()
+		opts.Traffic = trafficSplit
+		opts.Host = "app.example.com"
+		opts.TrafficPercent = 150
+		err := runCreate("feature/checkout-v2", opts)
+		if err == nil {
+			t.Fatal("expected dry-run to fail on bad traffic percent, got nil")
+		}
+		if !strings.Contains(err.Error(), "dry-run failed") {
+			t.Errorf("expected 'dry-run failed' error, got: %v", err)
+		}
+	})
 }
 
 func TestCreateOptions(t *testing.T) {

@@ -174,8 +174,9 @@ Prometheus metrics are exposed on port 8080:
 kubectl port-forward -n expo-system \
   deployment/expo-controller-manager 8080:8080
 
-# Query metrics
-curl http://localhost:8080/metrics
+# Query metrics (served over HTTPS; requires a bearer token)
+TOKEN=$(kubectl create token expo-controller-manager -n expo-system)
+curl -k -H "Authorization: Bearer $TOKEN" https://localhost:8080/metrics
 ```
 
 Add to Prometheus scrape config:

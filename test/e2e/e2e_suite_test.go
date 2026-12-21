@@ -50,7 +50,21 @@ func TestE2E(t *testing.T) {
 	RunSpecs(t, "e2e suite")
 }
 
+// externalCluster reports whether the caller (e.g. CI on k3d) has already built, loaded and
+// deployed the controller, so the specs must neither set up nor tear down the cluster.
+func externalCluster() bool {
+	return os.Getenv("E2E_EXTERNAL_CLUSTER") == "true"
+}
+
 var _ = BeforeSuite(func() {
+	configureKubectlKubeRC()
+
+	// The Kind-specific setup is skipped when the cluster is provided externally.
+	if externalCluster() {
+		_, _ = fmt.Fprintf(GinkgoWriter, "Using external cluster; skipping Kind setup\n")
+		return
+	}
+
 	By("building the manager image")
 	cmd := exec.Command("make", "docker-build", fmt.Sprintf("IMG=%s", managerImage))
 	_, err := utils.Run(cmd)
@@ -62,7 +76,6 @@ var _ = BeforeSuite(func() {
 	err = utils.LoadImageToKindClusterWithName(managerImage)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to load the manager image into Kind")
 
-	configureKubectlKubeRC()
 	setupCertManager()
 })
 

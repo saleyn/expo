@@ -36,6 +36,7 @@ type CreateOptions struct {
 	Host           string
 	TTL            string
 	Enabled        bool
+	DryRun         bool
 	Config         map[string]string
 }
 
@@ -73,6 +74,7 @@ Example:
 	cmd.Flags().StringVar(&opts.Host, "host", opts.Host, "Hostname for canary ingress (required for split mode)")
 	cmd.Flags().StringVar(&opts.TTL, "ttl", opts.TTL, "Time-to-live for experiment (e.g., 7d, 48h)")
 	cmd.Flags().BoolVar(&opts.Enabled, "enabled", opts.Enabled, "Whether the experiment starts enabled")
+	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", opts.DryRun, "Validate the experiment and print it without creating it")
 
 	return cmd
 }
@@ -138,6 +140,20 @@ func runCreate(branch string, opts *CreateOptions) error {
 	// Add TTL if specified
 	if opts.TTL != "" {
 		exp.Spec.TTL = &opts.TTL
+	}
+
+	// --dry-run is syntactic sugar for `exp lint`: validate the assembled
+	// experiment client-side and report without touching the cluster.
+	if opts.DryRun {
+		if issues := validateExperiment(exp); len(issues) > 0 {
+			fmt.Printf("✗ Experiment %s is invalid:\n", expName)
+			for _, issue := range issues {
+				fmt.Printf("    %s\n", issue)
+			}
+			return fmt.Errorf("dry-run failed: %d issue(s)", len(issues))
+		}
+		fmt.Printf("✓ Experiment %s is valid (dry-run, not created)\n", expName)
+		return nil
 	}
 
 	// Create the experiment (would need actual client implementation)

@@ -27,25 +27,17 @@ make k3d-logs
 
 ### Option 2: Manual k3d Setup
 
+k3d runs on rootful podman, so the podman API service and the k3d commands need `sudo`
+(passwordless sudo is required). The cluster does not survive a run unless you ask it to.
+
 ```bash
-# 1. Create a test cluster named "expo-test"
-make k3d-setup
-# or: ./test/k3d-setup.sh expo-test
+# 1. Run the suite and keep the cluster afterwards for inspection
+make test-k3d-keep
 
-# 2. Build and push controller image
-make docker-build IMG=localhost:5000/expo:latest
-make docker-push IMG=localhost:5000/expo:latest
+# 2. Use the kept cluster (the runner prints the kubeconfig path)
+KUBECONFIG=<path printed by the runner> kubectl get pods -A
 
-# 3. Deploy controller
-make deploy IMG=localhost:5000/expo:latest
-
-# 4. Run e2e tests
-go test -v -tags=e2e ./test/e2e/...
-
-# 5. View logs
-make k3d-logs
-
-# 6. Cleanup when done
+# 3. Delete the cluster and stop the podman API service when done
 make k3d-cleanup
 ```
 
@@ -123,14 +115,12 @@ The `make test-k3d` target provides a fully automated end-to-end test suite:
 # Full test run with cleanup
 make test-k3d
 
-# Keep cluster running for debugging
-make test-k3d-keep IMG=localhost:5000/expo:latest
+# Keep cluster running for debugging (rootful podman; sudo required)
+make test-k3d-keep
 
-# Manual cluster operations
-make k3d-setup                    # Create cluster
-make deploy IMG=localhost:...    # Deploy controller
-make k3d-logs                     # View logs
+# Cleanup of a kept cluster and its podman API service
 make k3d-cleanup                  # Delete cluster
+make k3d-logs                     # View logs
 ```
 
 ### Test Cases

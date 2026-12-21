@@ -27,7 +27,7 @@
 - [x] 4.1 Add SpecValid condition to Experiment status struct. Verify: `kubectl describe experiment` shows SpecValid condition
 - [x] 4.2 Set SpecValid=true when all validation checks pass. Verify: Create valid experiment, check SpecValid=true
 - [x] 4.3 Set SpecValid=false with specific messages for each validation failure (naming, cluster, baseline, traffic mode). Verify: Create invalid experiments, check SpecValid=false with appropriate messages for each error type
-- [ ] 4.4 Add unit tests for SpecValid condition updates. Verify: `go test ./internal/controller/... -run SpecValid` passes
+- [x] 4.4 Add unit tests for SpecValid condition updates. Verify: `go test ./internal/controller/... -run SpecValid` passes
 
 ## 5. Status Conditions: ResourcesCreated
 

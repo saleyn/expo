@@ -64,7 +64,19 @@ type ExperimentReconciler struct {
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=ingresses,verbs=get;list;watch;create;update;patch;delete
 
-// Reconcile implements the reconciliation loop for Experiment resources
+// Reconcile implements the reconciliation loop for Experiment resources.
+//
+// Ownership Guard:
+// This controller only processes Experiment CRs (dynamic mode). Synced-mode experiments
+// are rendered by Helm as plain Kubernetes objects (Deployment, Service, Ingress) with
+// labels app.kubernetes.io/managed-by: gitops. By design, the controller does not
+// watch or process these resources:
+// - Only Experiment CRs are watched by this controller
+// - Synced-mode plain resources cannot trigger Experiment reconciliation
+// - GitOps tools (ArgoCD, Flux, Kargo) own and manage synced-mode resources
+//
+// This natural separation prevents interference: each mode is managed by its owner.
+// No additional ownership checks are needed since synced-mode resources are never Experiment CRs.
 func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 

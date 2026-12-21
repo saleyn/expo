@@ -17,16 +17,16 @@
 
 ## 3. Status Conditions: ControllerActive
 
-- [ ] 3.1 Add ControllerActive condition to Experiment status struct. Verify: `kubectl describe experiment` shows ControllerActive condition
-- [ ] 3.2 Implement logic to set ControllerActive=true during every reconciliation. Verify: Create experiment, check ControllerActive is true within 60 seconds
+- [x] 3.1 Add ControllerActive condition to Experiment status struct. Verify: `kubectl describe experiment` shows ControllerActive condition
+- [x] 3.2 Implement logic to set ControllerActive=true during every reconciliation. Verify: Create experiment, check ControllerActive is true within 60 seconds
 - [ ] 3.3 Implement logic to track ControllerActive staleness: timestamp updates on every reconciliation. Verify: Stop controller, check that ControllerActive condition doesn't update for >60 seconds
 - [ ] 3.4 Add integration test: verify ControllerActive reflects controller presence. Verify: `go test ./test/integration/... -run ControllerActive` passes
 
 ## 4. Status Conditions: SpecValid
 
-- [ ] 4.1 Add SpecValid condition to Experiment status struct. Verify: `kubectl describe experiment` shows SpecValid condition
-- [ ] 4.2 Set SpecValid=true when all validation checks pass. Verify: Create valid experiment, check SpecValid=true
-- [ ] 4.3 Set SpecValid=false with specific messages for each validation failure (naming, cluster, baseline, traffic mode). Verify: Create invalid experiments, check SpecValid=false with appropriate messages for each error type
+- [x] 4.1 Add SpecValid condition to Experiment status struct. Verify: `kubectl describe experiment` shows SpecValid condition
+- [x] 4.2 Set SpecValid=true when all validation checks pass. Verify: Create valid experiment, check SpecValid=true
+- [x] 4.3 Set SpecValid=false with specific messages for each validation failure (naming, cluster, baseline, traffic mode). Verify: Create invalid experiments, check SpecValid=false with appropriate messages for each error type
 - [ ] 4.4 Add unit tests for SpecValid condition updates. Verify: `go test ./internal/controller/... -run SpecValid` passes
 
 ## 5. Status Conditions: ResourcesCreated

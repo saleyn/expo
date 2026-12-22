@@ -19,7 +19,7 @@
 
 - [x] 3.1 Add ControllerActive condition to Experiment status struct. Verify: `kubectl describe experiment` shows ControllerActive condition
 - [x] 3.2 Implement logic to set ControllerActive=true during every reconciliation. Verify: Create experiment, check ControllerActive is true within 60 seconds
-- [ ] 3.3 Implement logic to track ControllerActive staleness: timestamp updates on every reconciliation. Verify: Stop controller, check that ControllerActive condition doesn't update for >60 seconds
+- [x] 3.3 Implement logic to track ControllerActive staleness: timestamp updates on every reconciliation. Verify: Stop controller, check that ControllerActive condition doesn't update for >60 seconds
 - [ ] 3.4 Add integration test: verify ControllerActive reflects controller presence. Verify: `go test ./test/integration/... -run ControllerActive` passes
 
 ## 4. Status Conditions: SpecValid

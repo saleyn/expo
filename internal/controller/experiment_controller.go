@@ -310,6 +310,14 @@ func (r *ExperimentReconciler) updateReconcilationStatus(ctx context.Context, ex
 	exp.Status.Phase = experimentalv1.PhaseRunning
 	exp.Status.ObservedGeneration = exp.Generation
 	setCondition(&exp.Status, "Reconciling", metav1.ConditionFalse, "Complete", "Experiment reconciliation complete")
+
+	// Set Ready condition based on all prerequisites
+	if r.isExperimentReady(exp) {
+		setCondition(&exp.Status, experimentalv1.ConditionReady, metav1.ConditionTrue, "Ready", "Experiment is ready and running")
+	} else {
+		setCondition(&exp.Status, experimentalv1.ConditionReady, metav1.ConditionFalse, "PrerequisitesPending", "Waiting for all prerequisites (validation, resources, traffic) to be ready")
+	}
+
 	if err := r.Status().Update(ctx, exp); err != nil {
 		if apierrors.IsConflict(err) {
 			log.V(1).Info("Conflict updating status, will retry", "experiment", exp.Name)
@@ -1030,6 +1038,23 @@ func (r *ExperimentReconciler) validateClusterTargeting(ctx context.Context, exp
 
 	log.V(1).Info("Cluster targeting validation passed", "experiment", exp.Name, "clusterName", clusterName)
 	return nil
+}
+
+// isExperimentReady checks if all prerequisites for Ready condition are met
+func (r *ExperimentReconciler) isExperimentReady(exp *experimentalv1.Experiment) bool {
+	// Check if all required conditions are true
+	for _, cond := range exp.Status.Conditions {
+		if cond.Type == experimentalv1.ConditionSpecValid && cond.Status != metav1.ConditionTrue {
+			return false
+		}
+		if cond.Type == experimentalv1.ConditionResourcesCreated && cond.Status != metav1.ConditionTrue {
+			return false
+		}
+		if cond.Type == experimentalv1.ConditionTrafficRouted && cond.Status != metav1.ConditionTrue {
+			return false
+		}
+	}
+	return true
 }
 
 // SetupWithManager sets up the controller with the Manager.

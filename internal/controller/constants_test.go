@@ -16,12 +16,13 @@ limitations under the License.
 package controller
 
 const (
-	testBranch        = "feature/test"
-	testImageRepo     = "mycompany/api"
-	pullRequestClosed = "closed"
-	testAppName       = "api"
-	testLabelKey      = "app"
-	testAppValue      = "my-app"
-	testNamespace     = "default"
-	testCleanupName   = "test-cleanup"
+	testBranch         = "feature/test"
+	testImageRepo      = "mycompany/api"
+	pullRequestClosed  = "closed"
+	testAppName        = "api"
+	testLabelKey       = "app"
+	testAppValue       = "my-app"
+	testNamespace      = "default"
+	testCleanupName    = "test-cleanup"
+	testUnknownCluster = "nonexistent"
 )

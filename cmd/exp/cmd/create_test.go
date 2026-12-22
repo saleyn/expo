@@ -27,7 +27,7 @@ func TestBranchToExperimentName(t *testing.T) {
 		expected string
 	}{
 		{
-			branch:   "feature/checkout-v2",
+			branch:   testCheckoutBranch,
 			expected: "experiment-dyn-checkout-v2",
 		},
 		{
@@ -142,7 +142,7 @@ func TestCreateDryRun(t *testing.T) {
 	}
 
 	t.Run("valid experiment passes dry-run", func(t *testing.T) {
-		if err := runCreate("feature/checkout-v2", baseOpts()); err != nil {
+		if err := runCreate(testCheckoutBranch, baseOpts()); err != nil {
 			t.Errorf("expected dry-run to pass, got error: %v", err)
 		}
 	})
@@ -150,7 +150,7 @@ func TestCreateDryRun(t *testing.T) {
 	t.Run("invalid ttl fails dry-run", func(t *testing.T) {
 		opts := baseOpts()
 		opts.TTL = "7days"
-		err := runCreate("feature/checkout-v2", opts)
+		err := runCreate(testCheckoutBranch, opts)
 		if err == nil {
 			t.Fatal("expected dry-run to fail on bad ttl, got nil")
 		}
@@ -164,7 +164,7 @@ func TestCreateDryRun(t *testing.T) {
 		opts.Traffic = trafficSplit
 		opts.Host = "app.example.com"
 		opts.TrafficPercent = 150
-		err := runCreate("feature/checkout-v2", opts)
+		err := runCreate(testCheckoutBranch, opts)
 		if err == nil {
 			t.Fatal("expected dry-run to fail on bad traffic percent, got nil")
 		}

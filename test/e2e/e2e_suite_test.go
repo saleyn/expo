@@ -49,6 +49,10 @@ var _ = BeforeSuite(func() {
 			"or set E2E_EXTERNAL_CLUSTER=true when the cluster is already set up")
 	}
 	_, _ = fmt.Fprintf(GinkgoWriter, "Using the k3d cluster from the current kubeconfig\n")
+
+	// Specs in any container need the controller to accept the e2e cluster name,
+	// so the flag is set once here rather than in a single container's BeforeAll.
+	enableValidClusterNames(e2eClusterName)
 })
 
 // Disable kubectl kuberc by default for test isolation.

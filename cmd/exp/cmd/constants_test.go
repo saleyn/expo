@@ -16,3 +16,7 @@ limitations under the License.
 package cmd
 
 const productionPool = "production"
+
+const testKeyName = "name"
+
+const testCheckoutBranch = "feature/checkout-v2"

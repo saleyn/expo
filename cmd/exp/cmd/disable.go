@@ -17,9 +17,18 @@ limitations under the License.
 package cmd
 
 import (
+	"bufio"
+	"context"
 	"fmt"
+	"io"
+	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
+	"k8s.io/client-go/util/retry"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
 
 // DisableOptions holds options for the disable command
@@ -37,15 +46,11 @@ func NewDisableCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "disable <name>",
 		Short: "Disable and clean up an experiment",
-		Long: `Disable an experiment and remove all associated resources.
+		Long: `Disable an experiment and let the controller remove its resources.
 
-Disabling an experiment:
-  - Stops traffic routing immediately
-  - Marks experiment.spec.enabled = false
-  - Triggers cleanup of pods, services, and ingresses
-  - ConfigMaps may be retained for auditing (auto-cleanup after TTL)
-
-This is safer than deleting as it preserves the resource for review.
+Disabling an experiment sets spec.enabled to false. The controller then stops
+traffic routing and removes the pods, services and ingresses it created. The
+Experiment resource itself is kept, so it can be reviewed.
 
 Example:
   exp disable checkout-v2
@@ -54,7 +59,11 @@ Example:
 		Aliases: []string{"stop", "cleanup"},
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runDisable(args[0], opts)
+			c, err := newClient()
+			if err != nil {
+				return err
+			}
+			return runDisable(context.Background(), c, args[0], opts, os.Stdin, cmd.OutOrStdout())
 		},
 	}
 
@@ -64,29 +73,37 @@ Example:
 	return cmd
 }
 
-func runDisable(name string, opts *DisableOptions) error {
+func runDisable(
+	ctx context.Context, c client.Client, name string, opts *DisableOptions, in io.Reader, out io.Writer,
+) error {
 	if !opts.Force {
-		fmt.Printf("This will disable experiment: %s\n", name)
-		fmt.Printf("Namespace: %s\n\n", opts.Namespace)
-		fmt.Printf("Resources will be cleaned up:\n")
-		fmt.Printf("  - Pods will be terminated\n")
-		fmt.Printf("  - Services and Ingresses will be deleted\n")
-		fmt.Printf("  - Deployments/StatefulSets will be removed\n")
-		fmt.Printf("  - ConfigMaps will be preserved\n\n")
-		fmt.Printf("Continue? (yes/no): ")
+		_, _ = fmt.Fprintf(out, "This will disable experiment %s in namespace %s.\n", name, opts.Namespace)
+		_, _ = fmt.Fprintf(out, "The controller will remove its pods, services and ingresses.\n")
+		_, _ = fmt.Fprintf(out, "Continue? (yes/no): ")
 
-		var response string
-		_, _ = fmt.Scanln(&response)
-		if response != "yes" && response != "y" {
-			fmt.Println("Cancelled")
+		line, _ := bufio.NewReader(in).ReadString('\n')
+		if response := strings.TrimSpace(line); response != "yes" && response != "y" {
+			_, _ = fmt.Fprintln(out, "Cancelled")
 			return nil
 		}
 	}
 
-	fmt.Printf("Disabling experiment: %s\n", name)
-	fmt.Printf("Namespace: %s\n", opts.Namespace)
-	fmt.Printf("\n✓ Experiment disabled and cleanup triggered\n")
-	fmt.Printf("View status: exp get %s -n %s\n", name, opts.Namespace)
+	key := client.ObjectKey{Namespace: opts.Namespace, Name: name}
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		exp := &experimentalv1.Experiment{}
+		if err := c.Get(ctx, key, exp); err != nil {
+			return err
+		}
+		enabled := false
+		exp.Spec.Enabled = &enabled
+		return c.Update(ctx, exp)
+	})
+	if err != nil {
+		return fmt.Errorf("failed to disable experiment %s in %s: %w", name, opts.Namespace, err)
+	}
 
+	_, _ = fmt.Fprintf(out,
+		"✓ Experiment %s disabled; the controller will clean up its resources\n", name)
+	_, _ = fmt.Fprintf(out, "View status: exp get %s -n %s\n", name, opts.Namespace)
 	return nil
 }

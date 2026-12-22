@@ -17,9 +17,15 @@ limitations under the License.
 package cmd
 
 import (
+	"context"
 	"fmt"
+	"io"
 
 	"github.com/spf13/cobra"
+	"k8s.io/client-go/util/retry"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
 
 // SetTrafficOptions holds options for the set-traffic command
@@ -44,7 +50,7 @@ func NewSetTrafficCmd() *cobra.Command {
 
 Traffic modes:
   none   - No user traffic (0%)
-  split  - Weighted canary routing with custom percentage
+  split  - Weighted canary routing with custom percentage (needs spec.host)
   all    - Shared production pool
 
 Example:
@@ -53,7 +59,14 @@ Example:
   exp set-traffic auth-upgrade --mode all`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runSetTraffic(args[0], opts)
+			if err := validateTrafficFlags(opts); err != nil {
+				return err
+			}
+			c, err := newClient()
+			if err != nil {
+				return err
+			}
+			return runSetTraffic(context.Background(), c, args[0], opts, cmd.OutOrStdout())
 		},
 	}
 
@@ -64,30 +77,50 @@ Example:
 	return cmd
 }
 
-func runSetTraffic(name string, opts *SetTrafficOptions) error {
-	// Validate mode
-	validModes := map[string]bool{
-		trafficNone:  true,
-		trafficSplit: true,
-		"all":        true,
-	}
-	if !validModes[opts.Mode] {
+func validateTrafficFlags(opts *SetTrafficOptions) error {
+	switch opts.Mode {
+	case trafficNone, trafficSplit, trafficAll:
+	default:
 		return fmt.Errorf("invalid traffic mode: %s (must be none, split, or all)", opts.Mode)
 	}
-
-	// Validate percent
 	if opts.Percent < 0 || opts.Percent > 100 {
 		return fmt.Errorf("traffic percent must be between 0 and 100, got %d", opts.Percent)
 	}
+	return nil
+}
 
-	fmt.Printf("Updating traffic for experiment: %s\n", name)
-	fmt.Printf("Namespace: %s\n", opts.Namespace)
-	fmt.Printf("Mode: %s\n", opts.Mode)
-	if opts.Mode == trafficSplit {
-		fmt.Printf("Percent: %d%%\n", opts.Percent)
+func runSetTraffic(ctx context.Context, c client.Client, name string, opts *SetTrafficOptions, out io.Writer) error {
+	if err := validateTrafficFlags(opts); err != nil {
+		return err
 	}
-	fmt.Printf("\n✓ Traffic routing updated\n")
-	fmt.Printf("View status: exp get %s -n %s\n", name, opts.Namespace)
 
+	key := client.ObjectKey{Namespace: opts.Namespace, Name: name}
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		exp := &experimentalv1.Experiment{}
+		if err := c.Get(ctx, key, exp); err != nil {
+			return err
+		}
+
+		if opts.Mode == trafficSplit {
+			// The canary Ingress is built from spec.host, so split traffic cannot be set without it.
+			if stringValue(exp.Spec.Host) == "" {
+				return fmt.Errorf("experiment %s has no spec.host; split traffic needs a canary host", name)
+			}
+			percent := opts.Percent
+			exp.Spec.TrafficPercent = &percent
+		}
+		exp.Spec.Traffic = experimentalv1.TrafficMode(opts.Mode)
+		return c.Update(ctx, exp)
+	})
+	if err != nil {
+		return fmt.Errorf("failed to set traffic for experiment %s in %s: %w", name, opts.Namespace, err)
+	}
+
+	_, _ = fmt.Fprintf(out, "✓ Traffic for experiment %s set to %s", name, opts.Mode)
+	if opts.Mode == trafficSplit {
+		_, _ = fmt.Fprintf(out, " (%d%%)", opts.Percent)
+	}
+	_, _ = fmt.Fprintln(out)
+	_, _ = fmt.Fprintf(out, "View status: exp get %s -n %s\n", name, opts.Namespace)
 	return nil
 }

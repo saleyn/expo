@@ -36,6 +36,43 @@ import (
 // namespace where the project is deployed in
 const namespace = "expo-system"
 
+// e2eClusterName is the cluster name the e2e controller accepts in targetClusters.
+// Experiments naming any other cluster must be rejected with ClusterTargetingError.
+const e2eClusterName = "expo-e2e"
+
+// enableValidClusterNames adds --valid-cluster-names to the deployed controller, if it is
+// not already set, and waits for the rollout. The flag is set in the Deployment's args.
+func enableValidClusterNames(name string) {
+	flag := "--valid-cluster-names=" + name
+
+	out, err := utils.Run(exec.Command("kubectl", "get", "deployment", "expo-controller-manager",
+		"-n", namespace, "-o", "jsonpath={.spec.template.spec.containers[0].args}"))
+	Expect(err).NotTo(HaveOccurred())
+
+	var args []string
+	Expect(json.Unmarshal([]byte(out), &args)).To(Succeed(), "container args: %s", out)
+	for _, a := range args {
+		if a == flag {
+			return
+		}
+	}
+	args = append(args, flag)
+
+	patch, err := json.Marshal([]map[string]any{{
+		"op":    "replace",
+		"path":  "/spec/template/spec/containers/0/args",
+		"value": args,
+	}})
+	Expect(err).NotTo(HaveOccurred())
+	_, err = utils.Run(exec.Command("kubectl", "patch", "deployment", "expo-controller-manager",
+		"-n", namespace, "--type=json", "-p", string(patch)))
+	Expect(err).NotTo(HaveOccurred())
+
+	_, err = utils.Run(exec.Command("kubectl", "rollout", "status", "deployment/expo-controller-manager",
+		"-n", namespace, "--timeout=180s"))
+	Expect(err).NotTo(HaveOccurred())
+}
+
 // serviceAccountName created for the project
 const serviceAccountName = "expo-controller-manager"
 

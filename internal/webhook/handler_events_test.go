@@ -1,0 +1,234 @@
+/*
+Copyright (c) 2026 Serge Aleynikov.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package webhook
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	experimentalv1 "github.com/saleyn/expo/api/v1"
+)
+
+func newExperiment(name, branch string, disableOnMerge *bool) *experimentalv1.Experiment {
+	enabled := true
+	return &experimentalv1.Experiment{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
+		Spec: experimentalv1.ExperimentSpec{
+			Branch:         branch,
+			Enabled:        &enabled,
+			DisableOnMerge: disableOnMerge,
+		},
+	}
+}
+
+func newFakeClient(t *testing.T, funcs *interceptor.Funcs, objs ...client.Object) client.Client {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	if err := experimentalv1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add scheme: %v", err)
+	}
+	b := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithStatusSubresource(&experimentalv1.Experiment{}).
+		WithObjects(objs...)
+	if funcs != nil {
+		b = b.WithInterceptorFuncs(*funcs)
+	}
+	return b.Build()
+}
+
+func getExperiment(t *testing.T, c client.Client, name string) *experimentalv1.Experiment {
+	t.Helper()
+	exp := &experimentalv1.Experiment{}
+	if err := c.Get(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: name}, exp); err != nil {
+		t.Fatalf("get %s: %v", name, err)
+	}
+	return exp
+}
+
+func isDisabled(exp *experimentalv1.Experiment) bool {
+	return exp.Spec.Enabled != nil && !*exp.Spec.Enabled
+}
+
+func TestHandlePushDeletedBranchDisablesMatchingExperiments(t *testing.T) {
+	c := newFakeClient(t, nil,
+		newExperiment(testExpA, checkoutBranch, nil),
+		newExperiment("experiment-dyn-b", checkoutBranch, nil),
+		newExperiment("experiment-dyn-other", mainBranch, nil),
+	)
+	h := NewExperimentHandler(c)
+
+	err := h.HandlePush(&PushEvent{
+		Ref:     "refs/heads/" + checkoutBranch,
+		Deleted: true,
+	})
+	if err != nil {
+		t.Fatalf("HandlePush: %v", err)
+	}
+
+	for _, name := range []string{testExpA, "experiment-dyn-b"} {
+		exp := getExperiment(t, c, name)
+		if !isDisabled(exp) {
+			t.Errorf("%s should be disabled", name)
+		}
+		if exp.Status.Phase != experimentalv1.PhaseDisabled {
+			t.Errorf("%s phase = %q, want Disabled", name, exp.Status.Phase)
+		}
+		if exp.Status.Message == "" {
+			t.Errorf("%s has no status message", name)
+		}
+	}
+	if isDisabled(getExperiment(t, c, "experiment-dyn-other")) {
+		t.Error("experiment on another branch should stay enabled")
+	}
+}
+
+func TestHandlePushNotDeletedIsNoOp(t *testing.T) {
+	c := newFakeClient(t, nil, newExperiment(testExpA, checkoutBranch, nil))
+	h := NewExperimentHandler(c)
+
+	if err := h.HandlePush(&PushEvent{Ref: "refs/heads/" + checkoutBranch}); err != nil {
+		t.Fatalf("HandlePush: %v", err)
+	}
+	if isDisabled(getExperiment(t, c, testExpA)) {
+		t.Error("push without deletion must not disable experiments")
+	}
+}
+
+func TestHandlePullRequestClosedDisablesOnMergeExperiments(t *testing.T) {
+	onMerge := true
+	keep := false
+	c := newFakeClient(t, nil,
+		newExperiment("experiment-dyn-merge", checkoutBranch, &onMerge),
+		newExperiment("experiment-dyn-keep", checkoutBranch, &keep),
+		newExperiment("experiment-dyn-unset", checkoutBranch, nil),
+		newExperiment("experiment-dyn-elsewhere", mainBranch, &onMerge),
+	)
+	h := NewExperimentHandler(c)
+
+	err := h.HandlePullRequest(&PullRequestEvent{
+		Action:      actionClosed,
+		PullRequest: PullRequest{Head: Branch{Ref: checkoutBranch}},
+	})
+	if err != nil {
+		t.Fatalf("HandlePullRequest: %v", err)
+	}
+
+	if !isDisabled(getExperiment(t, c, "experiment-dyn-merge")) {
+		t.Error("experiment with disableOnMerge=true should be disabled")
+	}
+	for _, name := range []string{"experiment-dyn-keep", "experiment-dyn-unset", "experiment-dyn-elsewhere"} {
+		if isDisabled(getExperiment(t, c, name)) {
+			t.Errorf("%s should stay enabled", name)
+		}
+	}
+}
+
+func TestHandlePullRequestNotClosedIsNoOp(t *testing.T) {
+	onMerge := true
+	c := newFakeClient(t, nil, newExperiment("experiment-dyn-merge", checkoutBranch, &onMerge))
+	h := NewExperimentHandler(c)
+
+	err := h.HandlePullRequest(&PullRequestEvent{
+		Action:      "opened",
+		PullRequest: PullRequest{Head: Branch{Ref: checkoutBranch}},
+	})
+	if err != nil {
+		t.Fatalf("HandlePullRequest: %v", err)
+	}
+	if isDisabled(getExperiment(t, c, "experiment-dyn-merge")) {
+		t.Error("opened PR must not disable experiments")
+	}
+}
+
+func TestListFailureIsReturned(t *testing.T) {
+	funcs := &interceptor.Funcs{
+		List: func(_ context.Context, _ client.WithWatch, _ client.ObjectList, _ ...client.ListOption) error {
+			return errors.New("list unavailable")
+		},
+	}
+	h := NewExperimentHandler(newFakeClient(t, funcs))
+
+	if err := h.HandlePush(&PushEvent{Ref: "refs/heads/" + checkoutBranch, Deleted: true}); err == nil {
+		t.Error("HandlePush should return the list error")
+	}
+	if err := h.HandlePullRequest(&PullRequestEvent{Action: actionClosed, PullRequest: PullRequest{Head: Branch{Ref: checkoutBranch}}}); err == nil {
+		t.Error("HandlePullRequest should return the list error")
+	}
+}
+
+func TestDisableRetriesOnConflict(t *testing.T) {
+	conflicts := 1
+	funcs := &interceptor.Funcs{
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if conflicts > 0 {
+				conflicts--
+				return apierrors.NewConflict(schema.GroupResource{Group: "expo.aleynikov.org", Resource: "experiments"}, obj.GetName(), errors.New("stale"))
+			}
+			return c.Update(ctx, obj, opts...)
+		},
+	}
+	c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, nil))
+	h := NewExperimentHandler(c)
+
+	if err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: testExpA}, "msg"); err != nil {
+		t.Fatalf("disableExperiment should retry after conflict: %v", err)
+	}
+	exp := getExperiment(t, c, testExpA)
+	if !isDisabled(exp) || exp.Status.Message != "msg" {
+		t.Errorf("experiment not disabled with message after retry: enabled=%v message=%q", exp.Spec.Enabled, exp.Status.Message)
+	}
+}
+
+func TestDisableReturnsNonConflictError(t *testing.T) {
+	funcs := &interceptor.Funcs{
+		Update: func(_ context.Context, _ client.WithWatch, _ client.Object, _ ...client.UpdateOption) error {
+			return errors.New("forbidden")
+		},
+	}
+	c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, nil))
+	h := NewExperimentHandler(c)
+
+	err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: testExpA}, "msg")
+	if err == nil {
+		t.Fatal("disableExperiment should return a non-conflict error")
+	}
+}
+
+func TestDisableSkipsExperimentsThatFailToUpdate(t *testing.T) {
+	funcs := &interceptor.Funcs{
+		Update: func(_ context.Context, _ client.WithWatch, _ client.Object, _ ...client.UpdateOption) error {
+			return errors.New("forbidden")
+		},
+	}
+	c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, nil))
+	h := NewExperimentHandler(c)
+
+	// A failing experiment is logged and skipped; the branch deletion itself still succeeds.
+	if err := h.HandlePush(&PushEvent{Ref: "refs/heads/" + checkoutBranch, Deleted: true}); err != nil {
+		t.Fatalf("HandlePush should skip failing experiments, got %v", err)
+	}
+}

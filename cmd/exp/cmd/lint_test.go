@@ -32,7 +32,7 @@ func validExperiment() *experimentalv1.Experiment {
 	return &experimentalv1.Experiment{
 		ObjectMeta: metav1.ObjectMeta{Name: "experiment-dyn-valid-test"},
 		Spec: experimentalv1.ExperimentSpec{
-			Branch:       "feature/checkout-v2",
+			Branch:       testCheckoutBranch,
 			WorkloadType: experimentalv1.WorkloadTypeDeployment,
 		},
 	}

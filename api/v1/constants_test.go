@@ -16,6 +16,7 @@ limitations under the License.
 package v1
 
 const (
-	defaultNamespace = "default"
-	testBranch       = "feature/test"
+	defaultNamespace     = "default"
+	testBranch           = "feature/test"
+	testClusterStagingEU = "staging-eu"
 )

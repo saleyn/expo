@@ -28,9 +28,36 @@ When a PR is merged:
 
 ### Prerequisites
 
-- Kubernetes controller deployed with webhook port exposed
-- Network access from git provider to controller
-- Secret for webhook signature verification
+- Kubernetes controller deployed with the git webhook server enabled (see [Deployment](#deployment))
+- An HTTPS endpoint, through an ingress or load balancer, that routes to the `git-webhook-service`
+- One secret per git provider, used to verify each request
+
+Each provider's requests are authenticated before anything else runs. If a provider has no secret
+configured, every request from it is rejected with `401`.
+
+## Deployment
+
+The controller runs the git webhook server when it is started with `--git-webhook-addr`. The
+default manifests in `config/` set it to `:8444`, and expose it through `git-webhook-service`
+(port 80, targeting 8444) in the `expo-system` namespace. The flag is empty by default, so the
+server is off unless it is set.
+
+The server speaks plain HTTP. Put TLS in front of `git-webhook-service` with an ingress or load
+balancer, and give the provider the `https://` URL of that endpoint.
+
+Secrets are read from environment variables, which the default manifests fill from Secrets:
+
+| Provider | Environment variable | Secret name (key `secret`) |
+|----------|----------------------|----------------------------|
+| GitHub   | `GITHUB_WEBHOOK_SECRET` | `github-webhook-secret` |
+| GitLab   | `GITLAB_WEBHOOK_SECRET` | `gitlab-webhook-secret` |
+| Gitea    | `GITEA_WEBHOOK_SECRET`  | `gitea-webhook-secret`  |
+
+The secrets are optional references, so the pod starts without them. A provider without a secret
+rejects all of its requests.
+
+The secret is configured per controller, not per experiment. Each provider's secret must match the
+value entered in that provider's webhook settings.
 
 ### GitHub Setup
 
@@ -43,23 +70,18 @@ When a PR is merged:
 
 2. **Configure webhook in GitHub:**
    - Go to Settings → Webhooks → Add webhook
-   - Payload URL: `https://<controller-host>:8443/webhook/github`
+   - Payload URL: `https://<controller-host>/webhook/github`
    - Content type: `application/json`
    - Secret: (paste the secret from step 1)
-   - Events: Send me everything
+   - Events: Push and Pull requests (or Send me everything)
    - Active: ✓
 
-3. **Update controller Deployment:**
-   ```yaml
-   env:
-   - name: WEBHOOK_PORT
-     value: "8443"
-   - name: GITHUB_WEBHOOK_SECRET
-     valueFrom:
-       secretKeyRef:
-         name: github-webhook-secret
-         key: secret
-   ```
+3. **Controller Deployment:** the default manifests already set `GITHUB_WEBHOOK_SECRET` from the
+   `github-webhook-secret` Secret. Create the Secret before the controller needs it, then restart
+   the controller so it picks the secret up.
+
+   GitHub signs each payload with HMAC-SHA256 in the `X-Hub-Signature-256` header. The controller
+   verifies that signature.
 
 ### GitLab Setup
 
@@ -72,20 +94,35 @@ When a PR is merged:
 
 2. **Configure webhook in GitLab:**
    - Go to Settings → Webhooks
-   - URL: `https://<controller-host>:8443/webhook/gitlab`
+   - URL: `https://<controller-host>/webhook/gitlab`
    - Secret token: (paste the secret from step 1)
-   - Trigger: Push events, Issues events
+   - Trigger: Push events, Merge request events
    - SSL verification: Enable
+
+   GitLab sends the secret itself in the `X-Gitlab-Token` header, and the controller compares it
+   with `GITLAB_WEBHOOK_SECRET`.
 
 ### Gitea Setup
 
-1. **Create webhook in Gitea:**
+1. **Create a webhook secret:**
+   ```bash
+   kubectl create secret generic gitea-webhook-secret \
+     --from-literal=secret=$(openssl rand -hex 32) \
+     -n expo-system
+   ```
+
+2. **Create webhook in Gitea:**
    - Go to Repository → Settings → Webhooks
-   - Target URL: `http://<controller-host>:8080/webhook/gitea`
+   - Target URL: `https://<controller-host>/webhook/gitea`
    - HTTP Method: POST
    - POST Content Type: application/json
+   - Secret: (paste the secret from step 1)
    - Trigger on: Push events
    - Active: ✓
+
+   Gitea signs each payload with HMAC-SHA256 in the `X-Gitea-Signature` header, and the controller
+   verifies that signature. The webhook server handles push events for Gitea, so branch deletion
+   works there. Merge-based disabling is not available for Gitea.
 
 ## Experiment Configuration
 
@@ -117,20 +154,11 @@ spec:
   disableOnMerge: true  # Auto-disable when PR is merged
 ```
 
-### Custom Webhook Secret
+### Webhook Secrets
 
-For security, you can require webhook signature verification:
-
-```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: auth-upgrade
-spec:
-  branch: feature/auth-upgrade
-  gitProvider: github
-  gitWebhookSecret: my-secret-key  # Verified by controller
-```
+Secrets are not set on individual experiments. Each git provider has one secret for the whole
+controller, configured as described in [Deployment](#deployment). The `gitProvider` field on an
+experiment does not select a secret.
 
 ## Workflow Examples
 
@@ -195,24 +223,29 @@ git checkout -b feature/db-opt-prod
    kubectl get pod -n expo-system -l app.kubernetes.io/name=expo-controller-manager
    ```
 
-2. **Verify webhook port is exposed:**
+2. **Verify the webhook endpoint is reachable.** Forward the Service and send an unsigned request.
+   It should return `401`, which shows the server is up and rejecting unauthenticated requests:
    ```bash
-   kubectl port-forward -n expo-system svc/expo-webhook-service 8443:443
+   kubectl port-forward -n expo-system svc/git-webhook-service 8444:80
+   curl -i -X POST http://localhost:8444/webhook/github -d '{}'
    ```
+   If the connection is refused, check that the controller was started with `--git-webhook-addr`.
 
 3. **Check git provider webhook logs:**
    - GitHub: Settings → Webhooks → Recent Deliveries
    - GitLab: Admin → System Hooks → View details
    - Gitea: Repository → Settings → Webhooks → View latest
 
-4. **Enable debug logging:**
+4. **Check the controller logs for the webhook server:**
    ```bash
-   kubectl set env deployment/expo-controller-manager \
-     -n expo-system \
-     LOG_LEVEL=debug
+   kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager | grep -i webhook
    ```
 
-### Webhook signature verification failing
+### Webhook requests rejected with 401
+
+The log line `Webhook secret not configured` means the provider's environment variable is empty.
+Create the Secret and restart the controller. The line `Webhook authentication failed` means the
+secret in the provider's settings does not match the Secret in the cluster.
 
 1. **Verify secret matches:**
    ```bash
@@ -250,14 +283,14 @@ git checkout -b feature/db-opt-prod
 
 ### Signature Verification
 
-Always use webhook signatures in production:
+Always configure a secret for every provider you use. Requests are rejected until a secret is set:
 
 ```bash
 # Generate strong secret
 openssl rand -hex 32
 
-# Store securely
-kubectl create secret generic webhook-secret \
+# Store securely, using the name the controller reads for that provider
+kubectl create secret generic github-webhook-secret \
   --from-literal=secret=<generated-secret> \
   -n expo-system
 ```
@@ -265,7 +298,7 @@ kubectl create secret generic webhook-secret \
 ### Network Security
 
 1. **Use HTTPS only:**
-   - Configure TLS in controller
+   - Terminate TLS at the ingress or load balancer in front of `git-webhook-service`
    - Validate certificates in git provider
 
 2. **IP Whitelisting:**

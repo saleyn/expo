@@ -17,14 +17,17 @@ limitations under the License.
 package webhook
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	admissionv1 "k8s.io/api/admission/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -35,8 +38,16 @@ import (
 type Server struct {
 	mux                *http.ServeMux
 	handlers           map[string]Handler
+	secrets            map[string]string
 	admissionValidator *AdmissionValidator
 }
+
+// Provider names used for handler registration, secrets, and routing.
+const (
+	providerGitHub = "github"
+	providerGitLab = "gitlab"
+	providerGitea  = "gitea"
+)
 
 // Handler processes webhook events
 type Handler interface {
@@ -82,7 +93,44 @@ func NewServer() *Server {
 	return &Server{
 		mux:      http.NewServeMux(),
 		handlers: make(map[string]Handler),
+		secrets:  make(map[string]string),
 	}
+}
+
+// SetSecret sets the webhook secret for a provider. A provider without a secret
+// rejects every request, so webhooks are never accepted unauthenticated.
+func (s *Server) SetSecret(provider string, secret string) {
+	s.secrets[provider] = secret
+}
+
+// authorize checks the provider's authentication header against its secret. It
+// writes a 401 response and returns false when the request is not authentic.
+func (s *Server) authorize(w http.ResponseWriter, provider string, r *http.Request, body []byte) bool {
+	logger := log.Log.WithValues("provider", provider)
+
+	secret := s.secrets[provider]
+	if secret == "" {
+		logger.Error(nil, "Webhook secret not configured, rejecting request")
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return false
+	}
+
+	var ok bool
+	switch provider {
+	case providerGitHub:
+		ok = VerifySignature(body, r.Header.Get("X-Hub-Signature-256"), secret)
+	case providerGitea:
+		ok = verifyGiteaSignature(body, r.Header.Get("X-Gitea-Signature"), secret)
+	case providerGitLab:
+		ok = verifyGitLabToken(r.Header.Get("X-Gitlab-Token"), secret)
+	}
+
+	if !ok {
+		logger.Info("Webhook authentication failed")
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return false
+	}
+	return true
 }
 
 // SetAdmissionValidator sets the admission validator for the server
@@ -104,11 +152,36 @@ func (s *Server) SetupRoutes() {
 	s.mux.HandleFunc("/health", s.handleHealth)
 }
 
-// Start starts the webhook server on the specified address
-func (s *Server) Start(addr string) error {
+// Serve runs the git webhook server on addr until ctx is cancelled. It is meant to be
+// added to the controller manager, so it stops when the manager does.
+func (s *Server) Serve(ctx context.Context, addr string) error {
 	s.SetupRoutes()
-	log.Log.Info("Starting webhook server", "addr", addr)
-	return http.ListenAndServe(addr, s.mux)
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           s.mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	log.Log.Info("Starting git webhook server", "addr", addr)
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.ListenAndServe() }()
+
+	select {
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			// A client that keeps its connection open must not hold up the manager's shutdown.
+			log.Log.Info("Git webhook server did not shut down gracefully, closing connections", "error", err.Error())
+			return srv.Close()
+		}
+		return nil
+	case err := <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
 }
 
 // handleGitHub processes GitHub webhook events
@@ -120,15 +193,6 @@ func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Verify signature
-	signature := r.Header.Get("X-Hub-Signature-256")
-	if signature == "" {
-		logger.Info("Missing signature header")
-		http.Error(w, "Missing signature", http.StatusUnauthorized)
-		return
-	}
-
-	// Read body
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		logger.Error(err, "Failed to read request body")
@@ -136,6 +200,10 @@ func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = r.Body.Close() }()
+
+	if !s.authorize(w, providerGitHub, r, body) {
+		return
+	}
 
 	// Get event type
 	eventType := r.Header.Get("X-GitHub-Event")
@@ -200,6 +268,10 @@ func (s *Server) handleGitLab(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = r.Body.Close() }()
 
+	if !s.authorize(w, providerGitLab, r, body) {
+		return
+	}
+
 	eventType := r.Header.Get("X-GitLab-Event")
 	logger = logger.WithValues("eventType", eventType)
 	logger.Info("Received webhook event")
@@ -261,6 +333,10 @@ func (s *Server) handleGitea(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = r.Body.Close() }()
+
+	if !s.authorize(w, providerGitea, r, body) {
+		return
+	}
 
 	eventType := r.Header.Get("X-Gitea-Event")
 	logger = logger.WithValues("eventType", eventType)
@@ -373,12 +449,27 @@ func (s *Server) handleAdmissionValidation(w http.ResponseWriter, r *http.Reques
 
 // VerifySignature verifies webhook signature
 func VerifySignature(payload []byte, signature string, secret string) bool {
-	expectedSig := "sha256=" + hex.EncodeToString(
-		hmac.New(sha256.New, []byte(secret)).Sum(nil),
-	)
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write(payload)
+	expectedSig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
 
 	// Time-safe comparison
 	return hmac.Equal([]byte(signature), []byte(expectedSig))
+}
+
+// verifyGiteaSignature checks Gitea's X-Gitea-Signature header: a bare lowercase hex
+// HMAC-SHA256 of the raw body.
+func verifyGiteaSignature(payload []byte, signature string, secret string) bool {
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write(payload)
+	expected := hex.EncodeToString(mac.Sum(nil))
+	return hmac.Equal([]byte(signature), []byte(expected))
+}
+
+// verifyGitLabToken checks GitLab's X-Gitlab-Token header, which carries the secret
+// itself rather than a signature.
+func verifyGitLabToken(token string, secret string) bool {
+	return token != "" && hmac.Equal([]byte(token), []byte(secret))
 }
 
 // BranchFromRef converts git ref to branch name

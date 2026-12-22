@@ -1,15 +1,14 @@
 name: Release
 
 on:
-  # Run after each required workflow completes on a push to main. The release only
-  # proceeds once every one of them has succeeded for the same commit (see the
-  # Check required workflows step). The release binaries are built by the build-cli
-  # job before any tag is created.
+  # Run once per push to main, when the k3d integration workflow completes. Lint and
+  # Tests are not triggers: the Check required workflows step waits for them to finish
+  # and only then lets the release proceed. Triggering on one workflow keeps the release
+  # from starting once for each required workflow. The release binaries are built by
+  # the build-cli job before any tag is created.
   workflow_run:
     workflows:
       - "CI - k3d Integration Tests"
-      - "Lint"
-      - "Tests"
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -34,7 +33,10 @@ jobs:
     runs-on: ubuntu-latest
     # Only a successful push build of main, or a manual dispatch.
     if: >
-      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push'
+      ) ||
       github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
@@ -58,20 +60,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO:     ${{ github.repository }}
           SHA:      ${{ github.event.workflow_run.head_sha }}
+        timeout-minutes: 50
         run: |
-          # Every required workflow must have succeeded for this commit. Its newest push run
-          # counts; a missing or unfinished run counts as not passed.
+          # Every required workflow must succeed for this commit. Its newest push run counts.
+          # Runs still in progress (or not yet started) are waited for; a failed or cancelled
+          # run ends the wait at once. Gives up after 45 minutes.
           REQUIRED=("CI - k3d Integration Tests" "Lint" "Tests")
-          RUNS=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&event=push&per_page=100")
+          DEADLINE=$((SECONDS + 2700))
+          PASSED=false
 
-          PASSED=true
-          for NAME in "${REQUIRED[@]}"; do
-            CONCLUSION=$(jq -r --arg name "$NAME" \
-              '[.workflow_runs[] | select(.name == $name)] | (.[0].conclusion // "not passed")' <<< "$RUNS")
-            echo "$NAME: $CONCLUSION"
-            if [ "$CONCLUSION" != "success" ]; then
-              PASSED=false
-            fi
+          while true; do
+            RUNS=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&event=push&per_page=100")
+            FAILED=false
+            PENDING=false
+            for NAME in "${REQUIRED[@]}"; do
+              read -r STATUS CONCLUSION <<< "$(jq -r --arg name "$NAME" \
+                '([.workflow_runs[] | select(.name == $name)][0] // {}) | "\(.status // "missing") \(.conclusion // "-")"' <<< "$RUNS")"
+              echo "$NAME: $STATUS $CONCLUSION"
+              if [ "$STATUS" != "completed" ]; then
+                PENDING=true
+              elif [ "$CONCLUSION" != "success" ]; then
+                FAILED=true
+              fi
+            done
+
+            [ "$FAILED"   = "true" ] && break
+            [ "$PENDING" != "true" ] && PASSED=true && break
+            [ "$SECONDS" -ge "$DEADLINE" ] &&
+              echo "Timed out waiting for required workflows on ${SHA:0:7}" &&
+              break
+
+            sleep 30
           done
 
           echo "all_passed=$PASSED" >> "$GITHUB_OUTPUT"

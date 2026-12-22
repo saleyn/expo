@@ -65,6 +65,7 @@ spec:
           - --health-probe-bind-address=:8081
           - --metrics-bind-address=:8080
           - --webhook-port=8443
+          - --git-webhook-addr=:8444
         image: controller:latest
         imagePullPolicy: IfNotPresent
         name: manager
@@ -75,6 +76,26 @@ spec:
               name: cluster-info
               key: cluster-name
               optional: true
+        # Git webhook secrets. Optional so the pod starts without them; a provider with no
+        # secret rejects every request.
+        - name: GITHUB_WEBHOOK_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: github-webhook-secret
+              key: secret
+              optional: true
+        - name: GITLAB_WEBHOOK_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gitlab-webhook-secret
+              key: secret
+              optional: true
+        - name: GITEA_WEBHOOK_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: gitea-webhook-secret
+              key: secret
+              optional: true
         ports:
         - containerPort: 8081
           name: health
@@ -84,6 +105,9 @@ spec:
           protocol: TCP
         - containerPort: 8443
           name: webhook
+          protocol: TCP
+        - containerPort: 8444
+          name: git-webhook
           protocol: TCP
         securityContext:
           readOnlyRootFilesystem: true

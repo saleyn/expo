@@ -5,6 +5,7 @@
 *.so
 *.dylib
 _build/
+bin/
 Dockerfile.cross
 
 # Test binary, built with `go test -c`

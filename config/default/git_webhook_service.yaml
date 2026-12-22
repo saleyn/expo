@@ -1,0 +1,19 @@
+# Exposes the git provider webhook server (--git-webhook-addr). Providers must reach it over
+# HTTPS, so put an ingress or load balancer with TLS in front of this Service.
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/name: experiment-k8s-controller
+    app.kubernetes.io/managed-by: kustomize
+  name: git-webhook-service
+  namespace: system
+spec:
+  ports:
+  - name: git-webhook
+    port: 80
+    protocol: TCP
+    targetPort: 8444
+  selector:
+    control-plane: controller-manager
+    app.kubernetes.io/name: expo-controller-manager

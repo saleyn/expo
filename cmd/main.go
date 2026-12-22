@@ -17,9 +17,11 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"flag"
 	"os"
+	"strings"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -31,12 +33,14 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	experimentalv1 "github.com/saleyn/expo/api/v1"
 	"github.com/saleyn/expo/internal/controller"
+	gitwebhook "github.com/saleyn/expo/internal/webhook"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -58,6 +62,8 @@ func main() {
 	var metricsCertPath, metricsCertName, metricsCertKey string
 	var webhookCertPath, webhookCertName, webhookCertKey string
 	var webhookPort int
+	var gitWebhookAddr string
+	var validClusterNames string
 	var enableLeaderElection bool
 	var probeAddr string
 	var secureMetrics bool
@@ -86,7 +92,20 @@ func main() {
 		Development: true,
 	}
 	opts.BindFlags(flag.CommandLine)
+	flag.StringVar(&gitWebhookAddr, "git-webhook-addr", "",
+		"Address for the git provider webhook server (for example :8443). Empty disables it. "+
+			"Secrets come from GITHUB_WEBHOOK_SECRET, GITLAB_WEBHOOK_SECRET and GITEA_WEBHOOK_SECRET.")
+	flag.StringVar(&validClusterNames, "valid-cluster-names", "",
+		"Comma-separated names of the clusters Experiments may target. Empty accepts any name.")
 	flag.Parse()
+
+	if validClusterNames != "" {
+		names := strings.Split(validClusterNames, ",")
+		for i := range names {
+			names[i] = strings.TrimSpace(names[i])
+		}
+		experimentalv1.SetValidClusterNames(names)
+	}
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 
@@ -201,8 +220,42 @@ func main() {
 	}
 
 	setupLog.Info("Starting manager")
+	if gitWebhookAddr != "" {
+		setupGitWebhookServer(mgr, gitWebhookAddr)
+	}
+
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
 		setupLog.Error(err, "Failed to run manager")
+		os.Exit(1)
+	}
+}
+
+// gitWebhookSecretEnv maps each git provider to the environment variable holding its webhook secret.
+var gitWebhookSecretEnv = map[string]string{
+	"github": "GITHUB_WEBHOOK_SECRET",
+	"gitlab": "GITLAB_WEBHOOK_SECRET",
+	"gitea":  "GITEA_WEBHOOK_SECRET",
+}
+
+// setupGitWebhookServer runs the git webhook server inside the manager. A provider
+// whose secret is not set rejects all of its requests.
+func setupGitWebhookServer(mgr manager.Manager, addr string) {
+	server := gitwebhook.NewServer()
+	handler := gitwebhook.NewExperimentHandler(mgr.GetClient())
+	for provider, envName := range gitWebhookSecretEnv {
+		secret := os.Getenv(envName)
+		if secret == "" {
+			setupLog.Info("Webhook secret not set, rejecting requests for this provider",
+				"provider", provider, "env", envName)
+		}
+		server.SetSecret(provider, secret)
+		server.RegisterHandler(provider, handler)
+	}
+
+	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		return server.Serve(ctx, addr)
+	})); err != nil {
+		setupLog.Error(err, "Unable to add git webhook server to manager")
 		os.Exit(1)
 	}
 }

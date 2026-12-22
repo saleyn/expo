@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -129,6 +130,19 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
+	// Unknown cluster names are a spec error, so they are reported before the
+	// experiment is skipped for not targeting this cluster.
+	if err := validateClusterNames(exp); err != nil {
+		log.Error(err, "Cluster targeting validation failed", "experiment", exp.Name)
+		exp.Status.Phase = experimentalv1.PhaseFailed
+		exp.Status.Message = fmt.Sprintf("Cluster targeting validation failed: %v", err)
+		setCondition(&exp.Status, experimentalv1.ConditionSpecValid, metav1.ConditionFalse, "ClusterTargetingError", err.Error())
+		if statusErr := r.Status().Update(ctx, exp); statusErr != nil {
+			log.Error(statusErr, "Failed to update Experiment status")
+		}
+		return ctrl.Result{}, nil
+	}
+
 	if skip := r.validateTargetCluster(ctx, exp); skip {
 		return ctrl.Result{}, nil
 	}
@@ -214,6 +228,18 @@ func (r *ExperimentReconciler) handleTTLExpiration(ctx context.Context, exp *exp
 		log.Error(err, "Failed to update Experiment status")
 	}
 	return true, nil
+}
+
+// validateClusterNames rejects targetClusters entries that are not configured cluster names.
+// When no cluster names are configured, every name is accepted.
+func validateClusterNames(exp *experimentalv1.Experiment) error {
+	for _, name := range exp.Spec.TargetClusters {
+		if !experimentalv1.IsValidClusterName(name) {
+			return fmt.Errorf("invalid cluster name '%s'; valid clusters: %s",
+				name, strings.Join(experimentalv1.GetValidClusterNames(), ", "))
+		}
+	}
+	return nil
 }
 
 func (r *ExperimentReconciler) validateTargetCluster(ctx context.Context, exp *experimentalv1.Experiment) bool {

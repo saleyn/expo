@@ -17,12 +17,18 @@ limitations under the License.
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"io"
-	"os"
+	"slices"
+	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
 
 // ListOptions holds options for the list command
@@ -42,16 +48,20 @@ func NewListCmd() *cobra.Command {
 		Use:   "list",
 		Short: "List experiments",
 		Long: `List all experiments in a namespace.
-
-Shows experiment name, status, traffic mode, TTL remaining, and pod readiness.
+Shows experiment name, phase, enabled state, traffic mode, pod readiness, TTL and age.
 
 Example:
   exp list
   exp list -n production
   exp list -o json`,
 		Aliases: []string{"ls"},
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runList(opts)
+			c, err := newClient()
+			if err != nil {
+				return err
+			}
+			return runList(context.Background(), c, opts, cmd.OutOrStdout())
 		},
 	}
 
@@ -61,57 +71,72 @@ Example:
 	return cmd
 }
 
-func runList(opts *ListOptions) error {
-	// In a real implementation, this would query the Kubernetes API
-	// For now, show a template of what the output would look like
-
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	defer func() { _ = w.Flush() }()
-
-	switch opts.Output {
-	case "table":
-		return listTable(w, opts.Namespace)
-	case "json":
-		return listJSON(opts.Namespace)
-	default:
+func runList(ctx context.Context, c client.Client, opts *ListOptions, out io.Writer) error {
+	if opts.Output != outputTable && opts.Output != outputJSON {
 		return fmt.Errorf("unknown output format: %s", opts.Output)
 	}
+
+	list := &experimentalv1.ExperimentList{}
+	if err := c.List(ctx, list, client.InNamespace(opts.Namespace)); err != nil {
+		return fmt.Errorf("failed to list experiments in %s: %w", opts.Namespace, err)
+	}
+	items := list.Items
+	sortByName(items)
+
+	if opts.Output == outputJSON {
+		return writeJSON(out, items)
+	}
+	return writeListTable(out, items, time.Now())
 }
 
-func listTable(w io.Writer, namespace string) error {
-	_, _ = fmt.Fprintf(w, "NAME\tSTATUS\tTRAFFIC\tPODS\tTTL\tAGE\n")
-	_, _ = fmt.Fprintf(w, "----\t------\t-------\t----\t---\t---\n")
-
-	// Example output (would be replaced with real data)
-	_, _ = fmt.Fprintf(w, "checkout-v2\tRunning\tnone\t2/2\t5d\t2d\n")
-	_, _ = fmt.Fprintf(w, "payment-retry\tRunning\tsplit(10%%)\t3/3\t10d\t5d\n")
-	_, _ = fmt.Fprintf(w, "auth-upgrade\tRunning\tall\t1/1\t3d\t1d\n")
-
-	return nil
+func writeListTable(out io.Writer, items []experimentalv1.Experiment, now time.Time) error {
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintf(w, "NAME\tPHASE\tENABLED\tTRAFFIC\tPODS\tTTL\tAGE\n")
+	for i := range items {
+		exp := &items[i]
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			exp.Name,
+			orDash(string(exp.Status.Phase)),
+			yesNo(isEnabled(exp)),
+			trafficDescription(exp),
+			orDash(exp.Status.PodsReady),
+			orDash(stringValue(exp.Spec.TTL)),
+			humanAge(now.Sub(exp.CreationTimestamp.Time)),
+		)
+	}
+	return w.Flush()
 }
 
-func listJSON(namespace string) error {
-	// In real implementation, output actual JSON
-	fmt.Println(`[
-  {
-    "name": "checkout-v2",
-    "namespace": "default",
-    "status": "Running",
-    "traffic": "none",
-    "podsReady": "2/2",
-    "ttl": "5d",
-    "age": "2d"
-  },
-  {
-    "name": "payment-retry",
-    "namespace": "default",
-    "status": "Running",
-    "traffic": "split",
-    "trafficPercent": 10,
-    "podsReady": "3/3",
-    "ttl": "10d",
-    "age": "5d"
-  }
-]`)
-	return nil
+func trafficDescription(exp *experimentalv1.Experiment) string {
+	if exp.Spec.Traffic == experimentalv1.TrafficModeSplit && exp.Spec.TrafficPercent != nil {
+		return fmt.Sprintf("split(%d%%)", *exp.Spec.TrafficPercent)
+	}
+	return orDash(string(exp.Spec.Traffic))
+}
+
+func sortByName(items []experimentalv1.Experiment) {
+	slices.SortFunc(items, func(a, b experimentalv1.Experiment) int {
+		return strings.Compare(a.Name, b.Name)
+	})
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func yesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
+}
+
+func stringValue(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

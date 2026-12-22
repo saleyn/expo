@@ -17,9 +17,15 @@ limitations under the License.
 package cmd
 
 import (
+	"context"
 	"fmt"
+	"io"
 
 	"github.com/spf13/cobra"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	sigsyaml "sigs.k8s.io/yaml"
+
+	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
 
 // GetOptions holds options for the get command
@@ -38,9 +44,7 @@ func NewGetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get <name>",
 		Short: "Get experiment details",
-		Long: `Display detailed information about an experiment.
-
-Shows full status including phase, conditions, traffic serving, and pod readiness.
+		Long: `Display the full resource for an experiment, including its status.
 
 Example:
   exp get checkout-v2
@@ -48,7 +52,11 @@ Example:
   exp get auth-upgrade -o json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runGet(args[0], opts)
+			c, err := newClient()
+			if err != nil {
+				return err
+			}
+			return runGet(context.Background(), c, args[0], opts, cmd.OutOrStdout())
 		},
 	}
 
@@ -58,71 +66,28 @@ Example:
 	return cmd
 }
 
-func runGet(name string, opts *GetOptions) error {
-	// In a real implementation, this would fetch the experiment from Kubernetes
-	fmt.Printf("Getting experiment: %s\n", name)
-	fmt.Printf("Namespace: %s\n\n", opts.Namespace)
-
-	switch opts.Output {
-	case "yaml":
-		fmt.Println(`apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: checkout-v2
-  namespace: default
-spec:
-  branch: feature/checkout-v2
-  workloadType: Deployment
-  replicas: 2
-  traffic: none
-  ttl: 7d
-  enabled: true
-status:
-  phase: Running
-  podsReady: 2/2
-  trafficServing: 0%
-  observedGeneration: 1
-  conditions:
-  - type: Reconciling
-    status: "False"
-    reason: Complete
-    message: Experiment reconciliation complete
-  - type: ConfigValid
-    status: "True"
-    reason: ConfigReady
-    message: Configuration is valid
-  - type: TrafficRouted
-    status: "True"
-    reason: TrafficReady
-    message: 'Traffic routing configured for mode: none'`)
-
-	case "json":
-		fmt.Println(`{
-  "apiVersion": "expo.aleynikov.org/v1",
-  "kind": "Experiment",
-  "metadata": {
-    "name": "checkout-v2",
-    "namespace": "default"
-  },
-  "spec": {
-    "branch": "feature/checkout-v2",
-    "workloadType": "Deployment",
-    "replicas": 2,
-    "traffic": "none",
-    "ttl": "7d",
-    "enabled": true
-  },
-  "status": {
-    "phase": "Running",
-    "podsReady": "2/2",
-    "trafficServing": "0%",
-    "observedGeneration": 1
-  }
-}`)
-
-	default:
+func runGet(ctx context.Context, c client.Client, name string, opts *GetOptions, out io.Writer) error {
+	if opts.Output != outputYAML && opts.Output != outputJSON {
 		return fmt.Errorf("unknown output format: %s", opts.Output)
 	}
 
-	return nil
+	exp := &experimentalv1.Experiment{}
+	if err := c.Get(ctx, client.ObjectKey{Namespace: opts.Namespace, Name: name}, exp); err != nil {
+		return fmt.Errorf("failed to get experiment %s in %s: %w", name, opts.Namespace, err)
+	}
+	// Typed objects from the client have no TypeMeta and noisy field ownership; add the
+	// type so the output can be applied back with kubectl.
+	exp.APIVersion = experimentalv1.SchemeGroupVersion.String()
+	exp.Kind = "Experiment"
+	exp.ManagedFields = nil
+
+	if opts.Output == outputJSON {
+		return writeJSON(out, exp)
+	}
+	data, err := sigsyaml.Marshal(exp)
+	if err != nil {
+		return fmt.Errorf("failed to encode YAML: %w", err)
+	}
+	_, err = out.Write(data)
+	return err
 }

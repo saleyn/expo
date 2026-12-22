@@ -58,7 +58,7 @@ func TestValidateBaselineSelector(t *testing.T) {
 		},
 		{
 			name:          "selector matches no pods - should fail",
-			selector:      map[string]string{testLabelKey: "nonexistent"},
+			selector:      map[string]string{testLabelKey: testUnknownCluster},
 			existingPods:  0,
 			shouldFail:    true,
 			errorContains: "no pods found matching baseline selector",

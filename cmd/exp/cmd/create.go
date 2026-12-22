@@ -17,12 +17,12 @@ limitations under the License.
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
 
 	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
@@ -81,12 +81,6 @@ Example:
 }
 
 func runCreate(branch string, opts *CreateOptions) error {
-	// Get Kubernetes client
-	clientset, err := getKubernetesClient()
-	if err != nil {
-		return fmt.Errorf("failed to get kubernetes client: %w", err)
-	}
-
 	// Generate experiment name from branch
 	expName := branchToExperimentName(branch)
 
@@ -161,8 +155,11 @@ func runCreate(branch string, opts *CreateOptions) error {
 		return nil
 	}
 
-	// Create the experiment (would need actual client implementation)
-	// For now, just show what would be created
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+
 	fmt.Printf("Creating experiment: %s\n", expName)
 	fmt.Printf("  Branch: %s\n", branch)
 	fmt.Printf("  Namespace: %s\n", opts.Namespace)
@@ -176,10 +173,11 @@ func runCreate(branch string, opts *CreateOptions) error {
 		fmt.Printf("  TTL: %s\n", opts.TTL)
 	}
 
-	_ = clientset
-	_ = exp
+	if err := c.Create(context.Background(), exp); err != nil {
+		return fmt.Errorf("failed to create experiment %s in %s: %w", expName, opts.Namespace, err)
+	}
 
-	fmt.Printf("\n✓ Experiment would be created\n")
+	fmt.Printf("\n✓ Experiment %s created\n", expName)
 	fmt.Printf("View status: exp get %s -n %s\n", expName, opts.Namespace)
 
 	return nil
@@ -192,11 +190,4 @@ func branchToExperimentName(branch string) string {
 	name := strings.TrimPrefix(branch, "feature/")
 	name = strings.ReplaceAll(name, "/", "-")
 	return "experiment-dyn-" + name
-}
-
-// getKubernetesClient returns a Kubernetes client
-func getKubernetesClient() (*kubernetes.Clientset, error) {
-	// This would load kubeconfig and return a client
-	// For now, return nil as placeholder
-	return nil, nil
 }

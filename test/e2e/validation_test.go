@@ -177,4 +177,107 @@ spec:
 			}, time.Minute, time.Second).Should(Equal("Failed"), "Phase should be Failed")
 		})
 	})
+
+	Context("Canary Conflict Detection", func() {
+		It("should reject second split-mode experiment on same host", func() {
+			const (
+				host             = "conflict-test.example.com"
+				firstExp         = "experiment-dyn-conflict-first"
+				secondExp        = "experiment-dyn-conflict-second"
+			)
+
+			By("creating first split-mode experiment on host")
+			firstYaml := fmt.Sprintf(`apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: %s
+  namespace: %s
+spec:
+  branch: feature/test1
+  workloadType: Deployment
+  traffic: split
+  trafficPercent: 10
+  host: %s
+  ttl: "1h"
+`, firstExp, testNamespace, host)
+
+			tmpFile := fmt.Sprintf("/tmp/exp-%s.yaml", firstExp)
+			cmd := exec.Command("bash", "-c", fmt.Sprintf("cat > %s << 'EOF'\n%s\nEOF\nkubectl apply -f %s", tmpFile, firstYaml, tmpFile))
+			_, err := utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Failed to create first split experiment")
+
+			By("creating second split-mode experiment on same host")
+			secondYaml := fmt.Sprintf(`apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: %s
+  namespace: %s
+spec:
+  branch: feature/test2
+  workloadType: Deployment
+  traffic: split
+  trafficPercent: 10
+  host: %s
+  ttl: "1h"
+`, secondExp, testNamespace, host)
+
+			tmpFile2 := fmt.Sprintf("/tmp/exp-%s.yaml", secondExp)
+			cmd = exec.Command("bash", "-c", fmt.Sprintf("cat > %s << 'EOF'\n%s\nEOF\nkubectl apply -f %s", tmpFile2, secondYaml, tmpFile2))
+			_, err = utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Should accept second experiment (conflict detected during reconciliation)")
+
+			By("verifying second experiment has TrafficRouted=false with CanaryConflict reason")
+			Eventually(func() string {
+				cmd := exec.Command("kubectl", "get", "experiment", secondExp,
+					"-n", testNamespace,
+					"-o", "jsonpath={.status.conditions[?(@.type==\"TrafficRouted\")].reason}")
+				output, _ := utils.Run(cmd)
+				return output
+			}, time.Minute, time.Second).Should(Equal("CanaryConflict"), "Should have CanaryConflict reason")
+		})
+	})
+
+	Context("Baseline Selector Validation", func() {
+		It("should fail when no pods match baseline selector", func() {
+			const baselineExp = "experiment-dyn-baseline-test"
+
+			By("creating experiment with baseline selector that won't match")
+			expYaml := fmt.Sprintf(`apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: %s
+  namespace: %s
+spec:
+  branch: feature/test
+  workloadType: Deployment
+  baselineSelector:
+    app: nonexistent-pod
+  traffic: none
+  ttl: "1h"
+`, baselineExp, testNamespace)
+
+			tmpFile := fmt.Sprintf("/tmp/exp-%s.yaml", baselineExp)
+			cmd := exec.Command("bash", "-c", fmt.Sprintf("cat > %s << 'EOF'\n%s\nEOF\nkubectl apply -f %s", tmpFile, expYaml, tmpFile))
+			_, err := utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred(), "Should accept experiment")
+
+			By("verifying SpecValid=false with BaselineSelectorError reason")
+			Eventually(func() string {
+				cmd := exec.Command("kubectl", "get", "experiment", baselineExp,
+					"-n", testNamespace,
+					"-o", "jsonpath={.status.conditions[?(@.type==\"SpecValid\")].reason}")
+				output, _ := utils.Run(cmd)
+				return output
+			}, time.Minute, time.Second).Should(Equal("BaselineSelectorError"), "Should have BaselineSelectorError reason")
+
+			By("verifying phase is Failed")
+			Eventually(func() string {
+				cmd := exec.Command("kubectl", "get", "experiment", baselineExp,
+					"-n", testNamespace,
+					"-o", "jsonpath={.status.phase}")
+				output, _ := utils.Run(cmd)
+				return output
+			}, time.Minute, time.Second).Should(Equal("Failed"), "Phase should be Failed")
+		})
+	})
 })

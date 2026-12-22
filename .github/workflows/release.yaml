@@ -1,0 +1,312 @@
+name: Release
+
+on:
+  # Run after each required workflow completes on a push to main. The release only
+  # proceeds once every one of them has succeeded for the same commit (see the
+  # Check required workflows step). The release binaries are built by the build-cli
+  # job before any tag is created.
+  workflow_run:
+    workflows:
+      - "CI - k3d Integration Tests"
+      - "Lint"
+      - "Tests"
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    # Manual trigger for creating git tags and GitHub releases. Skips the
+    # required-workflows check.
+    inputs:
+      version:
+        description: "Expected version in VERSION (optional; must match if given)"
+        required: false
+        type: string
+
+permissions: {}
+
+# Serialize releases so two workflow_run completions cannot race to create the same tag.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    name: Detect version bump
+    runs-on: ubuntu-latest
+    # Only a successful push build of main, or a manual dispatch.
+    if: >
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') ||
+      github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      should_tag: ${{ steps.resolve.outputs.should_tag }}
+      version:    ${{ steps.resolve.outputs.version }}
+      commit:     ${{ steps.resolve.outputs.commit }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check required workflows passed
+        id: gate
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO:     ${{ github.repository }}
+          SHA:      ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # Every required workflow must have succeeded for this commit. Its newest push run
+          # counts; a missing or unfinished run counts as not passed.
+          REQUIRED=("CI - k3d Integration Tests" "Lint" "Tests")
+          RUNS=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&event=push&per_page=100")
+
+          PASSED=true
+          for NAME in "${REQUIRED[@]}"; do
+            CONCLUSION=$(jq -r --arg name "$NAME" \
+              '[.workflow_runs[] | select(.name == $name)] | (.[0].conclusion // "not passed")' <<< "$RUNS")
+            echo "$NAME: $CONCLUSION"
+            if [ "$CONCLUSION" != "success" ]; then
+              PASSED=false
+            fi
+          done
+
+          echo "all_passed=$PASSED" >> "$GITHUB_OUTPUT"
+          if [ "$PASSED" != "true" ]; then
+            echo "Not all required workflows succeeded for ${SHA:0:7}, nothing to release"
+          fi
+
+      - name: Resolve release version
+        id: resolve
+        env:
+          EVENT_NAME:   ${{ github.event_name }}
+          BUILT_SHA:    ${{ github.event.workflow_run.head_sha }}
+          EVENT_SHA:    ${{ github.sha }}
+          EXPECTED_VSN: ${{ github.event.inputs.version }}
+          GATE_PASSED:  ${{ steps.gate.outputs.all_passed }}
+        run: |
+          # The commit to release is the one that was built (workflow_run) or the
+          # dispatched commit (manual).
+          case "$EVENT_NAME" in
+            workflow_run) COMMIT="$BUILT_SHA" ;;
+            *)            COMMIT="$EVENT_SHA" ;;
+          esac
+
+          if [ "$EVENT_NAME" = "workflow_run" ] && [ "$GATE_PASSED" != "true" ]; then
+            echo "should_tag=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          # Version as declared in the VERSION file at that commit.
+          VERSION=$(git show "$COMMIT:VERSION" 2>/dev/null | tr -d '[:space:]')
+
+          if [ -z "$VERSION" ]; then
+            echo "ERROR: Could not read VERSION at $COMMIT"
+            echo "should_tag=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$'; then
+            echo "ERROR: VERSION '$VERSION' is not a semantic version (e.g. 0.1.0)"
+            exit 1
+          fi
+
+          if [ -n "$EXPECTED_VSN" ] && [ "$EXPECTED_VSN" != "$VERSION" ]; then
+            echo "ERROR: Requested version $EXPECTED_VSN does not match VERSION $VERSION at $COMMIT"
+            exit 1
+          fi
+
+          echo "Found version $VERSION in VERSION at commit ${COMMIT:0:7}"
+
+          # A version is "bumped" when it has no tag yet. Once tagged, later runs are no-ops.
+          if git tag -l "$VERSION" | grep -q .; then
+            echo "Tag $VERSION already exists, skipping"
+            echo "version=$VERSION"  >> $GITHUB_OUTPUT
+            echo "commit=$COMMIT"    >> $GITHUB_OUTPUT
+            echo "should_tag=false"  >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          echo "Version $VERSION is not tagged yet, will create tag and release"
+          echo "version=$VERSION"  >> $GITHUB_OUTPUT
+          echo "commit=$COMMIT"    >> $GITHUB_OUTPUT
+          echo "should_tag=true"   >> $GITHUB_OUTPUT
+
+      - name: Summary
+        if: always()
+        env:
+          SHOULD_TAG: ${{ steps.resolve.outputs.should_tag }}
+          VERSION:    ${{ steps.resolve.outputs.version }}
+          COMMIT:     ${{ steps.resolve.outputs.commit }}
+          EVENT:      ${{ github.event_name }}
+          OUTCOME:    ${{ steps.resolve.outcome }}
+          GATE_PASSED: ${{ steps.gate.outputs.all_passed }}
+        run: |
+          {
+            echo "### Release Version Detection"
+            echo
+            echo "- **Trigger**: $EVENT"
+            echo "- **Version**: ${VERSION:-_not found_}"
+            echo "- **Commit**: ${COMMIT:-_unknown_}"
+            if [ "$OUTCOME" = "failure" ]; then
+              echo "- **Result**: failed (see the Resolve release version step)"
+            elif [ "$EVENT" = "workflow_run" ] && [ "$GATE_PASSED" != "true" ]; then
+              echo "- **Result**: a required workflow did not succeed for this commit, nothing to do"
+            elif [ "$SHOULD_TAG" = "true" ]; then
+              echo "- **Result**: new version, will build binaries, create tag ${VERSION} and release"
+            elif [ -n "$VERSION" ]; then
+              echo "- **Result**: tag ${VERSION} already exists, nothing to do"
+            else
+              echo "- **Result**: no version found, nothing to do"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-cli:
+    # Builds the exp CLI for every platform from the commit being released. Runs before
+    # tagging, so a failed build leaves no tag behind.
+    name: Build exp CLI (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ubuntu-latest
+    needs: [detect]
+    if: needs.detect.outputs.should_tag == 'true'
+    strategy:
+      matrix:
+        include:
+          - { goos: linux,  goarch: amd64 }
+          - { goos: linux,  goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.detect.outputs.commit }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build exp
+        env:
+          GOOS:   ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: |
+          OUT="exp-${{ needs.detect.outputs.version }}-${GOOS}-${GOARCH}"
+          go build -trimpath -ldflags "-s -w" -o "$OUT" ./cmd/exp
+          ls -lh "$OUT"
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: exp-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: exp-*
+          if-no-files-found: error
+
+  create-tag:
+    name: Create Tag
+    runs-on: ubuntu-latest
+    environment: release
+    needs: [detect, build-cli]
+    if: needs.detect.outputs.should_tag == 'true'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # Don't let checkout persist its own GITHUB_TOKEN credential helper; it would
+          # win over the RELEASE_PAT embedded in the push URL below.
+          persist-credentials: false
+
+      - name: Create and push tag ${{ needs.detect.outputs.version }}
+        env:
+          RELEASE_PAT: ${{ secrets.RELEASE_PAT }}
+        run: |
+          VERSION="${{ needs.detect.outputs.version }}"
+          COMMIT="${{ needs.detect.outputs.commit }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          REMOTE="https://x-access-token:${RELEASE_PAT}@github.com/${{ github.repository }}.git"
+
+          git tag "$VERSION" "$COMMIT"
+          git push "$REMOTE" "$VERSION"
+
+          {
+            echo "### :bookmark: Tag created"
+            echo
+            echo "- **Tag**: \`$VERSION\`"
+            echo "- **Commit**: \`${COMMIT:0:7}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  create-github-release:
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
+    environment: release
+    needs: [detect, build-cli, create-tag]
+    if: needs.detect.outputs.should_tag == 'true'
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.detect.outputs.commit }}
+          persist-credentials: false
+
+      - name: Download binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: exp-*
+          merge-multiple: true
+          path: downloads
+
+      - name: Prepare release files
+        run: |
+          mkdir -p release-artifacts
+          shopt -s nullglob
+          FILES=(downloads/exp-*)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "ERROR: no exp binaries were built for this release"
+            exit 1
+          fi
+          cp "${FILES[@]}" release-artifacts/
+          # SHA-256 digests of the release binaries
+          (cd release-artifacts && sha256sum exp-* > SHA256SUMS)
+          cat release-artifacts/SHA256SUMS
+
+      - name: Create GitHub Release ${{ needs.detect.outputs.version }}
+        id: release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.detect.outputs.version }}
+          generate_release_notes: true
+          files: release-artifacts/*
+          draft: false
+          prerelease: ${{ contains(needs.detect.outputs.version, '-') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Summary for release ${{ needs.detect.outputs.version }}
+        env:
+          VERSION:     ${{ needs.detect.outputs.version }}
+          COMMIT:      ${{ needs.detect.outputs.commit }}
+          RELEASE_URL: ${{ steps.release.outputs.url }}
+        run: |
+          {
+            echo "### :label: Created GitHub release \`$VERSION\`"
+            echo
+            echo "- **Commit**: \`${COMMIT:0:7}\`"
+            echo "- **Binaries**: $(ls release-artifacts | paste -sd ' ' -)"
+            if [ -n "$RELEASE_URL" ]; then
+              echo "- **URL**: $RELEASE_URL"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

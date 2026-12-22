@@ -1,7 +1,9 @@
 ![Expo - Kubernetes Experiment
 Controller](assets/expo-banner.jpg)
 
-[![build](https://github.com/saleyn/expo/actions/workflows/ci-k3d-tests.yaml/badge.svg?branch=main)](https://github.com/saleyn/expo/actions/workflows/ci-k3d-tests.yaml)
+[![lint](https://img.shields.io/github/actions/workflow/status/saleyn/expo/lint.yaml?branch=main&label=lint)](https://github.com/saleyn/expo/actions/workflows/lint.yaml)
+[![tests](https://img.shields.io/github/actions/workflow/status/saleyn/expo/test.yaml?branch=main&label=tests)](https://github.com/saleyn/expo/actions/workflows/test.yaml)
+[![build](https://img.shields.io/github/actions/workflow/status/saleyn/expo/ci-k3d-tests.yaml?branch=main&label=build)](https://github.com/saleyn/expo/actions/workflows/ci-k3d-tests.yaml)
 [![release](https://img.shields.io/github/v/release/saleyn/expo)](https://github.com/saleyn/expo/releases)
 [![coverage](https://codecov.io/gh/saleyn/expo/branch/main/graph/badge.svg)](https://codecov.io/gh/saleyn/expo)
 

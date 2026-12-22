@@ -60,6 +60,7 @@ type ExperimentReconciler struct {
 // +kubebuilder:rbac:groups=expo.aleynikov.org,resources=experiments/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=expo.aleynikov.org,resources=experiments/finalizers,verbs=update
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
 // +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete

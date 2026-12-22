@@ -62,8 +62,8 @@
 
 ## 9. Documentation and Examples
 
-- [ ] 9.1 Document status conditions in API reference (docs/api.md): what each condition means, possible values, and what to watch for. Verify: docs/api.md has section on status conditions with examples
-- [ ] 9.2 Create troubleshooting guide entries for common SpecValid failures (naming, cluster, baseline). Verify: docs/troubleshooting.md has 3+ entries with example errors and fixes
+- [x] 9.1 Document status conditions in API reference (docs/api.md): what each condition means, possible values, and what to watch for. Verify: docs/api.md has section on status conditions with examples
+- [x] 9.2 Create troubleshooting guide entries for common SpecValid failures (naming, cluster, baseline). Verify: docs/troubleshooting.md has 3+ entries with example errors and fixes
 - [ ] 9.3 Add example YAML files showing valid and invalid experiments for lint testing. Verify: examples/experiments/ contains valid, invalid-name, invalid-traffic, invalid-cluster examples
 - [ ] 9.4 Update deployment guide to document cluster list configuration for admission webhook. Verify: docs/deployment.md explains how to configure known clusters for webhook validation
 

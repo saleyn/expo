@@ -269,12 +269,19 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		traffic = exp.Spec.Traffic
 	}
 
+	// For traffic: none, no routing is needed, so TrafficRouted is immediately true
+	if traffic == experimentalv1.TrafficModeNone {
+		setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionTrue, "NoTrafficMode", "No traffic routing needed for none mode")
+		return nil
+	}
+
+	// For split and all modes, traffic routing is required
 	if traffic == experimentalv1.TrafficModeSplit && exp.Spec.Host != nil {
 		if conflict, conflictExp := r.checkCanaryConflict(ctx, exp); conflict {
 			log.Error(nil, "Canary conflict detected", "experiment", exp.Name, "host", *exp.Spec.Host, "conflictingExperiment", conflictExp)
 			exp.Status.Phase = experimentalv1.PhaseFailed
 			exp.Status.Message = fmt.Sprintf("Canary conflict: host %s already in use by experiment %s", *exp.Spec.Host, conflictExp)
-			setCondition(&exp.Status, "TrafficRouted", metav1.ConditionFalse, "ConflictError", fmt.Sprintf("Canary conflict with experiment %s on host %s", conflictExp, *exp.Spec.Host))
+			setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, "CanaryConflict", fmt.Sprintf("Host %s already in use by experiment %s", *exp.Spec.Host, conflictExp))
 			if err := r.Status().Update(ctx, exp); err != nil {
 				log.Error(err, "Failed to update Experiment status")
 			}
@@ -286,13 +293,13 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		log.Error(err, "Failed to reconcile traffic", "mode", traffic)
 		exp.Status.Phase = experimentalv1.PhaseFailed
 		exp.Status.Message = fmt.Sprintf("Failed to reconcile traffic: %v", err)
-		setCondition(&exp.Status, "TrafficRouted", metav1.ConditionFalse, "TrafficError", fmt.Sprintf("Failed to reconcile traffic: %v", err))
+		setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, "TrafficError", fmt.Sprintf("Failed to configure traffic routing: %v", err))
 		if err := r.Status().Update(ctx, exp); err != nil {
 			log.Error(err, "Failed to update Experiment status")
 		}
 		return err
 	}
-	setCondition(&exp.Status, "TrafficRouted", metav1.ConditionTrue, "TrafficReady", fmt.Sprintf("Traffic routing configured for mode: %s", traffic))
+	setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionTrue, "TrafficReady", fmt.Sprintf("Traffic routing configured for mode: %s", traffic))
 
 	return nil
 }

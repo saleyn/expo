@@ -137,7 +137,7 @@ lint lint-fmt lint-fix lint-config: export GOTOOLCHAIN = $(LINT_GOTOOLCHAIN)
 
 .PHONY: build
 build: manifests generate fmt vet ## Build manager binary.
-	go build -o bin/manager cmd/main.go
+	go build -o _build/manager cmd/main.go
 
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.
@@ -207,7 +207,7 @@ undeploy: kustomize ## Undeploy controller from the K8s cluster specified in ~/.
 ##@ Dependencies
 
 ## Location to install dependencies to
-LOCALBIN ?= $(shell pwd)/bin
+LOCALBIN ?= $(shell pwd)/_build
 $(LOCALBIN):
 	mkdir -p "$(LOCALBIN)"
 

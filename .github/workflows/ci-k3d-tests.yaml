@@ -103,12 +103,12 @@ jobs:
 
       - name: Build exp CLI
         run: |
-          cd cmd/exp && go build -o ../../exp . && cd ../..
+          cd cmd/exp && go build -o ../../_build/exp . && cd ../..
 
       - name: Validate example experiment files with exp lint
         run: |
-          ./exp lint examples/experiments/dual-mode-example.yaml
-          ./exp lint examples/experiments/dual-mode-warnings.yaml
+          ./_build/exp lint examples/experiments/dual-mode-example.yaml
+          ./_build/exp lint examples/experiments/dual-mode-warnings.yaml
 
       - name: Verify example YAML contains correct modes
         run: |
@@ -117,9 +117,9 @@ jobs:
 
       - name: Test exp lint mode validation
         run: |
-          ./exp lint examples/experiments/dual-mode-warnings.yaml | \
+          ./_build/exp lint examples/experiments/dual-mode-warnings.yaml | \
           grep -q "spec.ttl is ignored in synced mode" && echo "✓ exp lint detects TTL in synced mode"
-          ./exp lint examples/experiments/dual-mode-warnings.yaml | \
+          ./_build/exp lint examples/experiments/dual-mode-warnings.yaml | \
           grep -q "spec.trafficPercent is static in synced mode" && echo "✓ exp lint detects trafficPercent in synced mode"
 
   integration-tests:
@@ -341,7 +341,7 @@ jobs:
       - name: Cache golangci-lint and tool binaries
         uses: actions/cache@v4
         with:
-          path: bin
+          path: _build
           key: bin-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', '.custom-gcl.yml', 'Makefile') }}
 
       - name: Run go vet

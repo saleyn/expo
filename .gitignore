@@ -4,9 +4,8 @@
 *.dll
 *.so
 *.dylib
-bin/*
-main
-kubebuilder
+bin/
+_build/
 Dockerfile.cross
 
 # Test binary, built with `go test -c`

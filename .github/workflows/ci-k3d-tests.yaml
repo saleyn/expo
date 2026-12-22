@@ -48,10 +48,11 @@ jobs:
       - name: Run unit tests
         run: make test-unit
 
-      - name: Upload test coverage
-        uses: codecov/codecov-action@v3
+      - name: Upload coverage reports to Codecov
+        uses: codecov/codecov-action@v5
         if: always()
         with:
+          token: ${{ secrets.CODECOV_TOKEN }}
           files: ./_build/coverage.out
           flags: unittests
 

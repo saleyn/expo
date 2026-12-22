@@ -1,6 +1,10 @@
 ![Expo - Kubernetes Experiment
 Controller](assets/expo-banner.jpg)
 
+[![build](https://github.com/saleyn/expo/actions/workflows/ci-k3d-tests.yaml/badge.svg?branch=main)](https://github.com/saleyn/expo/actions/workflows/ci-k3d-tests.yaml)
+[![release](https://img.shields.io/github/v/release/saleyn/expo)](https://github.com/saleyn/expo/releases)
+[![coverage](https://codecov.io/gh/saleyn/expo/branch/main/graph/badge.svg)](https://codecov.io/gh/saleyn/expo)
+
 **Expo** is a Kubernetes controller that enables teams to safely test risky
 feature branches in production by running experimental code alongside production
 workloads with controlled traffic exposure.

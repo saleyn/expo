@@ -46,9 +46,9 @@
 
 ## 7. Status Conditions: Ready
 
-- [ ] 7.1 Add Ready condition as aggregate of all prerequisites. Verify: `kubectl describe experiment` shows Ready condition
-- [ ] 7.2 Set Ready=true only when: SpecValid=true AND ResourcesCreated=true AND TrafficRouted=true AND pod replicas running. Verify: Create valid experiment, check Ready progresses to true as prerequisites are met
-- [ ] 7.3 Set Ready=false when any prerequisite fails (spec invalid, creation fails, traffic conflict, etc.). Verify: Create valid experiment, then patch to invalid state, check Ready→false immediately
+- [x] 7.1 Add Ready condition as aggregate of all prerequisites. Verify: `kubectl describe experiment` shows Ready condition
+- [x] 7.2 Set Ready=true only when: SpecValid=true AND ResourcesCreated=true AND TrafficRouted=true AND pod replicas running. Verify: Create valid experiment, check Ready progresses to true as prerequisites are met
+- [x] 7.3 Set Ready=false when any prerequisite fails (spec invalid, creation fails, traffic conflict, etc.). Verify: Create valid experiment, then patch to invalid state, check Ready→false immediately
 - [ ] 7.4 Add integration test for Ready condition state machine. Verify: `go test ./test/integration/... -run Ready` passes
 
 ## 8. CLI Tool Enhancement (exp lint)

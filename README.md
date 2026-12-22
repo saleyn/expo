@@ -25,7 +25,7 @@ exposure, lifecycle and cleanup live in one declarative object, instead of in ad
 hoc commands and forgotten resources.
 
 Read the
-[article](https://aleynikov.org/blog/2026-12-19-experimentation-pods.md) "How to
+[article](https://aleynikov.org/2026/12/19/experimentation-pods) "How to
 Test Risky Feature Branches in Production Without Breaking Everything," Expo
 makes the experimentation-pod pattern a native Kubernetes capability.
 

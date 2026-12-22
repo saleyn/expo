@@ -32,7 +32,7 @@ func ptr[T any](v T) *T { return &v }
 
 func validExperiment() *experimentalv1.Experiment {
 	return &experimentalv1.Experiment{
-		ObjectMeta: metav1.ObjectMeta{Name: "ok"},
+		ObjectMeta: metav1.ObjectMeta{Name: "experiment-dyn-valid-test"},
 		Spec: experimentalv1.ExperimentSpec{
 			Branch:       "feature/checkout-v2",
 			WorkloadType: experimentalv1.WorkloadTypeDeployment,
@@ -123,6 +123,30 @@ func TestValidateExperiment(t *testing.T) {
 			name:    "bad api version",
 			mutate:  func(e *experimentalv1.Experiment) { e.APIVersion = "wrong/v2" },
 			wantErr: "apiVersion must be",
+		},
+		{
+			name:    "naming convention violation",
+			mutate:  func(e *experimentalv1.Experiment) { e.Name = "my-experiment" },
+			wantErr: "must follow convention: experiment-dyn-*",
+		},
+		{
+			name:    "naming convention valid",
+			mutate:  func(e *experimentalv1.Experiment) { e.Name = "experiment-dyn-checkout" },
+			wantErr: "",
+		},
+		{
+			name: "baseline selector with invalid label key",
+			mutate: func(e *experimentalv1.Experiment) {
+				e.Spec.BaselineSelector = map[string]string{"InvalidKey": "value"}
+			},
+			wantErr: "doesn't match Kubernetes label conventions",
+		},
+		{
+			name: "baseline selector with valid label key",
+			mutate: func(e *experimentalv1.Experiment) {
+				e.Spec.BaselineSelector = map[string]string{"app": "my-app"}
+			},
+			wantErr: "",
 		},
 	}
 

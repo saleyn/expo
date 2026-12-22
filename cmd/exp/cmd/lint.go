@@ -402,6 +402,13 @@ func validateExperiment(exp *experimentalv1.Experiment) []string {
 		issues = append(issues, "metadata.name is required")
 	}
 
+	// For dynamic mode (or unspecified), validate naming convention (experiment-dyn-*)
+	if mode != "synced" {
+		if !strings.HasPrefix(exp.Name, "experiment-dyn-") {
+			issues = append(issues, fmt.Sprintf("spec.name must follow convention: experiment-dyn-* (e.g., experiment-dyn-checkout-v2), got: %s", exp.Name))
+		}
+	}
+
 	// spec.branch: required, MinLength=1.
 	if exp.Spec.Branch == "" {
 		issues = append(issues, "spec.branch is required")
@@ -458,7 +465,33 @@ func validateExperiment(exp *experimentalv1.Experiment) []string {
 		}
 	}
 
+	// spec.baselineSelector validation: warn if selector appears suspicious
+	if exp.Spec.BaselineSelector != nil && len(exp.Spec.BaselineSelector) > 0 {
+		// Check for common suspicious patterns
+		for key := range exp.Spec.BaselineSelector {
+			// Warn if key doesn't follow Kubernetes label conventions
+			if !isValidLabelKey(key) {
+				issues = append(issues, fmt.Sprintf("warning: spec.baselineSelector key %q doesn't match Kubernetes label conventions (should be lowercase alphanumeric with hyphens)", key))
+			}
+		}
+	}
+
 	return issues
+}
+
+// isValidLabelKey checks if a string is a valid Kubernetes label key
+// Valid keys must be alphanumeric (lowercase) with optional hyphens and dots
+func isValidLabelKey(s string) bool {
+	if len(s) == 0 || len(s) > 63 {
+		return false
+	}
+	for _, ch := range s {
+		if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '.') {
+			return false
+		}
+	}
+	// Must start and end with alphanumeric
+	return (s[0] >= 'a' && s[0] <= 'z') || (s[0] >= '0' && s[0] <= '9')
 }
 
 // validateTTLFormat mirrors the controller's duration parsing: it accepts the

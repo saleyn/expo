@@ -1,0 +1,15 @@
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-invalid-traffic
+  namespace: production
+spec:
+  branch: feature/checkout-v2
+  workloadType: Deployment
+  replicas: 2
+  # ERROR: Invalid traffic mode
+  # Valid modes are: "none", "split", "all"
+  # This will fail validation with error:
+  # "Invalid traffic mode 'canary': must be 'none', 'split', or 'all'"
+  traffic: canary
+  ttl: "7d"

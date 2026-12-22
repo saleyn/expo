@@ -1,0 +1,17 @@
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-invalid-cluster
+  namespace: production
+spec:
+  branch: feature/checkout-v2
+  workloadType: Deployment
+  replicas: 2
+  traffic: none
+  # ERROR: Invalid cluster targeting
+  # If the controller has a configured cluster list, targeting unknown clusters will fail
+  # This will fail validation with error:
+  # "Invalid cluster name 'nonexistent-cluster'. Valid clusters: staging-eu, staging-us, production"
+  targetClusters:
+    - nonexistent-cluster
+  ttl: "7d"

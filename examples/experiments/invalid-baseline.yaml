@@ -1,0 +1,17 @@
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-invalid-baseline
+  namespace: production
+spec:
+  branch: feature/checkout-v2
+  workloadType: Deployment
+  replicas: 2
+  traffic: none
+  # ERROR: Baseline selector that won't match any production pods
+  # The controller validates that at least one pod matches the selector during reconciliation
+  # This will fail validation with error:
+  # "Baseline selector validation failed: no pods found matching baseline selector: map[app:nonexistent]"
+  baselineSelector:
+    app: nonexistent
+  ttl: "7d"

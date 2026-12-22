@@ -1,0 +1,85 @@
+# Valid Experiment - Shows proper naming convention and configuration
+#
+# This example demonstrates:
+# - Correct naming convention: experiment-dyn-*
+# - Valid traffic mode: "none"
+# - Valid workload type: Deployment
+# - All SpecValid checks will pass
+#
+# Expected result:
+# - SpecValid condition: True
+# - ResourcesCreated condition: False (initially), True (after pods created)
+# - TrafficRouted condition: True (no routing needed for "none" mode)
+# - Ready condition: True (after all prerequisites met)
+#
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-checkout-v2
+  namespace: production
+spec:
+  branch: feature/checkout-v2
+  workloadType: Deployment
+  replicas: 2
+  image: ghcr.io/mycompany/api:feature-checkout-v2
+  traffic: none
+  ttl: "7d"
+  config:
+    LOG_LEVEL: debug
+    FEATURE_FLAG_CHECKOUT_V2: "true"
+  enabled: true
+---
+# Valid Canary Experiment with traffic splitting
+#
+# This example demonstrates:
+# - Correct naming convention: experiment-dyn-*
+# - Valid traffic mode: "split" (requires host)
+# - Valid host field for Ingress routing
+# - Valid traffic percentage
+#
+# Expected result:
+# - SpecValid condition: True
+# - TrafficRouted condition: True (Ingress created for split mode)
+# - Ready condition: True (after all prerequisites met)
+#
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-payment-retry
+  namespace: production
+spec:
+  branch: feature/payment-retry
+  workloadType: Deployment
+  replicas: 2
+  traffic: split
+  trafficPercent: 10
+  host: api.staging.example.com
+  ttl: "24h"
+  config:
+    PAYMENT_RETRY_ENABLED: "true"
+    LOG_LEVEL: info
+---
+# Valid Experiment with baseline selector
+#
+# This example demonstrates:
+# - Correct naming convention: experiment-dyn-*
+# - BaselineSelector matches existing production pods
+# - Configuration will be copied from matched pods
+#
+# Expected result:
+# - SpecValid condition: True (selector matches at least one pod)
+# - ResourcesCreated condition: True (pods created with copied template)
+#
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-database-migration
+  namespace: production
+spec:
+  branch: feature/db-migration
+  workloadType: StatefulSet
+  replicas: 2
+  baselineSelector:
+    app: database      # Must match labels on existing production pods
+  traffic: none
+  ttl: "2h"

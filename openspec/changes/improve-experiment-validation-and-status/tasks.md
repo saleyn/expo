@@ -20,7 +20,7 @@
 - [x] 3.1 Add ControllerActive condition to Experiment status struct. Verify: `kubectl describe experiment` shows ControllerActive condition
 - [x] 3.2 Implement logic to set ControllerActive=true during every reconciliation. Verify: Create experiment, check ControllerActive is true within 60 seconds
 - [x] 3.3 Implement logic to track ControllerActive staleness: timestamp updates on every reconciliation. Verify: Stop controller, check that ControllerActive condition doesn't update for >60 seconds
-- [ ] 3.4 Add integration test: verify ControllerActive reflects controller presence. Verify: `go test ./test/integration/... -run ControllerActive` passes
+- [x] 3.4 Add integration test: verify ControllerActive reflects controller presence. Verify: `go test ./test/integration/... -run ControllerActive` passes
 
 ## 4. Status Conditions: SpecValid
 
@@ -34,7 +34,7 @@
 - [x] 5.1 Add ResourcesCreated condition to Experiment status struct. Verify: `kubectl describe experiment` shows ResourcesCreated condition
 - [x] 5.2 Set ResourcesCreated=false with message "Waiting for Deployment creation" when workload creation is pending. Verify: Create experiment, check ResourcesCreated is false initially, then true after Deployment appears
 - [x] 5.3 Set ResourcesCreated=false with specific error messages when creation fails (quota exceeded, image pull error, etc.). Verify: Create experiment that hits quota limit, check ResourcesCreated=false with quota error message
-- [ ] 5.4 Add integration test for ResourcesCreated condition lifecycle. Verify: `go test ./test/integration/... -run ResourcesCreated` passes
+- [x] 5.4 Add integration test for ResourcesCreated condition lifecycle. Verify: `go test ./test/integration/... -run ResourcesCreated` passes
 
 ## 6. Status Conditions: TrafficRouted
 
@@ -42,14 +42,14 @@
 - [x] 6.2 For `traffic: none` experiments, always set TrafficRouted=true (no routing needed). Verify: Create `traffic: none` experiment, check TrafficRouted=true immediately
 - [x] 6.3 For `traffic: split` and `traffic: all`, track Service and Ingress creation: TrafficRouted=false while pending, true when created. Verify: Create split-mode experiment, check TrafficRouted progresses from false→true
 - [x] 6.4 Implement canary conflict detection: set TrafficRouted=false with conflict message if another split experiment exists on same host. Verify: Create two split experiments on same host, second one has TrafficRouted=false with conflict message
-- [ ] 6.5 Add integration test for TrafficRouted condition in all traffic modes. Verify: `go test ./test/integration/... -run TrafficRouted` passes
+- [x] 6.5 Add integration test for TrafficRouted condition in all traffic modes. Verify: `go test ./test/integration/... -run TrafficRouted` passes
 
 ## 7. Status Conditions: Ready
 
 - [x] 7.1 Add Ready condition as aggregate of all prerequisites. Verify: `kubectl describe experiment` shows Ready condition
 - [x] 7.2 Set Ready=true only when: SpecValid=true AND ResourcesCreated=true AND TrafficRouted=true AND pod replicas running. Verify: Create valid experiment, check Ready progresses to true as prerequisites are met
 - [x] 7.3 Set Ready=false when any prerequisite fails (spec invalid, creation fails, traffic conflict, etc.). Verify: Create valid experiment, then patch to invalid state, check Ready→false immediately
-- [ ] 7.4 Add integration test for Ready condition state machine. Verify: `go test ./test/integration/... -run Ready` passes
+- [x] 7.4 Add integration test for Ready condition state machine. Verify: `go test ./test/integration/... -run Ready` passes
 
 ## 8. CLI Tool Enhancement (exp lint)
 
@@ -74,7 +74,7 @@
 - [x] 10.3 Write e2e test: create experiment with invalid cluster, verify SpecValid=false. Verify: `go test ./test/e2e/... -run Validation/Cluster` passes
 - [x] 10.4 Write e2e test: attempt to create two split-mode experiments on same host, verify second is rejected with traffic conflict message. Verify: `go test ./test/e2e/... -run Validation/CanaryConflict` passes
 - [x] 10.5 Write e2e test: create experiment without baseline pods, verify SpecValid=false. Verify: `go test ./test/e2e/... -run Validation/Baseline` passes
-- [ ] 10.6 Run full test suite and verify all tests pass. Verify: `make test` returns 0 exit code with all tests passing
+- [x] 10.6 Run full test suite and verify all tests pass. Verify: `make test` returns 0 exit code with all tests passing
 
 ## Workflow follow-up
 

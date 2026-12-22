@@ -55,12 +55,123 @@ The `Experiment` custom resource allows teams to run experimental/feature branch
 
 - **podsReady** (string): Human-readable pod readiness (e.g., `2/2`)
 - **trafficServing** (string): Actual traffic percentage being served (e.g., `10%`)
-- **conditions** ([]Condition): Detailed status conditions
-  - `Reconciling`: Reconciliation in progress
-  - `ConfigValid`: ConfigMap validation passed
-  - `TrafficRouted`: Traffic routing configured
+- **conditions** ([]Condition): Detailed status conditions (see Status Conditions section below)
 - **message** (string): Human-readable error or status message
 - **observedGeneration** (integer): Reflects the generation of the most recently observed Experiment
+
+## Status Conditions
+
+Conditions provide detailed diagnostic information about experiment state and health. Each condition has:
+- **Type**: The condition name
+- **Status**: `True`, `False`, or `Unknown`
+- **Reason**: Machine-readable reason for the condition
+- **Message**: Human-readable explanation
+- **LastTransitionTime**: When the condition last changed
+
+### ControllerActive
+
+Indicates whether the experiment controller is actively reconciling this experiment.
+
+| Field | Value |
+|-------|-------|
+| **True** | Controller is actively reconciling the experiment |
+| **False** | Controller has not reconciled recently (possible outage) |
+| **Watch For** | If ControllerActive=false for >5 minutes, the controller may be down |
+
+### SpecValid
+
+Indicates whether the experiment specification is valid and passes all validation rules.
+
+| Field | Value |
+|-------|-------|
+| **True** | Experiment name, cluster targeting, baseline selector, and traffic configuration are all valid |
+| **False** | One or more validation checks failed |
+| **Reason** | One of: `Valid`, `NamingConventionError`, `ClusterTargetingError`, `BaselineSelectorError`, `TrafficModeError` |
+| **Watch For** | SpecValid=false with reason `BaselineSelectorError` means no pods match the selector; ` ClusterTargetingError` means experiment targets different cluster |
+
+### ResourcesCreated
+
+Indicates whether the Kubernetes resources (ConfigMap, Deployment/StatefulSet) have been successfully created.
+
+| Field | Value |
+|-------|-------|
+| **False (pending)** | Resources being created; no pods running yet |
+| **False (error)** | Resource creation failed (e.g., image not found, quota exceeded) |
+| **True** | All required resources created and ready |
+| **Reason** | One of: `CreatingResources`, `ConfigError`, `WorkloadError`, `DeploymentReady` |
+| **Watch For** | Stuck at ResourcesCreated=false with reason `WorkloadError` → check image exists and is pullable |
+
+### TrafficRouted
+
+Indicates whether traffic routing is properly configured according to the experiment's traffic mode.
+
+| Field | Value |
+|-------|-------|
+| **True (none mode)** | No routing needed; condition satisfied immediately |
+| **True (split/all)** | Service and Ingress created; traffic is routed |
+| **False (pending)** | Waiting for routing configuration to complete |
+| **False (error)** | Traffic routing failed or conflicts detected |
+| **Reason** | One of: `NoTrafficMode`, `CanaryConflict`, `TrafficError`, `TrafficReady` |
+| **Watch For** | TrafficRouted=false with reason `CanaryConflict` → another experiment is using the same host |
+
+### Ready
+
+Aggregate condition indicating the experiment is fully ready and running.
+
+| Field | Value |
+|-------|-------|
+| **True** | SpecValid=true AND ResourcesCreated=true AND TrafficRouted=true |
+| **False** | One or more prerequisites not met |
+| **Reason** | Either `Ready` (all prerequisites met) or `PrerequisitesPending` (waiting for prerequisites) |
+| **Watch For** | Ready=false with PrerequisitesPending → experiment is still starting up; check individual conditions for specific issues |
+
+### Status Condition Examples
+
+**Healthy, fully ready:**
+```
+Name                 Ready
+Type                 Ready
+Status               True
+Reason               Ready
+Message              Experiment is ready and running
+LastTransitionTime   2026-12-21T12:34:56Z
+
+Name                 SpecValid
+Status               True
+Reason               Valid
+Message              Experiment specification is valid
+
+Name                 ResourcesCreated
+Status               True
+Reason               DeploymentReady
+Message              Workload deployment created and ready
+
+Name                 TrafficRouted
+Status               True
+Reason               TrafficReady
+Message              Traffic routing configured for mode: split
+```
+
+**Problem: Invalid baseline selector:**
+```
+Name                 Ready
+Status               False
+Reason               PrerequisitesPending
+Message              Waiting for all prerequisites...
+
+Name                 SpecValid
+Status               False
+Reason               BaselineSelectorError
+Message              no pods found matching baseline selector: map[app:nonexistent]
+```
+
+**Problem: Canary conflict:**
+```
+Name                 TrafficRouted
+Status               False
+Reason               CanaryConflict
+Message              Host api.example.com already in use by experiment feature-checkout-v1
+```
 
 ## Examples
 

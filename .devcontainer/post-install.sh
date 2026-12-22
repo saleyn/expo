@@ -47,21 +47,11 @@ echo "------------------------------------"
 echo "Installing development tools..."
 echo "------------------------------------"
 
-# Install kind
-if ! command -v kind &> /dev/null; then
-  echo "Installing kind..."
-  curl -Lo /usr/local/bin/kind "https://kind.sigs.k8s.io/dl/latest/kind-linux-${ARCH}"
-  chmod +x /usr/local/bin/kind
-  echo "kind installed successfully"
-fi
-
-# Generate kind bash completion
-if command -v kind &> /dev/null; then
-  if kind completion bash > "${BASH_COMPLETIONS_DIR}/kind" 2>/dev/null; then
-    echo "kind completion installed"
-  else
-    echo "WARNING: Failed to generate kind completion"
-  fi
+# Install k3d (the e2e tests run on k3d clusters; same installer as CI)
+if ! command -v k3d &> /dev/null; then
+  echo "Installing k3d..."
+  curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+  echo "k3d installed successfully"
 fi
 
 # Install kubebuilder
@@ -126,20 +116,11 @@ for i in {1..30}; do
   sleep 1
 done
 
-# Create kind network (ignore if already exists)
-if ! docker network inspect kind >/dev/null 2>&1; then
-  if docker network create kind >/dev/null 2>&1; then
-    echo "Created kind network"
-  else
-    echo "WARNING: Failed to create kind network (may already exist)"
-  fi
-fi
-
 echo ""
 echo "------------------------------------"
 echo "Verifying installations..."
 echo "------------------------------------"
-kind version
+k3d version
 kubebuilder version
 kubectl version --client
 docker --version

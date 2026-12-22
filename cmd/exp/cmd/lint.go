@@ -17,13 +17,14 @@ limitations under the License.
 package cmd
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,8 +35,19 @@ import (
 	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
 
-// expectedAPIVersion is the apiVersion Experiment manifests must declare
-const expectedAPIVersion = "expo.aleynikov.org/v1"
+const (
+	// expectedAPIVersion is the apiVersion Experiment manifests must declare
+	expectedAPIVersion = "expo.aleynikov.org/v1"
+
+	modeSynced  = "synced"
+	modeDynamic = "dynamic"
+
+	// defaultWorkloadType is used when a Helm experiment does not set workloadType
+	defaultWorkloadType = "Deployment"
+
+	// warningPrefix marks a lint message that is reported but does not fail the lint
+	warningPrefix = "warning: "
+)
 
 // NewLintCmd creates the lint command
 func NewLintCmd() *cobra.Command {
@@ -94,24 +106,44 @@ func runLint(cmd *cobra.Command, args []string) error {
 		}
 		totalDocs += docs
 
-		if len(issues) == 0 {
-			fmt.Fprintf(cmd.OutOrStdout(), "✓ %s (%d experiment(s)) - OK\n", path, docs)
-			continue
+		errs := errorIssues(issues)
+		if len(errs) == 0 {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✓ %s (%d experiment(s)) - OK\n", path, docs)
+		} else {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✗ %s\n", path)
 		}
-
-		fmt.Fprintf(cmd.OutOrStdout(), "✗ %s\n", path)
 		for _, issue := range issues {
-			fmt.Fprintf(cmd.OutOrStdout(), "    %s\n", issue)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "    %s\n", issue)
 		}
-		totalIssues += len(issues)
+		totalIssues += len(errs)
 	}
 
 	if totalIssues > 0 {
 		return fmt.Errorf("lint failed: %d issue(s) in %d experiment(s)", totalIssues, totalDocs)
 	}
 
-	fmt.Fprintf(cmd.OutOrStdout(), "\n✓ Validation passed - %d experiment(s) are valid\n", totalDocs)
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\n✓ Validation passed - %d experiment(s) are valid\n", totalDocs)
 	return nil
+}
+
+// formatIssue prefixes a message with the experiment label. A warning keeps
+// its warning prefix in front, so it stays identifiable after labelling.
+func formatIssue(label, msg string) string {
+	if rest, ok := strings.CutPrefix(msg, warningPrefix); ok {
+		return warningPrefix + label + ": " + rest
+	}
+	return label + ": " + msg
+}
+
+// errorIssues returns the issues that fail the lint. Warnings are excluded.
+func errorIssues(issues []string) []string {
+	var errs []string
+	for _, issue := range issues {
+		if !strings.HasPrefix(issue, warningPrefix) {
+			errs = append(errs, issue)
+		}
+	}
+	return errs
 }
 
 // resolveLintPaths expands the given arguments into a list of files to lint.
@@ -171,7 +203,7 @@ func collectYAMLFiles(dir string, recursive bool) ([]string, error) {
 		return nil, err
 	}
 
-	sort.Strings(files)
+	slices.Sort(files)
 	return files, nil
 }
 
@@ -192,7 +224,7 @@ func lintFile(path string) ([]string, int, error) {
 		if err != nil {
 			return nil, 0, err
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		reader = f
 	}
 
@@ -204,7 +236,7 @@ func lintFile(path string) ([]string, int, error) {
 
 	for {
 		// Read raw JSON value to handle both maps and arrays
-		var rawValue interface{}
+		var rawValue any
 		if err := decoder.Decode(&rawValue); err != nil {
 			if errors.Is(err, io.EOF) {
 				break
@@ -214,18 +246,18 @@ func lintFile(path string) ([]string, int, error) {
 
 		// Handle different input types
 		switch v := rawValue.(type) {
-		case map[string]interface{}:
+		case map[string]any:
 			// Check for globals section
-			if globals, ok := v["globals"].(map[string]interface{}); ok {
+			if globals, ok := v["globals"].(map[string]any); ok {
 				if mode, ok := globals["mode"].(string); ok {
 					globalMode = mode
 				}
 			}
 
 			// Check for experiments array within the map
-			if expsRaw, ok := v["experiments"].([]interface{}); ok {
+			if expsRaw, ok := v["experiments"].([]any); ok {
 				for _, expRaw := range expsRaw {
-					if expMap, ok := expRaw.(map[string]interface{}); ok {
+					if expMap, ok := expRaw.(map[string]any); ok {
 						docs++
 						exp := mapToExperiment(expMap, globalMode)
 						label := exp.Name
@@ -233,7 +265,7 @@ func lintFile(path string) ([]string, int, error) {
 							label = fmt.Sprintf("experiment %d", docs)
 						}
 						for _, msg := range validateExperiment(&exp) {
-							issues = append(issues, fmt.Sprintf("%s: %s", label, msg))
+							issues = append(issues, formatIssue(label, msg))
 						}
 					}
 				}
@@ -241,21 +273,23 @@ func lintFile(path string) ([]string, int, error) {
 				// Treat as native Experiment CR
 				docs++
 				var exp experimentalv1.Experiment
-				if err := decodeMap(&exp, v); err == nil && exp.Spec.Branch != "" {
-					label := exp.Name
-					if label == "" {
-						label = fmt.Sprintf("experiment %d", docs)
-					}
-					for _, msg := range validateExperiment(&exp) {
-						issues = append(issues, fmt.Sprintf("%s: %s", label, msg))
-					}
+				if err := decodeMap(&exp, v); err != nil {
+					issues = append(issues, fmt.Sprintf("experiment %d: failed to decode: %v", docs, err))
+					continue
+				}
+				label := exp.Name
+				if label == "" {
+					label = fmt.Sprintf("experiment %d", docs)
+				}
+				for _, msg := range validateExperiment(&exp) {
+					issues = append(issues, formatIssue(label, msg))
 				}
 			}
 
-		case []interface{}:
+		case []any:
 			// Direct array of experiments
 			for _, expRaw := range v {
-				if expMap, ok := expRaw.(map[string]interface{}); ok {
+				if expMap, ok := expRaw.(map[string]any); ok {
 					docs++
 					exp := mapToExperiment(expMap, globalMode)
 					label := exp.Name
@@ -263,7 +297,7 @@ func lintFile(path string) ([]string, int, error) {
 						label = fmt.Sprintf("experiment %d", docs)
 					}
 					for _, msg := range validateExperiment(&exp) {
-						issues = append(issues, fmt.Sprintf("%s: %s", label, msg))
+						issues = append(issues, formatIssue(label, msg))
 					}
 				}
 			}
@@ -276,7 +310,7 @@ func lintFile(path string) ([]string, int, error) {
 // mapToExperiment converts a Helm values experiment map to an Experiment struct,
 // merging experiment-specific values with global defaults.
 // Defaults are applied for: workloadType, traffic, trafficPercent, replicas, mode.
-func mapToExperiment(m map[string]interface{}, globalMode string) experimentalv1.Experiment {
+func mapToExperiment(m map[string]any, globalMode string) experimentalv1.Experiment {
 	exp := experimentalv1.Experiment{}
 
 	if name, ok := m["name"].(string); ok {
@@ -292,7 +326,7 @@ func mapToExperiment(m map[string]interface{}, globalMode string) experimentalv1
 		mode = modeVal
 	}
 	if mode == "" {
-		mode = "synced"
+		mode = modeSynced
 	}
 	if exp.Labels == nil {
 		exp.Labels = make(map[string]string)
@@ -300,7 +334,7 @@ func mapToExperiment(m map[string]interface{}, globalMode string) experimentalv1
 	exp.Labels["_mode"] = mode
 
 	// Apply workloadType: experiment override > global default > "Deployment"
-	wt := "Deployment"
+	wt := defaultWorkloadType
 	if wtVal, ok := m["workloadType"].(string); ok {
 		wt = wtVal
 	}
@@ -337,19 +371,15 @@ func mapToExperiment(m map[string]interface{}, globalMode string) experimentalv1
 	return exp
 }
 
-// decodeMap best-effort decodes a generic map into an Experiment struct.
-func decodeMap(exp *experimentalv1.Experiment, m map[string]interface{}) error {
-	if name, ok := m["name"].(string); ok {
-		exp.Name = name
+// decodeMap decodes a native Experiment CR map into an Experiment. It goes
+// through JSON so every field is mapped by the CRD's own json names (metadata,
+// apiVersion, kind, spec), not a hand-maintained subset.
+func decodeMap(exp *experimentalv1.Experiment, m map[string]any) error {
+	data, err := json.Marshal(m)
+	if err != nil {
+		return err
 	}
-	if kind, ok := m["kind"].(string); ok {
-		exp.Kind = kind
-	}
-	if apiVersion, ok := m["apiVersion"].(string); ok {
-		exp.APIVersion = apiVersion
-	}
-	// Add more field mapping as needed
-	return nil
+	return json.Unmarshal(data, exp)
 }
 
 // validateExperiment applies the CRD's field constraints and the controller's
@@ -358,44 +388,68 @@ func decodeMap(exp *experimentalv1.Experiment, m map[string]interface{}) error {
 //
 // It also handles Helm values format (with mode field) in addition to native Experiment CRs.
 func validateExperiment(exp *experimentalv1.Experiment) []string {
-	var issues []string
+	mode := experimentMode(exp)
 
-	// Check for mode field (Helm values format). Store it for mode-specific validation.
+	issues := validateTypeMeta(exp)
+	issues = append(issues, validateModeRules(exp, mode)...)
+	issues = append(issues, validateRequiredFields(exp, mode)...)
+	issues = append(issues, validateSpecValues(exp)...)
+	return issues
+}
+
+// experimentMode returns the mode passed in by the parser through the "_mode"
+// label marker, which is removed from the labels. It defaults to dynamic.
+func experimentMode(exp *experimentalv1.Experiment) string {
 	var mode string // "synced", "dynamic", or "" (not specified)
 	if exp.Labels != nil {
-		// Mode is passed via a label marker during parsing; extract it.
 		if m, ok := exp.Labels["_mode"]; ok {
 			mode = m
 			delete(exp.Labels, "_mode") // Clean up marker
 		}
 	}
 	if mode == "" {
-		mode = "dynamic" // Default for Experiment CRs (native K8s resources are always dynamic)
+		mode = modeDynamic // Default for Experiment CRs (native K8s resources are always dynamic)
 	}
+	return mode
+}
 
-	// apiVersion / kind, when the manifest declares them.
+// validateTypeMeta checks apiVersion and kind when the manifest declares them.
+func validateTypeMeta(exp *experimentalv1.Experiment) []string {
+	var issues []string
 	if exp.Kind != "" && exp.Kind != "Experiment" {
 		issues = append(issues, fmt.Sprintf("kind must be \"Experiment\", got %q", exp.Kind))
 	}
 	if exp.APIVersion != "" && exp.APIVersion != expectedAPIVersion {
 		issues = append(issues, fmt.Sprintf("apiVersion must be %q, got %q", expectedAPIVersion, exp.APIVersion))
 	}
+	return issues
+}
 
-	// Validate mode field (from Helm values).
-	if mode != "" && mode != "synced" && mode != "dynamic" {
+// validateModeRules checks the mode value and warns about fields that do not
+// apply in that mode.
+func validateModeRules(exp *experimentalv1.Experiment, mode string) []string {
+	var issues []string
+	if mode != "" && mode != modeSynced && mode != modeDynamic {
 		issues = append(issues, fmt.Sprintf("spec.mode must be synced or dynamic, got %q", mode))
 	}
 
-	// Mode-specific validation: warn about dynamic-only fields in synced mode
-	if mode == "synced" {
+	if mode == modeSynced {
 		if exp.Spec.TTL != nil {
-			issues = append(issues, fmt.Sprintf("spec.ttl is ignored in synced mode (Git owns expiry, not Expo)"))
+			issues = append(issues, warningPrefix+"spec.ttl is ignored in synced mode (Git owns expiry, not Expo)")
 		}
 		// Warn if trafficPercent is set to a non-default value (indicates intent for dynamic control)
 		if exp.Spec.TrafficPercent != nil && *exp.Spec.TrafficPercent != 10 {
-			issues = append(issues, fmt.Sprintf("spec.trafficPercent is static in synced mode; to adjust traffic dial live, use mode: dynamic"))
+			issues = append(issues,
+				warningPrefix+"spec.trafficPercent is static in synced mode; to adjust traffic dial live, use mode: dynamic")
 		}
 	}
+	return issues
+}
+
+// validateRequiredFields checks metadata.name, the naming convention, and the
+// required spec fields.
+func validateRequiredFields(exp *experimentalv1.Experiment, mode string) []string {
+	var issues []string
 
 	// metadata.name is required by Kubernetes.
 	if exp.Name == "" {
@@ -403,10 +457,10 @@ func validateExperiment(exp *experimentalv1.Experiment) []string {
 	}
 
 	// For dynamic mode (or unspecified), validate naming convention (experiment-dyn-*)
-	if mode != "synced" {
-		if !strings.HasPrefix(exp.Name, "experiment-dyn-") {
-			issues = append(issues, fmt.Sprintf("spec.name must follow convention: experiment-dyn-* (e.g., experiment-dyn-checkout-v2), got: %s", exp.Name))
-		}
+	if mode != modeSynced && !strings.HasPrefix(exp.Name, "experiment-dyn-") {
+		issues = append(issues, fmt.Sprintf(
+			"spec.name must follow convention: experiment-dyn-* (e.g., experiment-dyn-checkout-v2), got: %s",
+			exp.Name))
 	}
 
 	// spec.branch: required, MinLength=1.
@@ -420,8 +474,16 @@ func validateExperiment(exp *experimentalv1.Experiment) []string {
 		issues = append(issues, "spec.workloadType is required (must be Deployment or StatefulSet)")
 	case experimentalv1.WorkloadTypeDeployment, experimentalv1.WorkloadTypeStatefulSet:
 	default:
-		issues = append(issues, fmt.Sprintf("spec.workloadType must be Deployment or StatefulSet, got %q", exp.Spec.WorkloadType))
+		issues = append(issues, fmt.Sprintf(
+			"spec.workloadType must be Deployment or StatefulSet, got %q", exp.Spec.WorkloadType))
 	}
+	return issues
+}
+
+// validateSpecValues checks the traffic, replica, host, TTL, git provider and
+// selector values of a single Experiment.
+func validateSpecValues(exp *experimentalv1.Experiment) []string {
+	var issues []string
 
 	// spec.traffic: optional enum (defaults to none).
 	switch exp.Spec.Traffic {
@@ -443,10 +505,8 @@ func validateExperiment(exp *experimentalv1.Experiment) []string {
 	}
 
 	// Semantic rule: split mode needs a host for the canary Ingress.
-	if exp.Spec.Traffic == experimentalv1.TrafficModeSplit {
-		if exp.Spec.Host == nil || *exp.Spec.Host == "" {
-			issues = append(issues, "spec.host is required when spec.traffic is \"split\"")
-		}
+	if exp.Spec.Traffic == experimentalv1.TrafficModeSplit && (exp.Spec.Host == nil || *exp.Spec.Host == "") {
+		issues = append(issues, "spec.host is required when spec.traffic is \"split\"")
 	}
 
 	// spec.ttl: must be a parseable duration when set.
@@ -461,21 +521,19 @@ func validateExperiment(exp *experimentalv1.Experiment) []string {
 		switch *exp.Spec.GitProvider {
 		case "github", "gitlab", "gitea":
 		default:
-			issues = append(issues, fmt.Sprintf("spec.gitProvider must be github, gitlab, or gitea, got %q", *exp.Spec.GitProvider))
+			issues = append(issues, fmt.Sprintf(
+				"spec.gitProvider must be github, gitlab, or gitea, got %q", *exp.Spec.GitProvider))
 		}
 	}
 
-	// spec.baselineSelector validation: warn if selector appears suspicious
-	if exp.Spec.BaselineSelector != nil && len(exp.Spec.BaselineSelector) > 0 {
-		// Check for common suspicious patterns
-		for key := range exp.Spec.BaselineSelector {
-			// Warn if key doesn't follow Kubernetes label conventions
-			if !isValidLabelKey(key) {
-				issues = append(issues, fmt.Sprintf("warning: spec.baselineSelector key %q doesn't match Kubernetes label conventions (should be lowercase alphanumeric with hyphens)", key))
-			}
+	// spec.baselineSelector: warn if a key does not follow Kubernetes label conventions.
+	for key := range exp.Spec.BaselineSelector {
+		if !isValidLabelKey(key) {
+			issues = append(issues, fmt.Sprintf(
+				warningPrefix+"spec.baselineSelector key %q doesn't match Kubernetes label conventions "+
+					"(should be lowercase alphanumeric with hyphens)", key))
 		}
 	}
-
 	return issues
 }
 
@@ -486,7 +544,7 @@ func isValidLabelKey(s string) bool {
 		return false
 	}
 	for _, ch := range s {
-		if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '.') {
+		if (ch < 'a' || ch > 'z') && (ch < '0' || ch > '9') && ch != '-' && ch != '.' {
 			return false
 		}
 	}

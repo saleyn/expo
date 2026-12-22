@@ -28,8 +28,6 @@ import (
 	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
 
-func ptr[T any](v T) *T { return &v }
-
 func validExperiment() *experimentalv1.Experiment {
 	return &experimentalv1.Experiment{
 		ObjectMeta: metav1.ObjectMeta{Name: "experiment-dyn-valid-test"},
@@ -63,7 +61,7 @@ func TestValidateExperiment(t *testing.T) {
 		},
 		{
 			name:    "bad workload type",
-			mutate:  func(e *experimentalv1.Experiment) { e.Spec.WorkloadType = "Deplyoment" },
+			mutate:  func(e *experimentalv1.Experiment) { e.Spec.WorkloadType = "Job" },
 			wantErr: "spec.workloadType must be",
 		},
 		{
@@ -73,12 +71,12 @@ func TestValidateExperiment(t *testing.T) {
 		},
 		{
 			name:    "traffic percent too high",
-			mutate:  func(e *experimentalv1.Experiment) { e.Spec.TrafficPercent = ptr[int32](150) },
+			mutate:  func(e *experimentalv1.Experiment) { e.Spec.TrafficPercent = new(int32(150)) },
 			wantErr: "spec.trafficPercent must be between 0 and 100",
 		},
 		{
 			name:    "negative replicas",
-			mutate:  func(e *experimentalv1.Experiment) { e.Spec.Replicas = ptr[int32](-1) },
+			mutate:  func(e *experimentalv1.Experiment) { e.Spec.Replicas = new(int32(-1)) },
 			wantErr: "spec.replicas must be >= 0",
 		},
 		{
@@ -90,23 +88,23 @@ func TestValidateExperiment(t *testing.T) {
 			name: "split with host",
 			mutate: func(e *experimentalv1.Experiment) {
 				e.Spec.Traffic = experimentalv1.TrafficModeSplit
-				e.Spec.Host = ptr("app.example.com")
+				e.Spec.Host = new("app.example.com")
 			},
 			wantErr: "",
 		},
 		{
 			name:    "bad ttl",
-			mutate:  func(e *experimentalv1.Experiment) { e.Spec.TTL = ptr("7days") },
+			mutate:  func(e *experimentalv1.Experiment) { e.Spec.TTL = new("7days") },
 			wantErr: "spec.ttl is invalid",
 		},
 		{
 			name:    "good ttl days",
-			mutate:  func(e *experimentalv1.Experiment) { e.Spec.TTL = ptr("7d") },
+			mutate:  func(e *experimentalv1.Experiment) { e.Spec.TTL = new("7d") },
 			wantErr: "",
 		},
 		{
 			name:    "bad git provider",
-			mutate:  func(e *experimentalv1.Experiment) { e.Spec.GitProvider = ptr("bitbucket") },
+			mutate:  func(e *experimentalv1.Experiment) { e.Spec.GitProvider = new("bitbucket") },
 			wantErr: "spec.gitProvider must be",
 		},
 		{
@@ -207,7 +205,7 @@ func TestLintFileMultiDoc(t *testing.T) {
 	content := `apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: good
+  name: experiment-dyn-good
 spec:
   branch: feature/a
   workloadType: Deployment
@@ -215,7 +213,7 @@ spec:
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: broken
+  name: experiment-dyn-broken
 spec:
   branch: feature/b
   workloadType: Pod
@@ -245,7 +243,7 @@ func TestLintCommand(t *testing.T) {
 	validDoc := `apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: good
+  name: experiment-dyn-good
 spec:
   branch: feature/a
   workloadType: Deployment
@@ -253,7 +251,7 @@ spec:
 	invalidDoc := `apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: broken
+  name: experiment-dyn-broken
 spec:
   branch: feature/b
   workloadType: Pod

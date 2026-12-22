@@ -104,7 +104,7 @@ func TestBranchMatches(t *testing.T) {
 func TestPushEventParsing(t *testing.T) {
 	event := &PushEvent{
 		Repository: Repository{
-			FullName: "mycompany/api",
+			FullName: testRepo,
 		},
 		Ref:     "refs/heads/feature/test",
 		Deleted: true,
@@ -116,7 +116,7 @@ func TestPushEventParsing(t *testing.T) {
 	}
 
 	branch := BranchFromRef(event.Ref)
-	if branch != "feature/test" {
+	if branch != testBranch {
 		t.Errorf("Expected branch 'feature/test', got '%s'", branch)
 	}
 }
@@ -124,7 +124,7 @@ func TestPushEventParsing(t *testing.T) {
 func TestPullRequestEventParsing(t *testing.T) {
 	event := &PullRequestEvent{
 		Repository: Repository{
-			FullName: "mycompany/api",
+			FullName: testRepo,
 		},
 		Action: actionClosed,
 		PullRequest: PullRequest{
@@ -147,7 +147,7 @@ func TestPullRequestEventParsing(t *testing.T) {
 func TestGitLabMergeRequestEventParsing(t *testing.T) {
 	event := &PullRequestEvent{
 		Repository: Repository{
-			FullName: "mycompany/api",
+			FullName: testRepo,
 		},
 		Action: "merge",
 		PullRequest: PullRequest{
@@ -170,7 +170,7 @@ func TestGitLabMergeRequestEventParsing(t *testing.T) {
 func TestGiteaPushEventParsing(t *testing.T) {
 	event := &PushEvent{
 		Repository: Repository{
-			FullName: "mycompany/api",
+			FullName: testRepo,
 		},
 		Ref:     "refs/heads/feature/test",
 		Deleted: false,
@@ -182,7 +182,7 @@ func TestGiteaPushEventParsing(t *testing.T) {
 	}
 
 	branch := BranchFromRef(event.Ref)
-	if branch != "feature/test" {
+	if branch != testBranch {
 		t.Errorf("Expected branch 'feature/test', got '%s'", branch)
 	}
 }

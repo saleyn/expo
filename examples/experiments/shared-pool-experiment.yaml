@@ -13,7 +13,7 @@
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: db-optimization-pool
+  name: experiment-dyn-db-optimization-pool
   namespace: production
 spec:
   branch: feature/db-optimization
@@ -41,8 +41,8 @@ spec:
 #   trafficServing: 33% (2 of 6 total pods)
 #
 # Resources created:
-# - Deployment: experiment-db-optimization-pool
-# - ConfigMap: experiment-db-optimization-pool-config
+# - Deployment: experiment-dyn-db-optimization-pool
+# - ConfigMap: experiment-experiment-dyn-db-optimization-pool-config
 # - Service: None (uses production service)
 # - Ingress: None (uses production ingress)
 #

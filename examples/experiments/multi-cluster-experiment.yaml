@@ -13,7 +13,7 @@
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: new-auth-us-west
+  name: experiment-dyn-new-auth-us-west
   namespace: production
 spec:
   branch: feature/oauth2-integration
@@ -38,8 +38,8 @@ spec:
 # Example: Multi-cluster rollout
 #
 # Resources created on matching clusters only:
-# - StatefulSet: experiment-new-auth-us-west (on us-west-1, us-west-2)
-# - ConfigMap: experiment-new-auth-us-west-config (on us-west-1, us-west-2)
+# - StatefulSet: experiment-dyn-new-auth-us-west (on us-west-1, us-west-2)
+# - ConfigMap: experiment-experiment-dyn-new-auth-us-west-config (on us-west-1, us-west-2)
 # - Service and Ingress: (on us-west-1, us-west-2)
 #
 # Resources NOT created on other clusters:

@@ -154,7 +154,7 @@ experiments:
 Validate synced-mode experiments:
 ```bash
 exp lint examples/experiments/dual-mode-example.yaml
-# Fails (exit 1) if a synced experiment sets ttl, or a trafficPercent other than the default 10
+# Warns (exit 0) if a synced experiment sets ttl, or a trafficPercent other than the default 10
 ```
 
 Mode is checked only in the Helm-values form (`globals.mode` and `experiments[].mode`).

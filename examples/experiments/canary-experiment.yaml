@@ -13,7 +13,7 @@
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: payment-retry-canary
+  name: experiment-dyn-payment-retry-canary
   namespace: production
 spec:
   branch: feature/payment-retry-v2
@@ -41,14 +41,14 @@ spec:
 # - trafficServing: 10%
 #
 # Resources created:
-# - Deployment: experiment-payment-retry-canary
-# - ConfigMap: experiment-payment-retry-canary-config
-# - Service: experiment-payment-retry-canary-svc
-# - Ingress: experiment-payment-retry-canary-ingress
+# - Deployment: experiment-dyn-payment-retry-canary
+# - ConfigMap: experiment-experiment-dyn-payment-retry-canary-config
+# - Service: experiment-experiment-dyn-payment-retry-canary-svc
+# - Ingress: experiment-experiment-dyn-payment-retry-canary-canary
 #   (with NGINX canary annotations)
 #
 # To adjust traffic live:
-#   kubectl patch experiment payment-retry-canary \
+#   kubectl patch experiment experiment-dyn-payment-retry-canary \
 #     -p '{"spec":{"trafficPercent":20}}'
 #
 # Gradual rollout process:

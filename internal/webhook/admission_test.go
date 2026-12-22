@@ -38,7 +38,7 @@ func TestAdmissionValidator_ValidateNamingConvention(t *testing.T) {
 			name:      "valid naming convention",
 			expName:   "experiment-dyn-checkout-v2",
 			allowed:   true,
-			msgSubstr: "Validation passed",
+			msgSubstr: testValidationPassed,
 		},
 		{
 			name:      "invalid naming - no prefix",
@@ -61,10 +61,10 @@ func TestAdmissionValidator_ValidateNamingConvention(t *testing.T) {
 			exp := &experimentalv1.Experiment{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      tt.expName,
-					Namespace: "default",
+					Namespace: testNamespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:       "feature/test",
+					Branch:       testBranch,
 					WorkloadType: experimentalv1.WorkloadTypeDeployment,
 					Traffic:      experimentalv1.TrafficModeNone,
 				},
@@ -75,7 +75,7 @@ func TestAdmissionValidator_ValidateNamingConvention(t *testing.T) {
 				Request: &admissionv1.AdmissionRequest{
 					Operation: admissionv1.Create,
 					Name:      tt.expName,
-					Namespace: "default",
+					Namespace: testNamespace,
 					Object: runtime.RawExtension{
 						Raw: expJSON,
 					},
@@ -109,14 +109,14 @@ func TestAdmissionValidator_ValidateTrafficMode(t *testing.T) {
 			name:      "valid traffic mode - none",
 			traffic:   experimentalv1.TrafficModeNone,
 			allowed:   true,
-			msgSubstr: "Validation passed",
+			msgSubstr: testValidationPassed,
 		},
 		{
 			name:      "valid traffic mode - split with host",
 			traffic:   experimentalv1.TrafficModeSplit,
-			host:      strPtr("api.example.com"),
+			host:      new("api.example.com"),
 			allowed:   true,
-			msgSubstr: "Validation passed",
+			msgSubstr: testValidationPassed,
 		},
 		{
 			name:      "invalid traffic mode",
@@ -139,11 +139,11 @@ func TestAdmissionValidator_ValidateTrafficMode(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			exp := &experimentalv1.Experiment{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      "experiment-dyn-test",
-					Namespace: "default",
+					Name:      testExperimentName,
+					Namespace: testNamespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:       "feature/test",
+					Branch:       testBranch,
 					WorkloadType: experimentalv1.WorkloadTypeDeployment,
 					Traffic:      tt.traffic,
 					Host:         tt.host,
@@ -154,8 +154,8 @@ func TestAdmissionValidator_ValidateTrafficMode(t *testing.T) {
 			ar := &admissionv1.AdmissionReview{
 				Request: &admissionv1.AdmissionRequest{
 					Operation: admissionv1.Create,
-					Name:      "experiment-dyn-test",
-					Namespace: "default",
+					Name:      testExperimentName,
+					Namespace: testNamespace,
 					Object: runtime.RawExtension{
 						Raw: expJSON,
 					},
@@ -187,31 +187,31 @@ func TestAdmissionValidator_ValidateClusterTargeting(t *testing.T) {
 	}{
 		{
 			name:          "valid cluster targeting",
-			clusters:      []string{"staging-eu"},
-			validClusters: []string{"staging-eu", "staging-us", "production"},
+			clusters:      []string{testStagingEU},
+			validClusters: []string{testStagingEU, "staging-us", "production"},
 			allowed:       true,
-			msgSubstr:     "Validation passed",
+			msgSubstr:     testValidationPassed,
 		},
 		{
 			name:          "invalid cluster name",
 			clusters:      []string{"us-west-99"},
-			validClusters: []string{"staging-eu", "staging-us"},
+			validClusters: []string{testStagingEU, "staging-us"},
 			allowed:       false,
 			msgSubstr:     "Invalid cluster name",
 		},
 		{
 			name:          "no cluster targeting (empty list)",
 			clusters:      []string{},
-			validClusters: []string{"staging-eu"},
+			validClusters: []string{testStagingEU},
 			allowed:       true,
-			msgSubstr:     "Validation passed",
+			msgSubstr:     testValidationPassed,
 		},
 		{
 			name:          "no validation if clusters not configured",
 			clusters:      []string{"any-cluster"},
 			validClusters: []string{},
 			allowed:       true,
-			msgSubstr:     "Validation passed",
+			msgSubstr:     testValidationPassed,
 		},
 	}
 
@@ -221,11 +221,11 @@ func TestAdmissionValidator_ValidateClusterTargeting(t *testing.T) {
 
 			exp := &experimentalv1.Experiment{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      "experiment-dyn-test",
-					Namespace: "default",
+					Name:      testExperimentName,
+					Namespace: testNamespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:         "feature/test",
+					Branch:         testBranch,
 					WorkloadType:   experimentalv1.WorkloadTypeDeployment,
 					Traffic:        experimentalv1.TrafficModeNone,
 					TargetClusters: tt.clusters,
@@ -236,8 +236,8 @@ func TestAdmissionValidator_ValidateClusterTargeting(t *testing.T) {
 			ar := &admissionv1.AdmissionReview{
 				Request: &admissionv1.AdmissionRequest{
 					Operation: admissionv1.Create,
-					Name:      "experiment-dyn-test",
-					Namespace: "default",
+					Name:      testExperimentName,
+					Namespace: testNamespace,
 					Object: runtime.RawExtension{
 						Raw: expJSON,
 					},
@@ -270,13 +270,13 @@ func TestAdmissionValidator_ValidateWorkloadType(t *testing.T) {
 			name:         "valid workload type - Deployment",
 			workloadType: experimentalv1.WorkloadTypeDeployment,
 			allowed:      true,
-			msgSubstr:    "Validation passed",
+			msgSubstr:    testValidationPassed,
 		},
 		{
 			name:         "valid workload type - StatefulSet",
 			workloadType: experimentalv1.WorkloadTypeStatefulSet,
 			allowed:      true,
-			msgSubstr:    "Validation passed",
+			msgSubstr:    testValidationPassed,
 		},
 		{
 			name:         "invalid workload type",
@@ -292,11 +292,11 @@ func TestAdmissionValidator_ValidateWorkloadType(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			exp := &experimentalv1.Experiment{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      "experiment-dyn-test",
-					Namespace: "default",
+					Name:      testExperimentName,
+					Namespace: testNamespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:       "feature/test",
+					Branch:       testBranch,
 					WorkloadType: tt.workloadType,
 					Traffic:      experimentalv1.TrafficModeNone,
 				},
@@ -306,8 +306,8 @@ func TestAdmissionValidator_ValidateWorkloadType(t *testing.T) {
 			ar := &admissionv1.AdmissionReview{
 				Request: &admissionv1.AdmissionRequest{
 					Operation: admissionv1.Create,
-					Name:      "experiment-dyn-test",
-					Namespace: "default",
+					Name:      testExperimentName,
+					Namespace: testNamespace,
 					Object: runtime.RawExtension{
 						Raw: expJSON,
 					},
@@ -330,10 +330,6 @@ func TestAdmissionValidator_ValidateWorkloadType(t *testing.T) {
 }
 
 // Helper functions
-
-func strPtr(s string) *string {
-	return &s
-}
 
 func contains(s, substr string) bool {
 	for i := 0; i <= len(s)-len(substr); i++ {

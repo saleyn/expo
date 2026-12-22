@@ -41,7 +41,7 @@ var _ = Describe("Webhook Integration Tests", func() {
 
 	BeforeEach(func() {
 		ctx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
-		namespace = "default"
+		namespace = testNamespace
 	})
 
 	AfterEach(func() {

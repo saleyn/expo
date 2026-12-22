@@ -42,7 +42,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 
 	BeforeEach(func() {
 		ctx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
-		namespace = "default"
+		namespace = testNamespace
 	})
 
 	AfterEach(func() {
@@ -127,8 +127,8 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 					Name:      "production-api-instance-1",
 					Namespace: namespace,
 					Labels: map[string]string{
-						"app":     testAppName,
-						"version": "v1",
+						testLabelKey: testAppName,
+						"version":    "v1",
 					},
 				},
 				Spec: corev1.PodSpec{
@@ -175,8 +175,8 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 					WorkloadType: experimentalv1.WorkloadTypeDeployment,
 					Replicas:     new(int32(1)),
 					BaselineSelector: map[string]string{
-						"app":     testAppName,
-						"version": "v1",
+						testLabelKey: testAppName,
+						"version":    "v1",
 					},
 				},
 			}
@@ -326,7 +326,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 		It("should delete resources when Experiment is disabled", func() {
 			exp := &experimentalv1.Experiment{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-cleanup",
+					Name:      testCleanupName,
 					Namespace: namespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
@@ -342,7 +342,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			deployment := &appsv1.Deployment{}
 			Eventually(func() error {
 				return k8sClient.Get(ctx, types.NamespacedName{
-					Name:      "test-cleanup",
+					Name:      testCleanupName,
 					Namespace: namespace,
 				}, deployment)
 			}, 10*time.Second, 1*time.Second).Should(Succeed())
@@ -361,7 +361,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			By("Verifying Deployment is deleted")
 			Eventually(func() bool {
 				err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      "test-cleanup",
+					Name:      testCleanupName,
 					Namespace: namespace,
 				}, deployment)
 				return err != nil

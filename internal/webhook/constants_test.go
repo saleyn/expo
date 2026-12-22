@@ -19,4 +19,11 @@ const (
 	checkoutBranch = "feature/checkout-v2"
 	mainBranch     = "main"
 	wildcardBranch = "feature/*"
+
+	testValidationPassed = "Validation passed"
+	testNamespace        = "default"
+	testBranch           = "feature/test"
+	testExperimentName   = "experiment-dyn-test"
+	testStagingEU        = "staging-eu"
+	testRepo             = "mycompany/api"
 )

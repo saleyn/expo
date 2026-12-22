@@ -46,19 +46,19 @@ func TestValidateBaselineSelector(t *testing.T) {
 		},
 		{
 			name:         "selector matches one pod - should pass",
-			selector:     map[string]string{"app": "my-app"},
+			selector:     map[string]string{testLabelKey: testAppValue},
 			existingPods: 1,
 			shouldFail:   false,
 		},
 		{
 			name:         "selector matches multiple pods - should pass",
-			selector:     map[string]string{"app": "my-app"},
+			selector:     map[string]string{testLabelKey: testAppValue},
 			existingPods: 3,
 			shouldFail:   false,
 		},
 		{
 			name:          "selector matches no pods - should fail",
-			selector:      map[string]string{"app": "nonexistent"},
+			selector:      map[string]string{testLabelKey: "nonexistent"},
 			existingPods:  0,
 			shouldFail:    true,
 			errorContains: "no pods found matching baseline selector",
@@ -78,13 +78,13 @@ func TestValidateBaselineSelector(t *testing.T) {
 				pod := &corev1.Pod{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:      "pod-" + string(rune(i)),
-						Namespace: "default",
-						Labels:    map[string]string{"app": "my-app"},
+						Namespace: testNamespace,
+						Labels:    map[string]string{testLabelKey: testAppValue},
 					},
 					Spec: corev1.PodSpec{
 						Containers: []corev1.Container{
 							{
-								Name:  "app",
+								Name:  testLabelKey,
 								Image: "busybox:latest",
 							},
 						},
@@ -106,7 +106,7 @@ func TestValidateBaselineSelector(t *testing.T) {
 			exp := &experimentalv1.Experiment{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test-exp",
-					Namespace: "default",
+					Namespace: testNamespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
 					BaselineSelector: tt.selector,
@@ -174,7 +174,7 @@ func TestValidateClusterTargeting(t *testing.T) {
 			exp := &experimentalv1.Experiment{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test-exp",
-					Namespace: "default",
+					Namespace: testNamespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
 					TargetClusters: tt.targetClusters,

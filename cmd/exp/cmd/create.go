@@ -18,6 +18,7 @@ package cmd
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -44,7 +45,7 @@ type CreateOptions struct {
 func NewCreateCmd() *cobra.Command {
 	opts := &CreateOptions{
 		Namespace:      defaultNamespace,
-		Workload:       "Deployment",
+		Workload:       defaultWorkloadType,
 		Replicas:       1,
 		Traffic:        trafficNone,
 		TrafficPercent: 10,
@@ -145,12 +146,16 @@ func runCreate(branch string, opts *CreateOptions) error {
 	// --dry-run is syntactic sugar for `exp lint`: validate the assembled
 	// experiment client-side and report without touching the cluster.
 	if opts.DryRun {
-		if issues := validateExperiment(exp); len(issues) > 0 {
+		issues := validateExperiment(exp)
+		if errs := errorIssues(issues); len(errs) > 0 {
 			fmt.Printf("✗ Experiment %s is invalid:\n", expName)
 			for _, issue := range issues {
 				fmt.Printf("    %s\n", issue)
 			}
-			return fmt.Errorf("dry-run failed: %d issue(s)", len(issues))
+			return fmt.Errorf("dry-run failed: %d issue(s)", len(errs))
+		}
+		for _, issue := range issues {
+			fmt.Printf("    %s\n", issue)
 		}
 		fmt.Printf("✓ Experiment %s is valid (dry-run, not created)\n", expName)
 		return nil
@@ -180,22 +185,13 @@ func runCreate(branch string, opts *CreateOptions) error {
 	return nil
 }
 
-// branchToExperimentName converts a branch name to an experiment name
+// branchToExperimentName converts a branch name to a dynamic experiment name,
+// which must carry the experiment-dyn- prefix the webhook and lint enforce:
+// feature/checkout-v2 -> experiment-dyn-checkout-v2
 func branchToExperimentName(branch string) string {
-	// Simple conversion: feature/checkout-v2 -> checkout-v2
-	// More robust conversion would handle various branch naming schemes
-	name := branch
-	if len(branch) > 2 && branch[:7] == "feature" {
-		name = branch[8:]
-	}
-	// Replace slashes with dashes
-	for i, c := range name {
-		if c == '/' {
-			name = name[:i] + "-" + name[i+1:]
-		}
-	}
-	// Ensure it's lowercase and valid
-	return name
+	name := strings.TrimPrefix(branch, "feature/")
+	name = strings.ReplaceAll(name, "/", "-")
+	return "experiment-dyn-" + name
 }
 
 // getKubernetesClient returns a Kubernetes client

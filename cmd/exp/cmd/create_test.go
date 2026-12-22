@@ -28,27 +28,27 @@ func TestBranchToExperimentName(t *testing.T) {
 	}{
 		{
 			branch:   "feature/checkout-v2",
-			expected: "checkout-v2",
+			expected: "experiment-dyn-checkout-v2",
 		},
 		{
 			branch:   "feature/payment-retry",
-			expected: "payment-retry",
+			expected: "experiment-dyn-payment-retry",
 		},
 		{
 			branch:   "bugfix/auth-token-leak",
-			expected: "bugfix-auth-token-leak",
+			expected: "experiment-dyn-bugfix-auth-token-leak",
 		},
 		{
 			branch:   "hotfix/db-connection",
-			expected: "hotfix-db-connection",
+			expected: "experiment-dyn-hotfix-db-connection",
 		},
 		{
 			branch:   "feature/complex/nested/path",
-			expected: "complex-nested-path",
+			expected: "experiment-dyn-complex-nested-path",
 		},
 		{
 			branch:   "my-feature",
-			expected: "my-feature",
+			expected: "experiment-dyn-my-feature",
 		},
 	}
 
@@ -113,7 +113,7 @@ func TestCreateCmdValidation(t *testing.T) {
 				opts.Namespace = defaultNamespace
 			}
 			if opts.Workload == "" {
-				opts.Workload = "Deployment"
+				opts.Workload = defaultWorkloadType
 			}
 			if opts.Replicas == 0 {
 				opts.Replicas = 1
@@ -132,7 +132,7 @@ func TestCreateDryRun(t *testing.T) {
 	baseOpts := func() *CreateOptions {
 		return &CreateOptions{
 			Namespace: defaultNamespace,
-			Workload:  "Deployment",
+			Workload:  defaultWorkloadType,
 			Replicas:  1,
 			Traffic:   trafficNone,
 			Enabled:   true,

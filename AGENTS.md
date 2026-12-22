@@ -52,9 +52,11 @@ Do not move files around. The CLI expects files in specific locations.
 ### Always Use CLI Commands
 Always use `kubebuilder create api` and `kubebuilder create webhook` to scaffold. Do NOT create files manually.
 
-### E2E Tests Require an Isolated Kind Cluster
+### E2E Tests Require an Isolated k3d Cluster
 The e2e tests are designed to validate the solution in an isolated environment (similar to GitHub Actions CI).
-Ensure you run them against a dedicated [Kind](https://kind.sigs.k8s.io/) cluster (not your “real” dev/prod cluster).
+They run against a dedicated [k3d](https://k3d.io/) cluster, never your “real” dev/prod cluster.
+`make test-k3d` creates the cluster, deploys the controller, runs the suite and deletes the cluster.
+`make test-e2e` is the same flow.
 
 ## After Making Changes
 
@@ -158,7 +160,7 @@ make manifests generate
 
 # 2. Build & deploy
 export IMG=<registry>/<project>:tag
-make docker-build docker-push IMG=$IMG  # Or: kind load docker-image $IMG --name <cluster>
+make docker-build docker-push IMG=$IMG  # Or: k3d image import <image.tar> -c <cluster>
 make deploy IMG=$IMG
 
 # 3. Test

@@ -13,7 +13,7 @@
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: checkout-v2-isolated
+  name: experiment-dyn-checkout-v2-isolated
   namespace: production
 spec:
   branch: feature/checkout-v2
@@ -35,6 +35,6 @@ spec:
 # - trafficServing: 0%
 #
 # Resources created:
-# - Deployment: experiment-checkout-v2-isolated
-# - ConfigMap: experiment-checkout-v2-isolated-config
+# - Deployment: experiment-dyn-checkout-v2-isolated
+# - ConfigMap: experiment-experiment-dyn-checkout-v2-isolated-config
 # - Service: None (experiment pods not in production pool)

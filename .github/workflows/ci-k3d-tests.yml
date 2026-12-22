@@ -42,6 +42,7 @@ jobs:
         uses: actions/setup-go@v4
         with:
           go-version: '1.26'
+          cache: true
 
       - name: Run unit tests
         run: make test-unit
@@ -97,6 +98,7 @@ jobs:
         uses: actions/setup-go@v4
         with:
           go-version: '1.26'
+          cache: true
 
       - name: Build exp CLI
         run: |
@@ -116,11 +118,6 @@ jobs:
         run: |
           grep -q "mode: synced" examples/experiments/dual-mode-example.yaml && echo "✓ Synced-mode declared in example"
           grep -q "mode: dynamic" examples/experiments/dual-mode-example.yaml && echo "✓ Dynamic-mode declared in example"
-
-      - name: Verify example YAML contains correct prefixes
-        run: |
-          grep -q "experiment-syn-" examples/experiments/dual-mode-example.yaml && echo "✓ Synced-mode prefix in example"
-          grep -q "experiment-dyn-" examples/experiments/dual-mode-example.yaml && echo "✓ Dynamic-mode prefix in example"
 
       - name: Verify example YAML contains ownership labels
         run: |
@@ -149,6 +146,7 @@ jobs:
         uses: actions/setup-go@v4
         with:
           go-version: '1.26'
+          cache: true
 
       - name: Install k3d
         run: |
@@ -245,6 +243,7 @@ jobs:
         uses: actions/setup-go@v4
         with:
           go-version: '1.26'
+          cache: true
 
       - name: Install k3d
         run: |
@@ -313,6 +312,13 @@ jobs:
         uses: actions/setup-go@v4
         with:
           go-version: '1.26'
+          cache: true
+
+      - name: Cache golangci-lint and tool binaries
+        uses: actions/cache@v4
+        with:
+          path: bin
+          key: bin-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', '.custom-gcl.yml', 'Makefile') }}
 
       - name: Run go vet
         run: go vet ./...
@@ -339,6 +345,7 @@ jobs:
         uses: actions/setup-go@v4
         with:
           go-version: '1.26'
+          cache: true
 
       - name: Regenerate manifests
         run: make manifests

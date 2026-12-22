@@ -18,7 +18,6 @@ package integration
 
 import (
 	"fmt"
-	"io/ioutil"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,7 +59,7 @@ func TestSyncedModeExampleDeclarations(t *testing.T) {
 		return
 	}
 
-	content, err := ioutil.ReadFile(filePath)
+	content, err := os.ReadFile(filePath)
 	require.NoError(t, err, "Should read dual-mode-example.yaml")
 
 	contentStr := string(content)
@@ -76,7 +75,7 @@ func TestDynamicModeExampleDeclarations(t *testing.T) {
 		return
 	}
 
-	content, err := ioutil.ReadFile(filePath)
+	content, err := os.ReadFile(filePath)
 	require.NoError(t, err, "Should read dual-mode-example.yaml")
 
 	contentStr := string(content)
@@ -92,7 +91,7 @@ func TestOwnershipLabelsInExamples(t *testing.T) {
 		return
 	}
 
-	content, err := ioutil.ReadFile(filePath)
+	content, err := os.ReadFile(filePath)
 	require.NoError(t, err, "Should read dual-mode-example.yaml")
 
 	contentStr := string(content)
@@ -109,7 +108,7 @@ func TestWarningsFileHasExpectedContent(t *testing.T) {
 		return
 	}
 
-	content, err := ioutil.ReadFile(filePath)
+	content, err := os.ReadFile(filePath)
 	require.NoError(t, err, "Should read dual-mode-warnings.yaml")
 
 	contentStr := string(content)
@@ -126,7 +125,7 @@ func TestNamingConventionConsistency(t *testing.T) {
 		return
 	}
 
-	content, err := ioutil.ReadFile(filePath)
+	content, err := os.ReadFile(filePath)
 	require.NoError(t, err, "Should read dual-mode-example.yaml")
 
 	contentStr := string(content)
@@ -148,7 +147,7 @@ func TestExampleYAMLHasRequiredSections(t *testing.T) {
 		return
 	}
 
-	content, err := ioutil.ReadFile(filePath)
+	content, err := os.ReadFile(filePath)
 	require.NoError(t, err, "Should read dual-mode-example.yaml")
 
 	contentStr := string(content)

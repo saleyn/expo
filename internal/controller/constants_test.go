@@ -20,4 +20,8 @@ const (
 	testImageRepo     = "mycompany/api"
 	pullRequestClosed = "closed"
 	testAppName       = "api"
+	testLabelKey      = "app"
+	testAppValue      = "my-app"
+	testNamespace     = "default"
+	testCleanupName   = "test-cleanup"
 )

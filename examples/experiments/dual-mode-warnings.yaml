@@ -31,7 +31,7 @@ experiments:
 
   # VALID: dynamic mode with TTL and traffic settings
   # These features are fully utilized in dynamic mode
-  - name: payment-dynamic
+  - name: experiment-dyn-payment-dynamic
     branch: feature/payment
     mode: dynamic
     traffic: split

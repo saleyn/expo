@@ -296,7 +296,7 @@ bump-version: ## Set VERSION (patch bump by default, or VSN=<x.y.z>) and update 
 	if [ "$$NEW" = "$$OLD" ]; then echo "ERROR: VERSION is already $$OLD" >&2; exit 1; fi; \
 	OLD_RE=$$(echo "$$OLD" | sed 's/\./\\./g'); \
 	printf '%s\n' "$$NEW" > VERSION; \
-	sed -i.bak -e "s/expo:$$OLD_RE\\b/expo:$$NEW/g" -e "s/\`$$OLD_RE\`/\`$$NEW\`/g" README.md && rm -f README.md.bak; \
+	sed -i.bak -e "s/\\b$$OLD_RE\\b/$$NEW/g" README.md && rm -f README.md.bak; \
 	echo "Bumped version $$OLD -> $$NEW (VERSION and README.md updated)"
 
 define go-install-tool

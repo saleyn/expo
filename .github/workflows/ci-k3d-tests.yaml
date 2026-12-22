@@ -192,7 +192,7 @@ jobs:
 
       - name: Import controller image into cluster
         run: |
-          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d image import localhost:5000/expo:${{ github.sha }} -c expo-ci
+          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d image import /tmp/images/expo.tar -c expo-ci
 
       - name: Wait for cluster readiness
         run: |
@@ -306,7 +306,7 @@ jobs:
 
       - name: Import controller image into cluster
         run: |
-          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d image import localhost:5000/expo:${{ github.sha }} -c expo-e2e
+          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d image import /tmp/images/expo.tar -c expo-e2e
 
       - name: Deploy controller
         run: |
@@ -407,14 +407,12 @@ jobs:
     if: always()
     steps:
       - name: Determine build status
+        env:
+          RESULTS: ${{ toJSON(needs) }}
         run: |
-          if [ "${{ needs.unit-tests.result }}" = "failure" ] || \
-             [ "${{ needs.lint.result }}" = "failure" ] || \
-             [ "${{ needs.manifests.result }}" = "failure" ] || \
-             [ "${{ needs.validate-clusters.result }}" = "failure" ] || \
-             [ "${{ needs.integration-tests.result }}" = "failure" ] || \
-             [ "${{ needs.e2e-tests.result }}" = "failure" ]; then
-            echo "One or more checks failed"
+          FAILED=$(jq -r 'to_entries[] | select(.value.result == "failure") | .key' <<< "$RESULTS")
+          if [ -n "$FAILED" ]; then
+            while read -r JOB; do echo "❌ $JOB failed"; done <<< "$FAILED"
             exit 1
           fi
           echo "✅ All checks passed!"

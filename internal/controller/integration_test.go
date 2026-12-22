@@ -71,7 +71,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			By("Verifying Deployment is created")
 			deployment := &appsv1.Deployment{}
 			deploymentName := types.NamespacedName{
-				Name:      "experiment-test-deployment",
+				Name:      "test-deployment",
 				Namespace: namespace,
 			}
 			Eventually(func() error {
@@ -186,7 +186,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			deployment := &appsv1.Deployment{}
 			Eventually(func() error {
 				return k8sClient.Get(ctx, types.NamespacedName{
-					Name:      "experiment-test-baseline-copy",
+					Name:      "test-baseline-copy",
 					Namespace: namespace,
 				}, deployment)
 			}, 10*time.Second, 1*time.Second).Should(Succeed())
@@ -229,7 +229,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			By("Verifying StatefulSet is created")
 			statefulSet := &appsv1.StatefulSet{}
 			statefulSetName := types.NamespacedName{
-				Name:      "experiment-test-statefulset",
+				Name:      "test-statefulset",
 				Namespace: namespace,
 			}
 			Eventually(func() error {
@@ -342,7 +342,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			deployment := &appsv1.Deployment{}
 			Eventually(func() error {
 				return k8sClient.Get(ctx, types.NamespacedName{
-					Name:      "experiment-test-cleanup",
+					Name:      "test-cleanup",
 					Namespace: namespace,
 				}, deployment)
 			}, 10*time.Second, 1*time.Second).Should(Succeed())
@@ -361,7 +361,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			By("Verifying Deployment is deleted")
 			Eventually(func() bool {
 				err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      "experiment-test-cleanup",
+					Name:      "test-cleanup",
 					Namespace: namespace,
 				}, deployment)
 				return err != nil
@@ -518,7 +518,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			deployment := &appsv1.Deployment{}
 			Eventually(func() error {
 				return k8sClient.Get(ctx, types.NamespacedName{
-					Name:      "experiment-test-traffic-split",
+					Name:      "test-traffic-split",
 					Namespace: namespace,
 				}, deployment)
 			}, 10*time.Second, 1*time.Second).Should(Succeed())
@@ -578,7 +578,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			deployment := &appsv1.Deployment{}
 			Eventually(func() error {
 				return k8sClient.Get(ctx, types.NamespacedName{
-					Name:      "experiment-test-traffic-all",
+					Name:      "test-traffic-all",
 					Namespace: namespace,
 				}, deployment)
 			}, 10*time.Second, 1*time.Second).Should(Succeed())
@@ -631,7 +631,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			deployment := &appsv1.Deployment{}
 			Eventually(func() error {
 				return k8sClient.Get(ctx, types.NamespacedName{
-					Name:      "experiment-test-ttl-cleanup",
+					Name:      "test-ttl-cleanup",
 					Namespace: namespace,
 				}, deployment)
 			}, 10*time.Second, 1*time.Second).Should(Succeed())
@@ -677,7 +677,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			deployment := &appsv1.Deployment{}
 			Consistently(func() error {
 				return k8sClient.Get(ctx, types.NamespacedName{
-					Name:      "experiment-test-cluster-targeting",
+					Name:      "test-cluster-targeting",
 					Namespace: namespace,
 				}, deployment)
 			}, 5*time.Second, 1*time.Second).Should(HaveOccurred())
@@ -704,7 +704,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			deployment := &appsv1.Deployment{}
 			Eventually(func() error {
 				return k8sClient.Get(ctx, types.NamespacedName{
-					Name:      "experiment-test-cluster-match",
+					Name:      "test-cluster-match",
 					Namespace: namespace,
 				}, deployment)
 			}, 10*time.Second, 1*time.Second).Should(Succeed())

@@ -133,10 +133,10 @@ func TestValidateBaselineSelector(t *testing.T) {
 // TestValidateClusterTargeting tests cluster targeting validation
 func TestValidateClusterTargeting(t *testing.T) {
 	tests := []struct {
-		name                string
-		targetClusters      []string
-		shouldFail          bool
-		errorContains       string
+		name           string
+		targetClusters []string
+		shouldFail     bool
+		errorContains  string
 	}{
 		{
 			name:           "no target clusters specified - should pass",

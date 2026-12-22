@@ -75,16 +75,16 @@ spec:
 			By("verifying deployment is created")
 			Eventually(func() string {
 				cmd := exec.Command("kubectl", "get", "deployment", "-n", experimentNamespace,
-					"-o", "jsonpath={.items[?(@.metadata.name=='experiment-test-deployment')].metadata.name}")
+					"-o", "jsonpath={.items[?(@.metadata.name=='test-deployment')].metadata.name}")
 				output, err := utils.Run(cmd)
 				if err != nil {
 					return ""
 				}
 				return strings.TrimSpace(output)
-			}, 30*time.Second, 1*time.Second).Should(Equal("experiment-test-deployment"))
+			}, 30*time.Second, 1*time.Second).Should(Equal("test-deployment"))
 
 			By("verifying deployment replica count")
-			cmd = exec.Command("kubectl", "get", "deployment", "experiment-test-deployment",
+			cmd = exec.Command("kubectl", "get", "deployment", "test-deployment",
 				"-n", experimentNamespace, "-o", "jsonpath={.spec.replicas}")
 			output, err := utils.Run(cmd)
 			Expect(err).NotTo(HaveOccurred())
@@ -114,16 +114,16 @@ spec:
 			By("verifying statefulset is created")
 			Eventually(func() string {
 				cmd := exec.Command("kubectl", "get", "statefulset", "-n", experimentNamespace,
-					"-o", "jsonpath={.items[?(@.metadata.name=='experiment-test-statefulset')].metadata.name}")
+					"-o", "jsonpath={.items[?(@.metadata.name=='test-statefulset')].metadata.name}")
 				output, err := utils.Run(cmd)
 				if err != nil {
 					return ""
 				}
 				return strings.TrimSpace(output)
-			}, 30*time.Second, 1*time.Second).Should(Equal("experiment-test-statefulset"))
+			}, 30*time.Second, 1*time.Second).Should(Equal("test-statefulset"))
 
 			By("verifying statefulset replica count")
-			cmd = exec.Command("kubectl", "get", "statefulset", "experiment-test-statefulset",
+			cmd = exec.Command("kubectl", "get", "statefulset", "test-statefulset",
 				"-n", experimentNamespace, "-o", "jsonpath={.spec.replicas}")
 			output, err := utils.Run(cmd)
 			Expect(err).NotTo(HaveOccurred())
@@ -187,13 +187,13 @@ spec:
 			By("verifying deployment is created")
 			Eventually(func() string {
 				cmd := exec.Command("kubectl", "get", "deployment", "-n", experimentNamespace,
-					"-o", "jsonpath={.items[?(@.metadata.name=='experiment-test-traffic-split')].metadata.name}")
+					"-o", "jsonpath={.items[?(@.metadata.name=='test-traffic-split')].metadata.name}")
 				output, err := utils.Run(cmd)
 				if err != nil {
 					return ""
 				}
 				return strings.TrimSpace(output)
-			}, 30*time.Second, 1*time.Second).Should(Equal("experiment-test-traffic-split"))
+			}, 30*time.Second, 1*time.Second).Should(Equal("test-traffic-split"))
 
 			By("verifying ingress is created for canary")
 			Eventually(func() string {
@@ -321,13 +321,13 @@ spec:
 			By("verifying deployment is created")
 			Eventually(func() string {
 				cmd := exec.Command("kubectl", "get", "deployment", "-n", experimentNamespace,
-					"-o", "jsonpath={.items[?(@.metadata.name=='experiment-test-cleanup')].metadata.name}")
+					"-o", "jsonpath={.items[?(@.metadata.name=='test-cleanup')].metadata.name}")
 				output, err := utils.Run(cmd)
 				if err != nil {
 					return ""
 				}
 				return strings.TrimSpace(output)
-			}, 30*time.Second, 1*time.Second).Should(Equal("experiment-test-cleanup"))
+			}, 30*time.Second, 1*time.Second).Should(Equal("test-cleanup"))
 
 			By("disabling the experiment")
 			expYAML = fmt.Sprintf(`
@@ -352,7 +352,7 @@ spec:
 			By("verifying deployment is deleted")
 			Eventually(func() string {
 				cmd := exec.Command("kubectl", "get", "deployment", "-n", experimentNamespace,
-					"-o", "jsonpath={.items[?(@.metadata.name=='experiment-test-cleanup')].metadata.name}")
+					"-o", "jsonpath={.items[?(@.metadata.name=='test-cleanup')].metadata.name}")
 				output, _ := utils.Run(cmd)
 				return strings.TrimSpace(output)
 			}, 30*time.Second, 1*time.Second).Should(BeEmpty())
@@ -406,7 +406,7 @@ spec:
 			By("verifying deployment is cleaned up")
 			Eventually(func() string {
 				cmd := exec.Command("kubectl", "get", "deployment", "-n", experimentNamespace,
-					"-o", "jsonpath={.items[?(@.metadata.name=='experiment-test-ttl-expiry')].metadata.name}")
+					"-o", "jsonpath={.items[?(@.metadata.name=='test-ttl-expiry')].metadata.name}")
 				output, _ := utils.Run(cmd)
 				return strings.TrimSpace(output)
 			}, 20*time.Second, 1*time.Second).Should(BeEmpty())
@@ -453,7 +453,7 @@ spec:
 			By("waiting and verifying deployment is not created")
 			time.Sleep(2 * time.Second)
 			cmd = exec.Command("kubectl", "get", "deployment", "-n", experimentNamespace,
-				"-o", "jsonpath={.items[?(@.metadata.name=='experiment-test-cluster-target')].metadata.name}")
+				"-o", "jsonpath={.items[?(@.metadata.name=='test-cluster-target')].metadata.name}")
 			output, err := utils.Run(cmd)
 			if err == nil {
 				Expect(strings.TrimSpace(output)).To(BeEmpty())

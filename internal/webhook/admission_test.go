@@ -179,11 +179,11 @@ func TestAdmissionValidator_ValidateTrafficMode(t *testing.T) {
 
 func TestAdmissionValidator_ValidateClusterTargeting(t *testing.T) {
 	tests := []struct {
-		name           string
-		clusters       []string
-		validClusters  []string
-		allowed        bool
-		msgSubstr      string
+		name          string
+		clusters      []string
+		validClusters []string
+		allowed       bool
+		msgSubstr     string
 	}{
 		{
 			name:          "valid cluster targeting",
@@ -261,10 +261,10 @@ func TestAdmissionValidator_ValidateClusterTargeting(t *testing.T) {
 
 func TestAdmissionValidator_ValidateWorkloadType(t *testing.T) {
 	tests := []struct {
-		name        string
+		name         string
 		workloadType experimentalv1.WorkloadType
-		allowed     bool
-		msgSubstr   string
+		allowed      bool
+		msgSubstr    string
 	}{
 		{
 			name:         "valid workload type - Deployment",

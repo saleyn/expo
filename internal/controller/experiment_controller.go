@@ -272,6 +272,7 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 	// For traffic: none, no routing is needed, so TrafficRouted is immediately true
 	if traffic == experimentalv1.TrafficModeNone {
 		setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionTrue, "NoTrafficMode", "No traffic routing needed for none mode")
+		exp.Status.TrafficServing = "0%"
 		return nil
 	}
 

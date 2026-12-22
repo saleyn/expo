@@ -32,9 +32,8 @@ import (
 
 var _ = Describe("Validation", Ordered, func() {
 	const (
-		testNamespace    = "validation-test"
-		validExp         = "experiment-dyn-valid-test"
-		invalidNameExp   = "invalid-naming-test"
+		testNamespace     = "validation-test"
+		validExp          = "experiment-dyn-valid-test"
 		invalidClusterExp = "experiment-dyn-invalid-cluster"
 	)
 
@@ -112,30 +111,6 @@ spec:
 		})
 	})
 
-	Context("Invalid Naming Convention", func() {
-		It("should be rejected at admission time", func() {
-			By("attempting to create an experiment with invalid name")
-			expYaml := fmt.Sprintf(`apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: %s
-  namespace: %s
-spec:
-  branch: feature/test
-  workloadType: Deployment
-  traffic: none
-`, invalidNameExp, testNamespace)
-
-			tmpFile := fmt.Sprintf("/tmp/exp-%s.yaml", invalidNameExp)
-			cmd := exec.Command("bash", "-c", fmt.Sprintf("cat > %s << 'EOF'\n%s\nEOF\nkubectl apply -f %s", tmpFile, expYaml, tmpFile))
-			_, err := utils.Run(cmd)
-
-			By("verifying the creation was rejected")
-			Expect(err).To(HaveOccurred(), "Expected creation to fail with invalid name")
-			Expect(err.Error()).To(ContainSubstring("experiment-dyn-"), "Error should mention naming convention")
-		})
-	})
-
 	Context("Invalid Cluster Targeting", func() {
 		It("should have SpecValid=false with ClusterTargetingError", func() {
 			By("creating an experiment targeting non-existent cluster")
@@ -181,9 +156,9 @@ spec:
 	Context("Canary Conflict Detection", func() {
 		It("should reject second split-mode experiment on same host", func() {
 			const (
-				host             = "conflict-test.example.com"
-				firstExp         = "experiment-dyn-conflict-first"
-				secondExp        = "experiment-dyn-conflict-second"
+				host      = "conflict-test.example.com"
+				firstExp  = "experiment-dyn-conflict-first"
+				secondExp = "experiment-dyn-conflict-second"
 			)
 
 			By("creating first split-mode experiment on host")

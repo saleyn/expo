@@ -108,11 +108,11 @@ func TestConditionTypes(t *testing.T) {
 	}
 
 	expectedConditions := map[string]bool{
-		"ControllerActive":    false,
-		"SpecValid":           false,
-		"ResourcesCreated":    false,
-		"TrafficRouted":       false,
-		"Ready":               false,
+		"ControllerActive": false,
+		"SpecValid":        false,
+		"ResourcesCreated": false,
+		"TrafficRouted":    false,
+		"Ready":            false,
 	}
 
 	for cond := range seen {

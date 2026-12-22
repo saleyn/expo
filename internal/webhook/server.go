@@ -97,11 +97,11 @@ func (s *Server) RegisterHandler(provider string, handler Handler) {
 
 // SetupRoutes configures webhook endpoints
 func (s *Server) SetupRoutes() {
-	s.mux.HandleFunc("/webhook/github",      s.handleGitHub)
-	s.mux.HandleFunc("/webhook/gitlab",      s.handleGitLab)
-	s.mux.HandleFunc("/webhook/gitea",       s.handleGitea)
+	s.mux.HandleFunc("/webhook/github", s.handleGitHub)
+	s.mux.HandleFunc("/webhook/gitlab", s.handleGitLab)
+	s.mux.HandleFunc("/webhook/gitea", s.handleGitea)
 	s.mux.HandleFunc("/validate/experiment", s.handleAdmissionValidation)
-	s.mux.HandleFunc("/health",              s.handleHealth)
+	s.mux.HandleFunc("/health", s.handleHealth)
 }
 
 // Start starts the webhook server on the specified address

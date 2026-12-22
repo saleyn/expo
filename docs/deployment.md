@@ -159,7 +159,40 @@ EOF
 
 Replace `webhook.example.com` with your domain.
 
-### 3. Configure Git Provider Webhook
+### 3. Configure Admission Webhook Validation
+
+The admission webhook validates experiment specifications at the Kubernetes API level, including cluster targeting. To enable cluster name validation:
+
+```bash
+# Create ConfigMap with valid cluster names
+kubectl apply -f - <<EOF
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: webhook-config
+  namespace: expo-system
+data:
+  valid-clusters: |
+    - us-west-1
+    - us-east-1
+    - eu-central-1
+    - ap-southeast-1
+EOF
+```
+
+The admission webhook will then validate that any `targetClusters` specified in experiments match one of the configured cluster names.
+
+**Example validation error:**
+```
+kubectl apply -f invalid-cluster.yaml
+# Error from server (Forbidden): error when creating "invalid-cluster.yaml": 
+# admission webhook "experiments.expo.aleynikov.org" denied the request: 
+# Invalid cluster name 'nonexistent'. Valid clusters: us-west-1, us-east-1, eu-central-1, ap-southeast-1
+```
+
+**To allow experiments on any cluster**, omit the cluster validation configuration or leave the list empty.
+
+### 4. Configure Git Provider Webhook
 
 See [webhook-setup.md](webhook-setup.md) for provider-specific configuration.
 

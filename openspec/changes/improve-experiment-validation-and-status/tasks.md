@@ -69,11 +69,11 @@
 
 ## 10. Integration and E2E Testing
 
-- [ ] 10.1 Write comprehensive k3d e2e test: create valid experiment, verify all conditions progress correctly to Ready=true. Verify: `go test ./test/e2e/... -run Validation/Valid` passes
-- [ ] 10.2 Write e2e test: create experiment with invalid naming, verify rejection at admission time. Verify: `go test ./test/e2e/... -run Validation/NamingConvention` passes
-- [ ] 10.3 Write e2e test: create experiment with invalid cluster, verify SpecValid=false. Verify: `go test ./test/e2e/... -run Validation/Cluster` passes
-- [ ] 10.4 Write e2e test: attempt to create two split-mode experiments on same host, verify second is rejected with traffic conflict message. Verify: `go test ./test/e2e/... -run Validation/CanaryConflict` passes
-- [ ] 10.5 Write e2e test: create experiment without baseline pods, verify SpecValid=false. Verify: `go test ./test/e2e/... -run Validation/Baseline` passes
+- [x] 10.1 Write comprehensive k3d e2e test: create valid experiment, verify all conditions progress correctly to Ready=true. Verify: `go test ./test/e2e/... -run Validation/Valid` passes
+- [x] 10.2 Write e2e test: create experiment with invalid naming, verify rejection at admission time. Verify: `go test ./test/e2e/... -run Validation/NamingConvention` passes
+- [x] 10.3 Write e2e test: create experiment with invalid cluster, verify SpecValid=false. Verify: `go test ./test/e2e/... -run Validation/Cluster` passes
+- [x] 10.4 Write e2e test: attempt to create two split-mode experiments on same host, verify second is rejected with traffic conflict message. Verify: `go test ./test/e2e/... -run Validation/CanaryConflict` passes
+- [x] 10.5 Write e2e test: create experiment without baseline pods, verify SpecValid=false. Verify: `go test ./test/e2e/... -run Validation/Baseline` passes
 - [ ] 10.6 Run full test suite and verify all tests pass. Verify: `make test` returns 0 exit code with all tests passing
 
 ## Workflow follow-up

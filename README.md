@@ -1,4 +1,5 @@
-# Expo - Kubernetes Experiment Controller
+![Expo - Kubernetes Experiment
+Controller](assets/expo-banner.jpg)
 
 **Expo** is a Kubernetes controller that enables teams to safely test risky
 feature branches in production by running experimental code alongside production
@@ -22,6 +23,13 @@ Read the
 Test Risky Feature Branches in Production Without Breaking Everything," Expo
 makes the experimentation-pod pattern a native Kubernetes capability.
 
+Expo supports **dual-mode deployments**, so each experiment has a clear owner.
+In **synced** mode (`mode: synced`), Git and a GitOps tool such as Argo CD own
+the workload, Helm renders it as a plain Deployment, and Expo only validates it.
+In **dynamic** mode (`mode: dynamic`), the experiment is an `Experiment`
+resource that Expo reconciles and manages end to end. Both modes can be used
+side by side from one Helm values file.
+
 ## Features
 
 - **Native Kubernetes Integration** - CRD-based declarative API with full
@@ -32,6 +40,8 @@ makes the experimentation-pod pattern a native Kubernetes capability.
 - **Configuration** - Per-experiment ConfigMaps with production merging
 - **Auto-Cleanup** - TTL-based expiration and git webhook integration
 - **Observability** - Real-time status, pod readiness, and traffic metrics
+
+![Expo - Diagram](assets/expo-diagram.jpg)
 
 ## Quick Start
 

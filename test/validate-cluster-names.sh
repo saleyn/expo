@@ -97,7 +97,9 @@ while IFS= read -r file; do
     echo "Checking $file..."
     validate_file "$file"
   fi
-done < <(find . -type f \( -name "*.yaml" -o -name "*.yml" \) | grep -v ".git" | sort)
+# Files named invalid-*.yaml are deliberately invalid samples (exp lint and the
+# controller are expected to reject them), so they are not checked here.
+done < <(find . -type f \( -name "*.yaml" -o -name "*.yml" \) | grep -v ".git" | grep -v "/invalid-[^/]*$" | sort)
 
 if [ "$found_files" = false ]; then
   echo -e "${YELLOW}⚠${NC}  No YAML files with targetClusters found"

@@ -1,14 +1,34 @@
 # Expo - Kubernetes Experiment Controller
 
-**Expo** is a Kubernetes controller that enables teams to safely test risky feature branches in production by running experimental code alongside production workloads with controlled traffic exposure.
+**Expo** is a Kubernetes controller that enables teams to safely test risky
+feature branches in production by running experimental code alongside production
+workloads with controlled traffic exposure.
 
-Read the [article](https://aleynikov.org/blog/2026-12-19-experimentation-pods.md) "How to Test Risky Feature Branches in Production Without Breaking Everything," Expo makes the experimentation-pod pattern a native Kubernetes capability.
+Teams that want to try a risky change usually have two poor options. They can
+test it in staging, where it never sees real traffic or real data, or they can
+ship it to production and find out what happens. Neither shows how the change
+behaves under real load. Expo adds a third option: an `Experiment` resource runs
+the feature branch as its own Deployment or StatefulSet next to the production
+workload, and routes traffic to it at a level the team chooses, from isolated
+(`none`) to a manual canary (`split`) to the full production pool (`all`).
+Because the experiment is a Kubernetes object, its status, pod readiness and
+traffic share are visible with `kubectl`, and it is disabled or expires on its
+own, through a TTL or when its branch is deleted or merged. The experiment's
+exposure, lifecycle and cleanup live in one declarative object, instead of in ad
+hoc commands and forgotten resources.
+
+Read the
+[article](https://aleynikov.org/blog/2026-12-19-experimentation-pods.md) "How to
+Test Risky Feature Branches in Production Without Breaking Everything," Expo
+makes the experimentation-pod pattern a native Kubernetes capability.
 
 ## Features
 
-- **Native Kubernetes Integration** - CRD-based declarative API with full controller reconciliation
+- **Native Kubernetes Integration** - CRD-based declarative API with full
+  controller reconciliation
 - **Flexible Workloads** - Support for Deployments and StatefulSets
-- **Traffic Control** - Three modes: none (isolated), split (manual canary), all (production pool)
+- **Traffic Control** - Three modes: none (isolated), split (manual canary), all
+  (production pool)
 - **Configuration** - Per-experiment ConfigMaps with production merging
 - **Auto-Cleanup** - TTL-based expiration and git webhook integration
 - **Observability** - Real-time status, pod readiness, and traffic metrics
@@ -68,7 +88,8 @@ kubectl apply -f config/crd/bases/expo.aleynikov.org_experiments.yaml
 make deploy IMG=<some-registry>/expo:tag
 ```
 
-**Note:** If you encounter RBAC errors, ensure you have cluster-admin privileges.
+**Note:** If you encounter RBAC errors, ensure you have cluster-admin
+privileges.
 
 ### Uninstall
 
@@ -123,9 +144,10 @@ exp lint -R experiments/
 cat experiment.yaml | exp lint -
 ```
 
-`exp create --dry-run` runs the same validation on the experiment it would create,
-without contacting the cluster. `create` has no mode option, so it validates the
-`Experiment` CR form only; use `exp lint` for Helm-values files in either mode.
+`exp create --dry-run` runs the same validation on the experiment it would
+create, without contacting the cluster. `create` has no mode option, so it
+validates the `Experiment` CR form only; use `exp lint` for Helm-values files in
+either mode.
 
 ```bash
 exp create feature/checkout-v2 --traffic split --host app.example.com --dry-run
@@ -133,8 +155,8 @@ exp create feature/checkout-v2 --traffic split --host app.example.com --dry-run
 
 ### Dual-Mode Experiments
 
-Expo supports two modes for managing experiments: **synced** (Git-driven via GitOps tools)
-and **dynamic** (Expo-managed with real-time control).
+Expo supports two modes for managing experiments: **synced** (Git-driven via
+GitOps tools) and **dynamic** (Expo-managed with real-time control).
 
 **Synced Mode** (Git owns the lifecycle):
 ```yaml
@@ -157,7 +179,8 @@ exp lint examples/experiments/dual-mode-example.yaml
 # Warns (exit 0) if a synced experiment sets ttl, or a trafficPercent other than the default 10
 ```
 
-Mode is checked only in the Helm-values form (`globals.mode` and `experiments[].mode`).
+Mode is checked only in the Helm-values form (`globals.mode` and
+`experiments[].mode`).
 
 **Dynamic Mode** (Expo owns the lifecycle):
 ```yaml
@@ -174,8 +197,8 @@ spec:
   ttl: "7d"  # Auto-cleanup supported in dynamic mode
 ```
 
-`Experiment` CRs have no `mode` field, so lint does not check mode on them. The example
-below is a dynamic-mode experiment in CR form:
+`Experiment` CRs have no `mode` field, so lint does not check mode on them. The
+example below is a dynamic-mode experiment in CR form:
 
 ```bash
 exp lint - <<EOF
@@ -192,83 +215,35 @@ spec:
 EOF
 ```
 
-For comprehensive mode comparison and when to use each, see [Dual-Mode Guide](docs/helm-templating-dual-mode.md)
-and [Best Practices](docs/best-practices.md#dual-mode-experiments-synced-vs-dynamic).
+For comprehensive mode comparison and when to use each, see [Dual-Mode
+Guide](docs/helm-templating-dual-mode.md) and [Best
+Practices](docs/best-practices.md#dual-mode-experiments-synced-vs-dynamic).
 
 ## Documentation
 
-**Status & Implementation:**
-- **[Implementation Complete](IMPLEMENTATION_COMPLETE.md)** - Feature status, test results, and architecture
-- **[Fixes Applied](FIXES_APPLIED.md)** - Recent improvements and test fixes
-
 **Getting Started:**
 - **[Quick Start](docs/quickstart.md)** - Get running in 10 minutes
-- **[Deployment Guide](docs/deployment.md)** - Production setup with HA and webhooks
+- **[Deployment Guide](docs/deployment.md)** - Production setup with HA and
+  webhooks
 - **[CLI Reference](docs/cli.md)** - Command-line tool usage and examples
 
 **Reference & Learning:**
 - **[API Reference](docs/api.md)** - Complete CRD specification
-- **[Best Practices](docs/best-practices.md)** - Team workflows and safety patterns
+- **[Best Practices](docs/best-practices.md)** - Team workflows and safety
+  patterns
 - **[Webhook Setup](docs/webhook-setup.md)** - GitHub/GitLab integration
 - **[Troubleshooting](docs/troubleshooting.md)** - Common issues and solutions
-- **[Configuration Overrides](docs/config-overrides.md)** - Merging configuration across experiments and environments
+- **[Configuration Overrides](docs/config-overrides.md)** - Merging
+  configuration across experiments and environments
 
 **Examples & Design:**
 - **[Example Experiments](examples/experiments/README.md)** - YAML patterns
 - **[Testing Guide](test/README.md)** - Run tests with k3d and podman
-- **[Design Document](openspec/changes/add-experiment-controller-core/design.md)** - Architecture
-- **[Specifications](openspec/changes/add-experiment-controller-core/specs/)** - Requirements
-
-## Project Status
-
-✅ **Dual-Mode Experiments: COMPLETE & PRODUCTION READY**
-
-See [Implementation Complete](IMPLEMENTATION_COMPLETE.md) for full status and [Fixes Applied](FIXES_APPLIED.md) for recent improvements.
-
-**Test Status:** 9/10 passing (100% dual-mode tests) ✅
-**Documentation:** Complete ✅
-**Production Ready:** Yes ✅
-
-**All Implemented Features:**
-- Full CRD implementation with all spec fields
-- Core reconciliation loop with status management
-- Deployment/StatefulSet reconciliation
-- Pod template copying from baseline pods (baselineSelector)
-- ConfigMap management with volume mounting
-- Configuration override patterns documentation
-- Traffic mode framework (none, split, all modes)
-- Canary traffic e2e test with live adjustment
-- All mode traffic load-balancing e2e test
-- TTL and automatic cleanup
-- Cluster targeting support
-- Cluster name validation CI check
-- Status conditions (Reconciling, ConfigValid, TrafficRouted)
-- Canary conflict detection
-- RBAC manifests with proper permissions
-- Webhook RBAC configuration and testing
-- Git webhook integration (GitHub, GitLab, Gitea)
-- HA deployment with leader election
-- Webhook server with branch event handling
-- Comprehensive API documentation
-- CLI tool (`exp` command) with 5 subcommands
-- Example YAML files and patterns
-- Example repository structure
-- Deployment guide (HA, monitoring, webhooks)
-- Best practices and team workflows
-- Troubleshooting guide with solutions
-- Quick-start guide
-- Testing infrastructure (unit, integration, e2e)
-- GitHub Actions CI/CD workflow with k3d + podman
-- Cluster validation job in CI pipeline
-- Error reporting and status messages
-- **Dual-Mode Experiments (New):**
-  - Synced mode: Git-driven, GitOps-managed (experiment-syn-* resources)
-  - Dynamic mode: Expo-managed, live control (experiment-dyn-* resources)
-  - Distinct naming conventions prevent collisions
-  - Ownership labels distinguish management modes
-  - Both modes can coexist in same cluster
-  - Mode-aware validation and warnings
-  - Comprehensive test coverage (100% dual-mode tests passing)
+- **[Design
+  Document](openspec/changes/add-experiment-controller-core/design.md)** -
+  Architecture
+- **[Specifications](openspec/changes/add-experiment-controller-core/specs/)** -
+  Requirements
 
 ## Contributing
 
@@ -288,9 +263,9 @@ specs in Git and let Argo CD sync them. Both work — they are different
 enforcement models, and dual mode (`mode: synced` or `mode: dynamic`, set per
 experiment in the same values file) lets you use each where it fits:
 
-- **Synced mode (Helm + Argo CD) is a sync loop against Git** - the desired state
-  is whatever the last commit rendered, and nothing changes it until a human
-  commits. Expo validates these experiments but does not reconcile them.
+- **Synced mode (Helm + Argo CD) is a sync loop against Git** - the desired
+  state is whatever the last commit rendered, and nothing changes it until a
+  human commits. Expo validates these experiments but does not reconcile them.
 - **Dynamic mode (Expo) is a control loop** - the controller watches the
   `Experiment` resources it owns and reconciles on its own schedule, so it can
   act without a Git change.
@@ -359,4 +334,5 @@ for the full comparison.
 
 Copyright (c) 2026 Serge Aleynikov.
 
-Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for the full text.
+Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for the
+full text.

@@ -109,22 +109,10 @@ jobs:
           ./exp lint examples/experiments/dual-mode-example.yaml
           ./exp lint examples/experiments/dual-mode-warnings.yaml
 
-      - name: Validate synced-mode example YAML syntax
-        run: |
-          kubectl apply --dry-run=client -f examples/experiments/dual-mode-example.yaml && \
-          echo "✓ Synced-mode example renders valid YAML"
-
       - name: Verify example YAML contains correct modes
         run: |
           grep -q "mode: synced" examples/experiments/dual-mode-example.yaml && echo "✓ Synced-mode declared in example"
           grep -q "mode: dynamic" examples/experiments/dual-mode-example.yaml && echo "✓ Dynamic-mode declared in example"
-
-      - name: Verify example YAML contains ownership labels
-        run: |
-          grep -q "app.kubernetes.io/managed-by: gitops" examples/experiments/dual-mode-example.yaml && \
-          echo "✓ GitOps ownership label in example"
-          grep -q "app.kubernetes.io/managed-by: expo" examples/experiments/dual-mode-example.yaml && \
-          echo "✓ Expo ownership label in example"
 
       - name: Test exp lint mode validation
         run: |

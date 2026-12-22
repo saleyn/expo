@@ -146,13 +146,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y podman
 
-      - name: Start Podman service
+      - name: Start rootful Podman service
+        # k3s needs cgroup controllers that rootless podman cannot delegate, so the cluster
+        # runs on rootful podman, as in test/run-k3d-tests.sh.
         run: |
-          podman system reset -f || true
-          podman system service --time=0 &
-          sleep 2
-          # k3d must talk to podman, not the runner's Docker daemon
-          echo "DOCKER_HOST=unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock" >> "$GITHUB_ENV"
+          sudo podman system service --time=0 unix:///run/podman/podman.sock > "$RUNNER_TEMP/podman-service.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            sudo test -S /run/podman/podman.sock && break
+            sleep 1
+          done
+          if ! sudo test -S /run/podman/podman.sock; then
+            cat "$RUNNER_TEMP/podman-service.log"
+            echo "ERROR: podman API socket did not appear"
+            exit 1
+          fi
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
 
       - name: Download image artifact
         uses: actions/download-artifact@v4
@@ -162,26 +170,29 @@ jobs:
 
       - name: Load image
         run: |
-          podman load -i /tmp/images/expo.tar
+          sudo podman load -i /tmp/images/expo.tar
 
       - name: Create k3d cluster
         # Fail within minutes if k3s never becomes ready, instead of hanging until the job timeout.
         timeout-minutes: 8
         run: |
           mkdir -p /tmp/k3d-test
-          k3d cluster create expo-ci \
+          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d cluster create expo-ci \
             --agents=2 \
             --servers=1 \
             --no-lb \
             --k3s-arg "--kubelet-arg=feature-gates=KubeletInUserNamespace=true@all:*" \
             --volume /tmp/k3d-test:/var/lib/rancher/k3s/server/manifests \
+            --kubeconfig-update-default=false \
+            --kubeconfig-switch-context=false \
             --wait --timeout 5m
-          sleep 5
-          kubectl get nodes
+          # Written as the invoking user, so the kubeconfig is not root-owned.
+          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d kubeconfig get expo-ci > "$RUNNER_TEMP/kubeconfig"
+          KUBECONFIG="$RUNNER_TEMP/kubeconfig" kubectl get nodes
 
       - name: Import controller image into cluster
         run: |
-          k3d image import localhost:5000/expo:${{ github.sha }} -c expo-ci
+          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d image import localhost:5000/expo:${{ github.sha }} -c expo-ci
 
       - name: Wait for cluster readiness
         run: |
@@ -217,10 +228,18 @@ jobs:
           echo "=== Deployments ==="
           kubectl get deployments -A
 
+      - name: Collect k3s server logs on failure
+        if: failure()
+        run: |
+          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d node list || true
+          sudo podman logs --tail=200 k3d-expo-ci-server-0 || true
+
+
       - name: Cleanup cluster
         if: always()
         run: |
-          k3d cluster delete expo-ci || true
+          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d cluster delete expo-ci || true
+          sudo pkill -f "podman system service --time=0 unix:///run/podman/podman.sock" || true
 
   e2e-tests:
     name: End-to-End Tests
@@ -246,13 +265,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y podman
 
-      - name: Start Podman service
+      - name: Start rootful Podman service
+        # k3s needs cgroup controllers that rootless podman cannot delegate, so the cluster
+        # runs on rootful podman, as in test/run-k3d-tests.sh.
         run: |
-          podman system reset -f || true
-          podman system service --time=0 &
-          sleep 2
-          # k3d must talk to podman, not the runner's Docker daemon
-          echo "DOCKER_HOST=unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock" >> "$GITHUB_ENV"
+          sudo podman system service --time=0 unix:///run/podman/podman.sock > "$RUNNER_TEMP/podman-service.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            sudo test -S /run/podman/podman.sock && break
+            sleep 1
+          done
+          if ! sudo test -S /run/podman/podman.sock; then
+            cat "$RUNNER_TEMP/podman-service.log"
+            echo "ERROR: podman API socket did not appear"
+            exit 1
+          fi
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
 
       - name: Download image artifact
         uses: actions/download-artifact@v4
@@ -262,22 +289,24 @@ jobs:
 
       - name: Load image
         run: |
-          podman load -i /tmp/images/expo.tar
+          sudo podman load -i /tmp/images/expo.tar
 
       - name: Create k3d cluster for e2e
         timeout-minutes: 8
         run: |
-          k3d cluster create expo-e2e \
+          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d cluster create expo-e2e \
             --agents=2 \
             --servers=1 \
             --no-lb \
             --k3s-arg "--kubelet-arg=feature-gates=KubeletInUserNamespace=true@all:*" \
+            --kubeconfig-update-default=false \
+            --kubeconfig-switch-context=false \
             --wait --timeout 5m
-          sleep 5
+          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d kubeconfig get expo-e2e > "$RUNNER_TEMP/kubeconfig"
 
       - name: Import controller image into cluster
         run: |
-          k3d image import localhost:5000/expo:${{ github.sha }} -c expo-e2e
+          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d image import localhost:5000/expo:${{ github.sha }} -c expo-e2e
 
       - name: Deploy controller
         run: |
@@ -289,10 +318,12 @@ jobs:
         run: E2E_EXTERNAL_CLUSTER=true go test -tags=e2e ./test/e2e/ -v -ginkgo.v
         timeout-minutes: 10
 
+
       - name: Cleanup cluster
         if: always()
         run: |
-          k3d cluster delete expo-e2e || true
+          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d cluster delete expo-e2e || true
+          sudo pkill -f "podman system service --time=0 unix:///run/podman/podman.sock" || true
 
   lint:
     name: Code Quality

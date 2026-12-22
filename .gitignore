@@ -11,7 +11,7 @@ Dockerfile.cross
 *.test
 
 # Output of the go coverage tool, specifically when used with LiteIDE
-*.out
+_build/*.out
 
 # Go workspace file
 go.work

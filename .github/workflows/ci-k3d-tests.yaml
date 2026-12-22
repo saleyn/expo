@@ -52,7 +52,7 @@ jobs:
         uses: codecov/codecov-action@v3
         if: always()
         with:
-          files: ./coverage.out
+          files: ./_build/coverage.out
           flags: unittests
 
   build-image:

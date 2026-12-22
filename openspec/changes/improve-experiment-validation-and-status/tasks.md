@@ -53,12 +53,12 @@
 
 ## 8. CLI Tool Enhancement (exp lint)
 
-- [ ] 8.1 Enhance `exp lint` to validate naming convention against `experiment-dyn-*` for Experiment CRs. Verify: `exp lint invalid-name.yaml` reports naming error
-- [ ] 8.2 Add traffic mode validation to `exp lint`. Verify: `exp lint invalid-traffic.yaml` reports traffic mode error
-- [ ] 8.3 Add host requirement validation to `exp lint` for split/all modes. Verify: `exp lint split-no-host.yaml` reports missing host error
-- [ ] 8.4 Add cluster name validation to `exp lint` (use cluster list from config file or flag). Verify: `exp lint invalid-cluster.yaml` reports invalid cluster name with list of valid clusters
-- [ ] 8.5 Add baseline selector validation to `exp lint`: warns if selector appears suspicious (e.g., label doesn't match Kubernetes conventions). Verify: `exp lint suspicious-selector.yaml` reports warning
-- [ ] 8.6 Add unit tests for all `exp lint` validation rules. Verify: `go test ./cmd/exp/... -run Lint` passes
+- [x] 8.1 Enhance `exp lint` to validate naming convention against `experiment-dyn-*` for Experiment CRs. Verify: `exp lint invalid-name.yaml` reports naming error
+- [x] 8.2 Add traffic mode validation to `exp lint`. Verify: `exp lint invalid-traffic.yaml` reports traffic mode error
+- [x] 8.3 Add host requirement validation to `exp lint` for split/all modes. Verify: `exp lint split-no-host.yaml` reports missing host error
+- [x] 8.4 Add cluster name validation to `exp lint` (use cluster list from config file or flag). Verify: `exp lint invalid-cluster.yaml` reports invalid cluster name with list of valid clusters
+- [x] 8.5 Add baseline selector validation to `exp lint`: warns if selector appears suspicious (e.g., label doesn't match Kubernetes conventions). Verify: `exp lint suspicious-selector.yaml` reports warning
+- [x] 8.6 Add unit tests for all `exp lint` validation rules. Verify: `go test ./cmd/exp/... -run Lint` passes
 
 ## 9. Documentation and Examples
 

@@ -4,9 +4,27 @@ The `exp` command-line tool provides an easy way to manage experiments without w
 
 ## Installation
 
-Build the CLI:
+Download a prebuilt binary from the latest release (no Go needed). Binaries are
+published for Linux and macOS, on amd64 and arm64:
 ```bash
-go build -o /usr/local/bin/exp ./cmd/exp/main.go
+curl -fsSL -o exp https://github.com/saleyn/expo/releases/latest/download/exp-linux-amd64
+chmod +x exp
+sudo mv exp /usr/local/bin/
+```
+
+The same build is also published as `kubectl-expo`. Install it under that name to
+run `kubectl expo ...`:
+```bash
+curl -fsSL -o kubectl-expo https://github.com/saleyn/expo/releases/latest/download/kubectl-expo-linux-amd64
+chmod +x kubectl-expo
+sudo mv kubectl-expo /usr/local/bin/
+```
+
+To build from source (requires Go and a checkout of this repository). The binary
+reports the version in the `VERSION` file:
+```bash
+make build-cli
+sudo mv _build/exp /usr/local/bin/
 ```
 
 Verify installation:

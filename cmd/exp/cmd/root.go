@@ -20,6 +20,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// version is the CLI version. Release builds set it with -ldflags from the release tag.
+var version = "dev"
+
 // NewRootCmd creates the root command for the exp CLI
 func NewRootCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -29,7 +32,7 @@ func NewRootCmd() *cobra.Command {
 
 Experiments allow you to safely test risky feature branches in production
 with controlled traffic exposure.`,
-		Version: "0.1.0",
+		Version: version,
 	}
 
 	// Add subcommands

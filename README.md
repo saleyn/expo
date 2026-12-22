@@ -51,6 +51,55 @@ side by side from one Helm values file.
 
 ## Quick Start
 
+### Install
+
+Install the controller, its CRD and RBAC with one command. No checkout, Go or
+Docker is needed:
+
+```sh
+kubectl apply -f https://github.com/saleyn/expo/releases/latest/download/install.yaml
+```
+
+The manifest runs the `ghcr.io/saleyn/expo` image for that release in the
+`expo-system` namespace. To pin a version, use the release's own file, for example
+`https://github.com/saleyn/expo/releases/download/0.1.0/install.yaml`.
+
+Wait for the controller to start:
+
+```sh
+kubectl -n expo-system rollout status deployment/expo-controller-manager
+```
+
+**Note:** Installing the CRD and cluster RBAC requires cluster-admin privileges.
+
+### Install the exp CLI
+
+`exp` is a standalone command-line tool. It reads your kubeconfig, so it uses the
+cluster that `kubectl` uses. Download the binary for your platform from the latest
+release, make it executable, and put it on your `PATH`:
+
+```sh
+# Linux amd64. Also published: exp-linux-arm64, exp-darwin-amd64, exp-darwin-arm64
+curl -fsSL -o exp https://github.com/saleyn/expo/releases/latest/download/exp-linux-amd64
+chmod +x exp
+sudo mv exp /usr/local/bin/
+exp --version
+```
+
+To run it as `kubectl expo`, install the `kubectl-expo` file instead. kubectl finds
+plugins by that name on your `PATH`:
+
+```sh
+curl -fsSL -o kubectl-expo https://github.com/saleyn/expo/releases/latest/download/kubectl-expo-linux-amd64
+chmod +x kubectl-expo
+sudo mv kubectl-expo /usr/local/bin/
+kubectl expo --version
+```
+
+On macOS, Gatekeeper may block a downloaded binary. If it does, run
+`xattr -d com.apple.quarantine <file>` on it. Windows binaries are not published.
+To build from source instead, see the [CLI Reference](docs/cli.md).
+
 ### Create Your First Experiment
 
 ```yaml
@@ -92,12 +141,6 @@ make build
 make docker-build docker-push IMG=<some-registry>/expo:tag
 ```
 
-### Install CRDs
-
-```sh
-kubectl apply -f config/crd/bases/expo.aleynikov.org_experiments.yaml
-```
-
 ### Deploy to Cluster
 
 ```sh
@@ -113,6 +156,14 @@ privileges.
 make undeploy
 kubectl delete -f config/crd/bases/expo.aleynikov.org_experiments.yaml
 ```
+
+For a release install, delete with the same manifest you installed:
+
+```sh
+kubectl delete -f https://github.com/saleyn/expo/releases/latest/download/install.yaml
+```
+
+Deleting the CRD also deletes every `Experiment` in the cluster.
 
 ## Usage
 
@@ -172,7 +223,8 @@ exp create feature/checkout-v2 --traffic split --host app.example.com --dry-run
 ### Dual-Mode Experiments
 
 Expo supports two modes for managing experiments: **synced** (Git-driven via
-GitOps tools) and **dynamic** (Expo-managed with real-time control).
+GitOps tools, such as ArgoCD) and **dynamic** (Expo-managed with real-time
+control).
 
 **Synced Mode** (Git owns the lifecycle):
 ```yaml

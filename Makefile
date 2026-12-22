@@ -1,5 +1,7 @@
 # Image URL to use all building/pushing image targets
 IMG ?= controller:latest
+# Version of the binaries and images, read from the VERSION file.
+APP_VERSION ?= $(shell tr -d '[:space:]' < VERSION)
 # YEAR defines the year value used for substituting the YEAR placeholder in the boilerplate header.
 YEAR ?= $(shell date +%Y)
 
@@ -137,7 +139,12 @@ lint lint-fmt lint-fix lint-config: export GOTOOLCHAIN = $(LINT_GOTOOLCHAIN)
 
 .PHONY: build
 build: manifests generate fmt vet ## Build manager binary.
-	go build -o _build/manager cmd/main.go
+	go build -ldflags "-X main.version=$(APP_VERSION)" -o _build/manager cmd/main.go
+
+.PHONY: build-cli
+build-cli: ## Build the exp CLI into _build/exp, reporting the version from VERSION.
+	mkdir -p _build
+	go build -trimpath -ldflags "-s -w -X github.com/saleyn/expo/cmd/exp/cmd.version=$(APP_VERSION)" -o _build/exp ./cmd/exp
 
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.
@@ -150,7 +157,7 @@ run: manifests generate fmt vet ## Run a controller from your host.
 # make docker-build IMG=<img> BASE_IMAGE=docker.io/library/golang:1.26
 .PHONY: docker-build
 docker-build: ## Build docker image with the manager.
-	$(CONTAINER_TOOL) build $(if $(BASE_IMAGE),--build-arg BASE_IMAGE=$(BASE_IMAGE)) -t ${IMG} .
+	$(CONTAINER_TOOL) build $(if $(BASE_IMAGE),--build-arg BASE_IMAGE=$(BASE_IMAGE)) --build-arg VERSION=$(APP_VERSION) -t ${IMG} .
 
 .PHONY: docker-push
 docker-push: ## Push docker image with the manager.
@@ -169,7 +176,7 @@ docker-buildx: ## Build and push docker image for the manager for cross-platform
 	sed -e '1 s/\(^FROM\)/FROM --platform=\$$\{BUILDPLATFORM\}/; t' -e ' 1,// s//FROM --platform=\$$\{BUILDPLATFORM\}/' Dockerfile > Dockerfile.cross
 	- $(CONTAINER_TOOL) buildx create --name experiment-k8s-controller-builder
 	$(CONTAINER_TOOL) buildx use experiment-k8s-controller-builder
-	- $(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) $(if $(BASE_IMAGE),--build-arg BASE_IMAGE=$(BASE_IMAGE)) --tag ${IMG} -f Dockerfile.cross .
+	- $(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) $(if $(BASE_IMAGE),--build-arg BASE_IMAGE=$(BASE_IMAGE)) --build-arg VERSION=$(APP_VERSION) --tag ${IMG} -f Dockerfile.cross .
 	- $(CONTAINER_TOOL) buildx rm experiment-k8s-controller-builder
 	rm Dockerfile.cross
 
@@ -274,6 +281,24 @@ $(GOLANGCI_LINT): $(LOCALBIN)
 # $1 - target path with name of binary
 # $2 - package url which can be installed
 # $3 - specific version of package
+##@ Release
+
+# Usage: make bump-version            (increments the patch number, e.g. 0.1.0 -> 0.1.1)
+#        make bump-version VSN=0.2.0  (sets the version explicitly)
+.PHONY: bump-version
+bump-version: ## Set VERSION (patch bump by default, or VSN=<x.y.z>) and update README version references.
+	@OLD=$$(tr -d '[:space:]' < VERSION); \
+	if [ -n "$(VSN)" ]; then NEW="$(VSN)"; \
+	else NEW=$$(echo "$$OLD" | awk -F'[.-]' '{print $$1"."$$2"."$$3+1}'); fi; \
+	if ! echo "$$NEW" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$$'; then \
+		echo "ERROR: '$$NEW' is not a semantic version (e.g. 0.2.0)" >&2; exit 1; \
+	fi; \
+	if [ "$$NEW" = "$$OLD" ]; then echo "ERROR: VERSION is already $$OLD" >&2; exit 1; fi; \
+	OLD_RE=$$(echo "$$OLD" | sed 's/\./\\./g'); \
+	printf '%s\n' "$$NEW" > VERSION; \
+	sed -i.bak -e "s/expo:$$OLD_RE\\b/expo:$$NEW/g" -e "s/\`$$OLD_RE\`/\`$$NEW\`/g" README.md && rm -f README.md.bak; \
+	echo "Bumped version $$OLD -> $$NEW (VERSION and README.md updated)"
+
 define go-install-tool
 @[ -f "$(1)-$(3)" ] && [ "$$(readlink -- "$(1)" 2>/dev/null)" = "$(1)-$(3)" ] || { \
 set -e; \

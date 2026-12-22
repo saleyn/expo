@@ -27,6 +27,7 @@ import (
 	// to ensure that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -34,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
@@ -44,10 +46,23 @@ import (
 	// +kubebuilder:scaffold:imports
 )
 
+// version is the manager version. Release and make builds set it with -ldflags from VERSION.
+var version = "dev"
+
+// buildInfo is the expo_build_info gauge: always 1, with the version in its label.
+var buildInfo = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+	Name: "expo_build_info",
+	Help: "Build information of the Expo controller. Always 1; the version label holds the version.",
+}, []string{"version"})
+
 var (
 	scheme   = runtime.NewScheme()
 	setupLog = ctrl.Log.WithName("setup")
 )
+
+func init() {
+	metrics.Registry.MustRegister(buildInfo)
+}
 
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
@@ -219,7 +234,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	setupLog.Info("Starting manager")
+	buildInfo.WithLabelValues(version).Set(1)
+	setupLog.Info("Starting manager", "version", version)
 	if gitWebhookAddr != "" {
 		setupGitWebhookServer(mgr, gitWebhookAddr)
 	}

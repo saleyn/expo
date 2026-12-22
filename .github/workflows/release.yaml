@@ -215,10 +215,12 @@ jobs:
         env:
           GOOS:   ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
+          VERSION: ${{ needs.detect.outputs.version }}
           CGO_ENABLED: "0"
         run: |
-          OUT="exp-${{ needs.detect.outputs.version }}-${GOOS}-${GOARCH}"
-          go build -trimpath -ldflags "-s -w" -o "$OUT" ./cmd/exp
+          # Asset names carry no version, so releases/latest/download/<name> always works.
+          OUT="exp-${GOOS}-${GOARCH}"
+          go build -trimpath -ldflags "-s -w -X github.com/saleyn/expo/cmd/exp/cmd.version=${VERSION}" -o "$OUT" ./cmd/exp
           ls -lh "$OUT"
 
       - name: Upload binary
@@ -288,6 +290,21 @@ jobs:
           merge-multiple: true
           path: downloads
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build install manifest
+        # One file with the CRDs, RBAC and controller Deployment for this version. It uses the
+        # image that publish-image.yaml pushes for the same tag.
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+        run: |
+          make build-installer IMG="ghcr.io/${{ github.repository_owner }}/expo:${VERSION}"
+          test -s dist/install.yaml
+
       - name: Prepare release files
         run: |
           mkdir -p release-artifacts
@@ -298,8 +315,11 @@ jobs:
             exit 1
           fi
           cp "${FILES[@]}" release-artifacts/
-          # SHA-256 digests of the release binaries
-          (cd release-artifacts && sha256sum exp-* > SHA256SUMS)
+          cp dist/install.yaml release-artifacts/install.yaml
+          # kubectl runs plugins named kubectl-<name> from PATH, so this copy makes `kubectl expo` work
+          (cd release-artifacts && for f in exp-*; do cp "$f" "kubectl-expo-${f#exp-}"; done)
+          # SHA-256 digests of the binaries, the kubectl plugin and the install manifest
+          (cd release-artifacts && sha256sum exp-* kubectl-expo-* install.yaml > SHA256SUMS)
           cat release-artifacts/SHA256SUMS
 
       - name: Create GitHub Release ${{ needs.detect.outputs.version }}

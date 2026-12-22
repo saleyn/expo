@@ -38,10 +38,10 @@
 
 ## 6. Status Conditions: TrafficRouted
 
-- [ ] 6.1 Add TrafficRouted condition to Experiment status struct. Verify: `kubectl describe experiment` shows TrafficRouted condition
-- [ ] 6.2 For `traffic: none` experiments, always set TrafficRouted=true (no routing needed). Verify: Create `traffic: none` experiment, check TrafficRouted=true immediately
-- [ ] 6.3 For `traffic: split` and `traffic: all`, track Service and Ingress creation: TrafficRouted=false while pending, true when created. Verify: Create split-mode experiment, check TrafficRouted progresses from false→true
-- [ ] 6.4 Implement canary conflict detection: set TrafficRouted=false with conflict message if another split experiment exists on same host. Verify: Create two split experiments on same host, second one has TrafficRouted=false with conflict message
+- [x] 6.1 Add TrafficRouted condition to Experiment status struct. Verify: `kubectl describe experiment` shows TrafficRouted condition
+- [x] 6.2 For `traffic: none` experiments, always set TrafficRouted=true (no routing needed). Verify: Create `traffic: none` experiment, check TrafficRouted=true immediately
+- [x] 6.3 For `traffic: split` and `traffic: all`, track Service and Ingress creation: TrafficRouted=false while pending, true when created. Verify: Create split-mode experiment, check TrafficRouted progresses from false→true
+- [x] 6.4 Implement canary conflict detection: set TrafficRouted=false with conflict message if another split experiment exists on same host. Verify: Create two split experiments on same host, second one has TrafficRouted=false with conflict message
 - [ ] 6.5 Add integration test for TrafficRouted condition in all traffic modes. Verify: `go test ./test/integration/... -run TrafficRouted` passes
 
 ## 7. Status Conditions: Ready

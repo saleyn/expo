@@ -54,7 +54,7 @@ git push origin feature/my-feature
 
 ```bash
 # List all checkout team experiments
-exp list -n production | grep checkout
+expo list -n production | grep checkout
 
 # Watch specific experiment
 kubectl get experiment my-feature -w
@@ -70,13 +70,13 @@ kubectl logs -l experiment=my-feature -f
 
 ```bash
 # Start at 10%
-exp set-traffic my-feature --mode split --percent 10
+expo set-traffic my-feature --mode split --percent 10
 
 # Monitor for 2-4 hours, then increase
-exp set-traffic my-feature --percent 25
+expo set-traffic my-feature --percent 25
 
 # Continue monitoring, then full rollout
-exp set-traffic my-feature --percent 100
+expo set-traffic my-feature --percent 100
 
 # After validation, merge to main
 ```
@@ -85,7 +85,7 @@ exp set-traffic my-feature --percent 100
 
 Automatic: When PR is merged, experiment auto-disables (via `disableOnMerge: true`)
 
-Manual: `exp disable my-feature --force`
+Manual: `expo disable my-feature --force`
 
 ## Pre-Commit Checklist
 
@@ -220,7 +220,7 @@ Approval required from: `@checkout-team`, `@platform-team`
 ## Related Documentation
 
 - [Best Practices](../../../docs/best-practices.md) - Team workflows
-- [CLI Reference](../../../docs/cli.md) - exp commands
+- [CLI Reference](../../../docs/cli.md) - expo commands
 - [Troubleshooting](../../../docs/troubleshooting.md) - Common issues
 - [Deployment Guide](../../../docs/deployment.md) - Infrastructure setup
 

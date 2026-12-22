@@ -72,32 +72,50 @@ kubectl -n expo-system rollout status deployment/expo-controller-manager
 
 **Note:** Installing the CRD and cluster RBAC requires cluster-admin privileges.
 
-### Install the exp CLI
+### Install the expo CLI
 
-`exp` is a standalone command-line tool. It reads your kubeconfig, so it uses the
-cluster that `kubectl` uses. Download the binary for your platform from the latest
-release, make it executable, and put it on your `PATH`:
+`expo` is a standalone command-line tool. It reads your kubeconfig, so it uses the
+cluster that `kubectl` uses. Download the binary for your platform from the
+[latest release](https://github.com/saleyn/expo/releases/latest) and put it on your
+`PATH`. Each platform also has a `kubectl-expo` build, which runs as `kubectl expo`.
 
-```sh
-# Linux amd64. Also published: exp-linux-arm64, exp-darwin-amd64, exp-darwin-arm64
-curl -fsSL -o exp https://github.com/saleyn/expo/releases/latest/download/exp-linux-amd64
-chmod +x exp
-sudo mv exp /usr/local/bin/
-exp --version
-```
+- **Linux** (amd64 shown; use `expo-linux-arm64` on ARM64):
+  ```sh
+  curl -fsSL -o expo https://github.com/saleyn/expo/releases/latest/download/expo-linux-amd64
+  chmod +x expo
+  sudo mv expo /usr/local/bin/
+  expo --version
+  ```
+  For `kubectl expo`, download `kubectl-expo-linux-amd64`, save it as
+  `kubectl-expo`, and move it to `/usr/local/bin/`:
+  ```sh
+  curl -fsSL -o kubectl-expo https://github.com/saleyn/expo/releases/latest/download/kubectl-expo-linux-amd64
+  chmod +x kubectl-expo
+  sudo mv kubectl-expo /usr/local/bin/
+  kubectl expo --version
+  ```
 
-To run it as `kubectl expo`, install the `kubectl-expo` file instead. kubectl finds
-plugins by that name on your `PATH`:
+- **macOS** (`darwin-arm64` for Apple Silicon, `darwin-amd64` for Intel):
+  ```sh
+  curl -fsSL -o expo https://github.com/saleyn/expo/releases/latest/download/expo-darwin-arm64
+  chmod +x expo
+  sudo mv expo /usr/local/bin/
+  expo --version
+  ```
+  For `kubectl expo`, use `kubectl-expo-darwin-<arch>` the same way as on Linux.
+  If Gatekeeper blocks a downloaded binary, run `xattr -d com.apple.quarantine
+  <file>` on it.
 
-```sh
-curl -fsSL -o kubectl-expo https://github.com/saleyn/expo/releases/latest/download/kubectl-expo-linux-amd64
-chmod +x kubectl-expo
-sudo mv kubectl-expo /usr/local/bin/
-kubectl expo --version
-```
+- **Windows** (amd64 or arm64):
+  ```powershell
+  Invoke-WebRequest -Uri https://github.com/saleyn/expo/releases/latest/download/expo-windows-amd64.exe -OutFile expo.exe
+  expo.exe --version
+  ```
+  Move `expo.exe` to a folder on your `PATH`. For `kubectl expo`, download
+  `kubectl-expo-windows-amd64.exe` and rename it to `kubectl-expo.exe`. If
+  SmartScreen warns about the unsigned binary, choose "More info" and then "Run
+  anyway".
 
-On macOS, Gatekeeper may block a downloaded binary. If it does, run
-`xattr -d com.apple.quarantine <file>` on it. Windows binaries are not published.
 To build from source instead, see the [CLI Reference](docs/cli.md).
 
 ### Create Your First Experiment
@@ -194,30 +212,30 @@ kubectl patch experiment feature-checkout-v2 \
 
 ### Lint Experiment Manifests
 
-Validate manifests locally before they reach the cluster. `exp lint` applies the
+Validate manifests locally before they reach the cluster. `expo lint` applies the
 same field constraints the CRD enforces (traffic mode, traffic percent, workload
 type, required fields) plus the controller's semantic rules, so a typo is caught
 instead of silently rendering nothing.
 
 ```bash
 # A single file, a directory, or a glob
-exp lint experiments/checkout-v2.yaml
-exp lint experiments/
+expo lint experiments/checkout-v2.yaml
+expo lint experiments/
 
 # Recurse into subdirectories
-exp lint -R experiments/
+expo lint -R experiments/
 
 # Read from stdin
-cat experiment.yaml | exp lint -
+cat experiment.yaml | expo lint -
 ```
 
-`exp create --dry-run` runs the same validation on the experiment it would
+`expo create --dry-run` runs the same validation on the experiment it would
 create, without contacting the cluster. `create` has no mode option, so it
-validates the `Experiment` CR form only; use `exp lint` for Helm-values files in
+validates the `Experiment` CR form only; use `expo lint` for Helm-values files in
 either mode.
 
 ```bash
-exp create feature/checkout-v2 --traffic split --host app.example.com --dry-run
+expo create feature/checkout-v2 --traffic split --host app.example.com --dry-run
 ```
 
 ### Dual-Mode Experiments
@@ -243,7 +261,7 @@ experiments:
 
 Validate synced-mode experiments:
 ```bash
-exp lint examples/experiments/dual-mode-example.yaml
+expo lint examples/experiments/dual-mode-example.yaml
 # Warns (exit 0) if a synced experiment sets ttl, or a trafficPercent other than the default 10
 ```
 
@@ -269,7 +287,7 @@ spec:
 example below is a dynamic-mode experiment in CR form:
 
 ```bash
-exp lint - <<EOF
+expo lint - <<EOF
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
@@ -350,7 +368,7 @@ Nearly every difference below follows from that distinction.
   manual canary. No commit/push/review/sync round trip.
 - **Typed validation** - the CRD rejects an invalid `traffic` mode or an
   out-of-range `trafficPercent` at apply time. Synced-mode values are checked by
-  `exp lint` before they are committed instead.
+  `expo lint` before they are committed instead.
 - **Real status** - `conditions`, pod readiness, and served traffic come from
   observed cluster state. Synced experiments have no Expo status; Argo CD
   reports "Synced/Healthy" against Git.

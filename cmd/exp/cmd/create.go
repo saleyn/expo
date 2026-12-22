@@ -59,8 +59,8 @@ func NewCreateCmd() *cobra.Command {
 		Long: `Create a new experiment for testing a feature branch.
 
 Example:
-  exp create feature/checkout-v2
-  exp create feature/payment-retry -r 2 --traffic split --percent 10`,
+  expo create feature/checkout-v2
+  expo create feature/payment-retry -r 2 --traffic split --percent 10`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runCreate(args[0], opts)
@@ -137,7 +137,7 @@ func runCreate(branch string, opts *CreateOptions) error {
 		exp.Spec.TTL = &opts.TTL
 	}
 
-	// --dry-run is syntactic sugar for `exp lint`: validate the assembled
+	// --dry-run is syntactic sugar for `expo lint`: validate the assembled
 	// experiment client-side and report without touching the cluster.
 	if opts.DryRun {
 		issues := validateExperiment(exp)
@@ -178,7 +178,7 @@ func runCreate(branch string, opts *CreateOptions) error {
 	}
 
 	fmt.Printf("\n✓ Experiment %s created\n", expName)
-	fmt.Printf("View status: exp get %s -n %s\n", expName, opts.Namespace)
+	fmt.Printf("View status: expo get %s -n %s\n", expName, opts.Namespace)
 
 	return nil
 }

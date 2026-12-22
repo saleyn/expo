@@ -1,15 +1,17 @@
-# Expo CLI Tool (`exp`)
+# Expo CLI Tool (`expo`)
 
-The `exp` command-line tool provides an easy way to manage experiments without writing YAML or using `kubectl` directly.
+The `expo` command-line tool provides an easy way to manage experiments without writing YAML or using `kubectl` directly.
 
 ## Installation
 
 Download a prebuilt binary from the latest release (no Go needed). Binaries are
-published for Linux and macOS, on amd64 and arm64:
+published for Linux and macOS (amd64 and arm64), and for Windows (amd64 and arm64,
+as `.exe` files). On Windows, see the PowerShell example in the
+[README](../README.md#install-the-exp-cli):
 ```bash
-curl -fsSL -o exp https://github.com/saleyn/expo/releases/latest/download/exp-linux-amd64
-chmod +x exp
-sudo mv exp /usr/local/bin/
+curl -fsSL -o expo https://github.com/saleyn/expo/releases/latest/download/expo-linux-amd64
+chmod +x expo
+sudo mv expo /usr/local/bin/
 ```
 
 The same build is also published as `kubectl-expo`. Install it under that name to
@@ -24,13 +26,13 @@ To build from source (requires Go and a checkout of this repository). The binary
 reports the version in the `VERSION` file:
 ```bash
 make build-cli
-sudo mv _build/exp /usr/local/bin/
+sudo mv _build/expo /usr/local/bin/
 ```
 
 Verify installation:
 ```bash
-exp --version
-exp --help
+expo --version
+expo --help
 ```
 
 ## Usage
@@ -40,26 +42,26 @@ exp --help
 Create a new experiment for a feature branch:
 
 ```bash
-exp create <branch> [flags]
+expo create <branch> [flags]
 ```
 
 **Examples:**
 
 ```bash
 # Basic isolated experiment (no user traffic)
-exp create feature/checkout-v2
+expo create feature/checkout-v2
 
 # Experiment with custom replicas
-exp create feature/payment-retry -r 3
+expo create feature/payment-retry -r 3
 
 # Canary experiment with 10% traffic split
-exp create feature/auth-upgrade --traffic split --percent 10 --host api.example.com
+expo create feature/auth-upgrade --traffic split --percent 10 --host api.example.com
 
 # Experiment with TTL and custom namespace
-exp create feature/db-opt --ttl 7d -n production
+expo create feature/db-opt --ttl 7d -n production
 
 # StatefulSet experiment
-exp create feature/cache-service -w StatefulSet -r 2 --traffic all
+expo create feature/cache-service -w StatefulSet -r 2 --traffic all
 ```
 
 **Flags:**
@@ -94,20 +96,20 @@ fix/db-connection          → db-connection
 Show all experiments in a namespace:
 
 ```bash
-exp list [flags]
+expo list [flags]
 ```
 
 **Examples:**
 
 ```bash
 # List in default namespace
-exp list
+expo list
 
 # List in production namespace
-exp list -n production
+expo list -n production
 
 # Output as JSON
-exp list -o json
+expo list -o json
 ```
 
 **Output Format:**
@@ -130,20 +132,20 @@ auth-upgrade        Running  all           1/1   3d    1d
 Display detailed information about an experiment:
 
 ```bash
-exp get <name> [flags]
+expo get <name> [flags]
 ```
 
 **Examples:**
 
 ```bash
 # Get experiment status
-exp get checkout-v2
+expo get checkout-v2
 
 # Get in production namespace
-exp get payment-retry -n production
+expo get payment-retry -n production
 
 # Output as JSON
-exp get auth-upgrade -o json
+expo get auth-upgrade -o json
 ```
 
 **Output:**
@@ -165,41 +167,41 @@ Shows full experiment status including:
 Adjust traffic routing for an experiment:
 
 ```bash
-exp set-traffic <name> [flags]
+expo set-traffic <name> [flags]
 ```
 
 **Examples:**
 
 ```bash
 # Start canary with 5% traffic
-exp set-traffic checkout-v2 --mode split --percent 5
+expo set-traffic checkout-v2 --mode split --percent 5
 
 # Increase traffic to 25%
-exp set-traffic checkout-v2 --mode split --percent 25
+expo set-traffic checkout-v2 --mode split --percent 25
 
 # Switch to production pool
-exp set-traffic payment-retry --mode all
+expo set-traffic payment-retry --mode all
 
 # Stop traffic (isolate)
-exp set-traffic auth-upgrade --mode none
+expo set-traffic auth-upgrade --mode none
 ```
 
 **Progressive Rollout Pattern:**
 
 ```bash
 # Day 1: Initial canary
-exp set-traffic feature-x --mode split --percent 5
+expo set-traffic feature-x --mode split --percent 5
 
 # Monitor metrics...
 # Day 2: Increase traffic
-exp set-traffic feature-x --mode split --percent 25
+expo set-traffic feature-x --mode split --percent 25
 
 # Monitor metrics...
 # Day 3: Full rollout
-exp set-traffic feature-x --mode split --percent 100
+expo set-traffic feature-x --mode split --percent 100
 
 # Or switch to shared pool
-exp set-traffic feature-x --mode all
+expo set-traffic feature-x --mode all
 ```
 
 **Flags:**
@@ -213,20 +215,20 @@ exp set-traffic feature-x --mode all
 Stop and clean up an experiment:
 
 ```bash
-exp disable <name> [flags]
+expo disable <name> [flags]
 ```
 
 **Examples:**
 
 ```bash
 # Disable with confirmation prompt
-exp disable checkout-v2
+expo disable checkout-v2
 
 # Force disable without prompt
-exp disable payment-retry --force
+expo disable payment-retry --force
 
 # Disable in specific namespace
-exp disable auth-upgrade -n production --force
+expo disable auth-upgrade -n production --force
 ```
 
 **What Gets Cleaned Up:**
@@ -250,14 +252,14 @@ Test a risky feature branch with zero production impact:
 
 ```bash
 # Create isolated experiment
-exp create feature/risky-feature
+expo create feature/risky-feature
 
 # Monitor for a few days
-exp list
-exp get feature-risky-feature
+expo list
+expo get feature-risky-feature
 
 # If issues found, disable
-exp disable feature-risky-feature --force
+expo disable feature-risky-feature --force
 
 # If all good, merge branch
 # (Experiment auto-disables after TTL)
@@ -269,17 +271,17 @@ Gradually roll out a new feature to production:
 
 ```bash
 # 1. Create canary with minimal traffic
-exp create feature/checkout-v2 --traffic split --percent 5 --host api.example.com
+expo create feature/checkout-v2 --traffic split --percent 5 --host api.example.com
 
 # 2. Monitor metrics for a few hours
-exp get checkout-v2
+expo get checkout-v2
 
 # 3. Increase traffic
-exp set-traffic checkout-v2 --percent 25
+expo set-traffic checkout-v2 --percent 25
 
 # 4. Monitor again
 # 5. Full rollout
-exp set-traffic checkout-v2 --percent 100
+expo set-traffic checkout-v2 --percent 100
 
 # 6. After verification, merge branch
 ```
@@ -290,10 +292,10 @@ Test new code handling production traffic patterns:
 
 ```bash
 # 1. Start with 1 replica in shared pool
-exp create feature/db-opt -r 1 --traffic all
+expo create feature/db-opt -r 1 --traffic all
 
 # 2. Monitor performance and errors
-exp get db-opt
+expo get db-opt
 
 # 3. If stable, increase replicas
 kubectl patch experiment db-opt -p '{"spec":{"replicas":3}}'
@@ -307,14 +309,14 @@ Run long-term validation on a feature:
 
 ```bash
 # Create with 14-day TTL
-exp create feature/auth-new --traffic split --percent 10 --ttl 14d
+expo create feature/auth-new --traffic split --percent 10 --ttl 14d
 
 # Daily monitoring
-exp list              # Quick status
-exp get auth-new      # Detailed view
+expo list              # Quick status
+expo get auth-new      # Detailed view
 
 # Adjust as needed
-exp set-traffic auth-new --percent 20
+expo set-traffic auth-new --percent 20
 
 # After 14 days, auto-cleanup occurs
 ```
@@ -338,23 +340,23 @@ kubectl get deployment -n expo-system
 
 ```bash
 # Check experiment status
-exp get <name>
+expo get <name>
 
 # Verify NGINX Ingress is running
 kubectl get deployment -n ingress-nginx
 
 # Check error conditions
-exp get <name> -o json | grep -A 5 "conditions"
+expo get <name> -o json | grep -A 5 "conditions"
 ```
 
 ### Cleanup not happening
 
 ```bash
 # Check if experiment is disabled
-exp get <name> | grep "enabled"
+expo get <name> | grep "enabled"
 
 # Force cleanup
-exp disable <name> --force
+expo disable <name> --force
 
 # Manual resource cleanup
 kubectl delete experiment <name> -n <namespace>
@@ -373,8 +375,8 @@ namespace: production
 Then commands use `production` as default:
 
 ```bash
-exp list              # Lists in production namespace
-exp get checkout-v2   # Gets from production namespace
+expo list              # Lists in production namespace
+expo get checkout-v2   # Gets from production namespace
 ```
 
 ### Setting Default Output Format

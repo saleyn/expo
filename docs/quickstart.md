@@ -6,7 +6,7 @@ Get started with Expo in 10 minutes.
 
 - kubectl configured for your cluster
 - Expo controller deployed (`kubectl get pod -n expo-system`)
-- exp CLI tool installed
+- expo CLI tool installed
 
 ## 1. Deploy Controller (5 min)
 
@@ -25,11 +25,11 @@ kubectl get pod -n expo-system -w
 
 ```bash
 # Create isolated experiment
-exp create feature/my-feature-branch
+expo create feature/my-feature-branch
 
 # Check status
-exp list
-exp get my-feature-branch
+expo list
+expo get my-feature-branch
 ```
 
 ## 3. Monitor (3 min)
@@ -50,24 +50,24 @@ kubectl get pod -l experiment=my-feature-branch
 ### Safe Testing
 ```bash
 # Create with no user traffic
-exp create feature/checkout-v2 --traffic none
+expo create feature/checkout-v2 --traffic none
 
 # Run tests
 # After validation, disable
-exp disable checkout-v2 --force
+expo disable checkout-v2 --force
 ```
 
 ### Canary Deployment
 ```bash
 # Start with 10% traffic
-exp create feature/payment-v2 \
+expo create feature/payment-v2 \
   --traffic split \
   --percent 10 \
   --host api.example.com
 
 # Monitor for issues
 # Increase traffic
-exp set-traffic payment-v2 --percent 50
+expo set-traffic payment-v2 --percent 50
 
 # After validation, merge to main
 ```
@@ -75,7 +75,7 @@ exp set-traffic payment-v2 --percent 50
 ### Load Testing
 ```bash
 # Experiment joins production pool
-exp create feature/db-opt \
+expo create feature/db-opt \
   --traffic all \
   --replicas 2
 

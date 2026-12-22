@@ -131,7 +131,7 @@ kubectl logs -n ingress-nginx -l app.kubernetes.io/name=nginx-ingress
 **Solution:**
 - Ensure traffic mode is set to `split`: `kubectl get experiment <name> -o jsonpath='{.spec.traffic}'`
 - Verify host name matches: `kubectl get ingress -o yaml | grep host`
-- Increase traffic percentage: `exp set-traffic <name> --percent 50`
+- Increase traffic percentage: `expo set-traffic <name> --percent 50`
 
 ### "all" mode not load balancing
 
@@ -191,7 +191,7 @@ kubectl get experiment <name> -o jsonpath='{.spec.enabled}'
 
 **Solution:**
 - Restart controller: `kubectl rollout restart deployment/expo-controller-manager -n expo-system`
-- Manually disable: `exp disable <name> --force`
+- Manually disable: `expo disable <name> --force`
 - Check controller logs for errors
 
 ### Resources not being deleted on disable
@@ -676,9 +676,9 @@ Traffic changes require a Git commit. You cannot adjust traffic dynamically in s
    ```
 
 **Prevention:**
-Use `exp lint` to validate mode compatibility:
+Use `expo lint` to validate mode compatibility:
 ```bash
-exp lint examples/experiments/
+expo lint examples/experiments/
 
 # Warns about non-default trafficPercent in synced mode:
 # "spec.trafficPercent is static in synced mode; to adjust traffic dial live, use mode: dynamic"
@@ -717,9 +717,9 @@ TTL is ignored. The experiment will not auto-cleanup.
    Then delete the experiment config from Git when done.
 
 **Prevention:**
-Run `exp lint` before committing:
+Run `expo lint` before committing:
 ```bash
-exp lint examples/experiments/
+expo lint examples/experiments/
 
 # Warns about TTL in synced mode:
 # "spec.ttl is ignored in synced mode (Git owns expiry, not Expo)"

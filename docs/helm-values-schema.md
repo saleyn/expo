@@ -93,7 +93,7 @@ Experiments in dynamic mode are rendered as `Experiment` CRs. Expo owns the life
 
 **Mode-specific features:**
 - `ttl` field **is active** (Expo auto-disables after the duration)
-- Traffic dial is **live** (use `kubectl patch` or `exp set-traffic` to change)
+- Traffic dial is **live** (use `kubectl patch` or `expo set-traffic` to change)
 - Cleanup is **automatic** (TTL expires or manual disable via `kubectl patch`)
 
 ## Examples
@@ -168,7 +168,7 @@ Both can run simultaneously without collision.
 
 ## Validation
 
-When using `exp lint` or `exp create --dry-run`, mode-aware validation applies:
+When using `expo lint` or `expo create --dry-run`, mode-aware validation applies:
 
 **Synced mode warnings:**
 - If `ttl` is set: warning that TTL is ignored (Git owns expiry)
@@ -283,22 +283,22 @@ sources:
   - https://github.com/saleyn/expo
 ```
 
-### CLI Validation (exp lint)
+### CLI Validation (expo lint)
 
-The `exp lint` command validates the mode field and warns about mode-incompatible settings:
+The `expo lint` command validates the mode field and warns about mode-incompatible settings:
 
 ```bash
 # Valid: synced mode with no dynamic-only fields
-exp lint experiments/checkout-v2.yaml
+expo lint experiments/checkout-v2.yaml
 # Output: ✓ checkout-v2 is valid
 
 # Warning: synced mode with TTL set (TTL is not used in GitOps mode)
-exp lint experiments/payment.yaml
+expo lint experiments/payment.yaml
 # Output: ⚠ payment-retry: spec.ttl is ignored in synced mode (Git owns expiry)
 
 # Error: invalid mode
-exp lint experiments/broken.yaml
+expo lint experiments/broken.yaml
 # Output: ✗ broken: spec.mode must be synced or dynamic, got "invalid"
 ```
 
-See [CLI Reference](cli.md) for details on `exp lint` and `exp create --dry-run`.
+See [CLI Reference](cli.md) for details on `expo lint` and `expo create --dry-run`.

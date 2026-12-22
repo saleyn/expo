@@ -51,9 +51,9 @@ func NewListCmd() *cobra.Command {
 Shows experiment name, phase, enabled state, traffic mode, pod readiness, TTL and age.
 
 Example:
-  exp list
-  exp list -n production
-  exp list -o json`,
+  expo list
+  expo list -n production
+  expo list -o json`,
 		Aliases: []string{"ls"},
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

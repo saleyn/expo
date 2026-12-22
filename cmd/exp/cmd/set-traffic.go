@@ -54,9 +54,9 @@ Traffic modes:
   all    - Shared production pool
 
 Example:
-  exp set-traffic checkout-v2 --mode split --percent 25
-  exp set-traffic payment-retry --mode none
-  exp set-traffic auth-upgrade --mode all`,
+  expo set-traffic checkout-v2 --mode split --percent 25
+  expo set-traffic payment-retry --mode none
+  expo set-traffic auth-upgrade --mode all`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validateTrafficFlags(opts); err != nil {
@@ -121,6 +121,6 @@ func runSetTraffic(ctx context.Context, c client.Client, name string, opts *SetT
 		_, _ = fmt.Fprintf(out, " (%d%%)", opts.Percent)
 	}
 	_, _ = fmt.Fprintln(out)
-	_, _ = fmt.Fprintf(out, "View status: exp get %s -n %s\n", name, opts.Namespace)
+	_, _ = fmt.Fprintf(out, "View status: expo get %s -n %s\n", name, opts.Namespace)
 	return nil
 }

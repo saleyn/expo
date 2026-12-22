@@ -53,9 +53,9 @@ traffic routing and removes the pods, services and ingresses it created. The
 Experiment resource itself is kept, so it can be reviewed.
 
 Example:
-  exp disable checkout-v2
-  exp disable payment-retry -n production
-  exp disable auth-upgrade --force`,
+  expo disable checkout-v2
+  expo disable payment-retry -n production
+  expo disable auth-upgrade --force`,
 		Aliases: []string{"stop", "cleanup"},
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -104,6 +104,6 @@ func runDisable(
 
 	_, _ = fmt.Fprintf(out,
 		"✓ Experiment %s disabled; the controller will clean up its resources\n", name)
-	_, _ = fmt.Fprintf(out, "View status: exp get %s -n %s\n", name, opts.Namespace)
+	_, _ = fmt.Fprintf(out, "View status: expo get %s -n %s\n", name, opts.Namespace)
 	return nil
 }

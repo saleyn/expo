@@ -23,12 +23,12 @@ import (
 // version is the CLI version. Release builds set it with -ldflags from the release tag.
 var version = "dev"
 
-// NewRootCmd creates the root command for the exp CLI
+// NewRootCmd creates the root command for the expo CLI
 func NewRootCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "exp",
+		Use:   "expo",
 		Short: "Manage Kubernetes experiments",
-		Long: `exp is a command-line tool for managing Expo experiments in Kubernetes clusters.
+		Long: `expo is a command-line tool for managing Expo experiments in Kubernetes clusters.
 
 Experiments allow you to safely test risky feature branches in production
 with controlled traffic exposure.`,

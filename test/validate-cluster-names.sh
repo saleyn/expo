@@ -97,7 +97,7 @@ while IFS= read -r file; do
     echo "Checking $file..."
     validate_file "$file"
   fi
-# Files named invalid-*.yaml are deliberately invalid samples (exp lint and the
+# Files named invalid-*.yaml are deliberately invalid samples (expo lint and the
 # controller are expected to reject them), so they are not checked here.
 done < <(find . -type f \( -name "*.yaml" -o -name "*.yml" \) | grep -v ".git" | grep -v "/invalid-[^/]*$" | sort)
 

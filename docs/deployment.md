@@ -433,6 +433,6 @@ kubectl delete -f config/crd/bases/expo.aleynikov.org_experiments.yaml
 
 ## See Also
 
-- [CLI Reference](cli.md) - Using the exp command
+- [CLI Reference](cli.md) - Using the expo command
 - [Webhook Setup](webhook-setup.md) - Git webhook configuration
 - [Architecture](../openspec/changes/add-experiment-controller-core/design.md) - Design decisions

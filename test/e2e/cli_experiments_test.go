@@ -40,7 +40,7 @@ const (
 	cliTestHost       = "cli-test.example.com"
 )
 
-// runExpCLI runs the exp command tree against the cluster in KUBECONFIG and returns its output.
+// runExpCLI runs the expo command tree against the cluster in KUBECONFIG and returns its output.
 func runExpCLI(args ...string) (string, error) {
 	root := expcmd.NewRootCmd()
 	var out bytes.Buffer
@@ -61,7 +61,7 @@ func kubectlGet(jsonpath string) string {
 	return strings.TrimSpace(out)
 }
 
-var _ = Describe("exp CLI against k3d", Ordered, func() {
+var _ = Describe("expo CLI against k3d", Ordered, func() {
 	BeforeAll(func() {
 		By("creating the CLI test namespace and experiment")
 		_, err := utils.Run(exec.Command("kubectl", "create", "ns", cliTestNamespace))

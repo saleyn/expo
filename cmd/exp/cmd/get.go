@@ -47,9 +47,9 @@ func NewGetCmd() *cobra.Command {
 		Long: `Display the full resource for an experiment, including its status.
 
 Example:
-  exp get checkout-v2
-  exp get payment-retry -n production
-  exp get auth-upgrade -o json`,
+  expo get checkout-v2
+  expo get payment-retry -n production
+  expo get auth-upgrade -o json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := newClient()

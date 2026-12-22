@@ -29,8 +29,8 @@ func TestRootCmd(t *testing.T) {
 		t.Fatal("NewRootCmd returned nil")
 	}
 
-	if cmd.Use != "exp" {
-		t.Errorf("Expected Use='exp', got '%s'", cmd.Use)
+	if cmd.Use != "expo" {
+		t.Errorf("Expected Use='expo', got '%s'", cmd.Use)
 	}
 
 	// Check subcommands are registered

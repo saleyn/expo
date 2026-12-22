@@ -233,9 +233,9 @@ clusters:
 
 ## Validation and Deployment
 
-1. **Validate** with `exp lint`:
+1. **Validate** with `expo lint`:
    ```bash
-   exp lint experiments/globals.yaml experiments/*.yaml
+   expo lint experiments/globals.yaml experiments/*.yaml
    ```
 
 2. **Template** and check:

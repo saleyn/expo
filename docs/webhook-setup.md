@@ -167,7 +167,7 @@ experiment does not select a secret.
 ```bash
 # 1. Create feature branch and experiment
 git checkout -b feature/checkout-v2
-exp create feature/checkout-v2 --traffic none
+expo create feature/checkout-v2 --traffic none
 
 # 2. Test the feature
 # ... make changes, run tests ...
@@ -183,16 +183,16 @@ git push origin feature/checkout-v2
 
 ```bash
 # 1. Create canary experiment
-exp create feature/payment-v2 --traffic split --percent 5
+expo create feature/payment-v2 --traffic split --percent 5
 
 # 2. Test and monitor
 # ... run monitoring ...
 
 # 3. Option A: Increase traffic gradually
-exp set-traffic payment-v2 --percent 50
+expo set-traffic payment-v2 --percent 50
 
 # 4. Option B: Disable manually (or auto-on-merge)
-exp disable payment-v2
+expo disable payment-v2
 ```
 
 ### Multi-stage Rollout
@@ -200,7 +200,7 @@ exp disable payment-v2
 ```bash
 # 1. Dev branch with isolated experiment
 git checkout -b feature/db-opt
-exp create feature/db-opt --traffic none
+expo create feature/db-opt --traffic none
 
 # 2. Merge to staging (experiment moves to staging cluster)
 git push origin feature/db-opt

@@ -66,10 +66,10 @@ subdirectories). Each file may contain multiple experiments separated by '---'.
 Reads from stdin when the path is '-'.
 
 Example:
-  exp lint experiments/checkout-v2.yaml
-  exp lint experiments/
-  exp lint --recursive experiments/
-  cat experiment.yaml | exp lint -`,
+  expo lint experiments/checkout-v2.yaml
+  expo lint experiments/
+  expo lint --recursive experiments/
+  cat experiment.yaml | expo lint -`,
 		Args: cobra.MinimumNArgs(1),
 		// A lint failure is expected output, not a usage error, so don't dump
 		// usage; main() prints the returned error.
@@ -384,7 +384,7 @@ func decodeMap(exp *experimentalv1.Experiment, m map[string]any) error {
 
 // validateExperiment applies the CRD's field constraints and the controller's
 // semantic rules to a single Experiment, returning one message per problem.
-// It is the shared core behind `exp lint` and `exp create --dry-run`.
+// It is the shared core behind `expo lint` and `expo create --dry-run`.
 //
 // It also handles Helm values format (with mode field) in addition to native Experiment CRs.
 func validateExperiment(exp *experimentalv1.Experiment) []string {

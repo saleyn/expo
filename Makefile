@@ -142,9 +142,9 @@ build: manifests generate fmt vet ## Build manager binary.
 	go build -ldflags "-X main.version=$(APP_VERSION)" -o _build/manager cmd/main.go
 
 .PHONY: build-cli
-build-cli: ## Build the exp CLI into _build/exp, reporting the version from VERSION.
+build-cli: ## Build the expo CLI into _build/expo, reporting the version from VERSION.
 	mkdir -p _build
-	go build -trimpath -ldflags "-s -w -X github.com/saleyn/expo/cmd/exp/cmd.version=$(APP_VERSION)" -o _build/exp ./cmd/exp
+	go build -trimpath -ldflags "-s -w -X github.com/saleyn/expo/cmd/exp/cmd.version=$(APP_VERSION)" -o _build/expo ./cmd/exp
 
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host.

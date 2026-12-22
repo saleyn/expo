@@ -184,12 +184,15 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   build-cli:
-    # Builds the exp CLI for every platform from the commit being released. Runs before
+    # Builds the expo CLI for every platform from the commit being released. Runs before
     # tagging, so a failed build leaves no tag behind.
-    name: Build exp CLI (${{ matrix.goos }}/${{ matrix.goarch }})
+    name: Build expo CLI (${{ matrix.goos }}/${{ matrix.goarch }})
     runs-on: ubuntu-latest
     needs: [detect]
     if: needs.detect.outputs.should_tag == 'true'
+    permissions:
+      # Needed by the SignPath action to read the unsigned artifact back.
+      actions: read
     strategy:
       matrix:
         include:
@@ -197,6 +200,8 @@ jobs:
           - { goos: linux,  goarch: arm64 }
           - { goos: darwin, goarch: amd64 }
           - { goos: darwin, goarch: arm64 }
+          - { goos: windows, goarch: amd64 }
+          - { goos: windows, goarch: arm64 }
 
     steps:
       - name: Checkout code
@@ -211,7 +216,7 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Build exp
+      - name: Build expo
         env:
           GOOS:   ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
@@ -219,15 +224,68 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           # Asset names carry no version, so releases/latest/download/<name> always works.
-          OUT="exp-${GOOS}-${GOARCH}"
+          OUT="expo-${GOOS}-${GOARCH}"
+          if [ "$GOOS" = "windows" ]; then OUT="${OUT}.exe"; fi
           go build -trimpath -ldflags "-s -w -X github.com/saleyn/expo/cmd/exp/cmd.version=${VERSION}" -o "$OUT" ./cmd/exp
           ls -lh "$OUT"
 
-      - name: Upload binary
+      - name: Check SignPath configuration
+        id: signpath
+        env:
+          SIGNPATH_API_TOKEN:           ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID:     ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG:        ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+        run: |
+          # Windows signing runs only when all four SignPath secrets are set.
+          # Without them, the Windows binaries are released unsigned and the
+          # signing steps are skipped.
+          if    [ -n "$SIGNPATH_API_TOKEN" ] \
+             && [ -n "$SIGNPATH_ORGANIZATION_ID" ] \
+             && [ -n "$SIGNPATH_PROJECT_SLUG" ] \
+             && [ -n "$SIGNPATH_SIGNING_POLICY_SLUG" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "SignPath is configured; Windows binaries will be signed"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "SignPath is not configured; Windows binaries will not be signed"
+          fi
+
+      - name: Upload unsigned Windows binary
+        id: unsigned
+        if: success() && matrix.goos == 'windows' && steps.signpath.outputs.enabled == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: exp-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: exp-*
+          # Named unsigned-*, so the release job (which downloads expo-*) never picks it up.
+          name: unsigned-expo-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: expo-*.exe
+          if-no-files-found: error
+
+      - name: Sign Windows binary with SignPath
+        if: success() && matrix.goos == 'windows' && steps.signpath.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          output-artifact-directory: signed
+
+      - name: Upload binary
+        if: success() && !(matrix.goos == 'windows' && steps.signpath.outputs.enabled == 'true')
+        uses: actions/upload-artifact@v4
+        with:
+          name: expo-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: expo-*
+          if-no-files-found: error
+
+      - name: Upload signed Windows binary
+        if: success() && matrix.goos == 'windows' && steps.signpath.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: expo-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: signed/expo-*.exe
           if-no-files-found: error
 
   create-tag:
@@ -286,7 +344,7 @@ jobs:
       - name: Download binaries
         uses: actions/download-artifact@v4
         with:
-          pattern: exp-*
+          pattern: expo-*
           merge-multiple: true
           path: downloads
 
@@ -309,17 +367,17 @@ jobs:
         run: |
           mkdir -p release-artifacts
           shopt -s nullglob
-          FILES=(downloads/exp-*)
+          FILES=(downloads/expo-*)
           if [ ${#FILES[@]} -eq 0 ]; then
-            echo "ERROR: no exp binaries were built for this release"
+            echo "ERROR: no expo binaries were built for this release"
             exit 1
           fi
           cp "${FILES[@]}" release-artifacts/
           cp dist/install.yaml release-artifacts/install.yaml
           # kubectl runs plugins named kubectl-<name> from PATH, so this copy makes `kubectl expo` work
-          (cd release-artifacts && for f in exp-*; do cp "$f" "kubectl-expo-${f#exp-}"; done)
+          (cd release-artifacts && for f in expo-*; do cp "$f" "kubectl-expo-${f#expo-}"; done)
           # SHA-256 digests of the binaries, the kubectl plugin and the install manifest
-          (cd release-artifacts && sha256sum exp-* kubectl-expo-* install.yaml > SHA256SUMS)
+          (cd release-artifacts && sha256sum expo-* kubectl-expo-* install.yaml > SHA256SUMS)
           cat release-artifacts/SHA256SUMS
 
       - name: Create GitHub Release ${{ needs.detect.outputs.version }}

@@ -160,17 +160,17 @@ git push origin feature/payment-gateway-v2
 
 # GitOps deploys automatically
 # Experiment appears in cluster within minutes
-exp list  # View running experiments
+expo list  # View running experiments
 ```
 
 ### 3. Test and Monitor
 
 ```bash
 # Check status
-exp get payment-gateway-v2
+expo get payment-gateway-v2
 
 # Adjust traffic as needed
-exp set-traffic payment-gateway-v2 --percent 25
+expo set-traffic payment-gateway-v2 --percent 25
 
 # Monitor metrics in dashboard
 # View logs: kubectl logs -l experiment=payment-gateway-v2
@@ -184,7 +184,7 @@ git push origin --delete feature/payment-gateway-v2
 # Experiment auto-disables
 
 # Option B: Manual
-exp disable payment-gateway-v2 --force
+expo disable payment-gateway-v2 --force
 
 # Experiment removed after cleanup completes
 ```
@@ -384,5 +384,5 @@ done
 ## See Also
 
 - [Best Practices](../../docs/best-practices.md) - Team workflows
-- [CLI Reference](../../docs/cli.md) - exp commands
+- [CLI Reference](../../docs/cli.md) - expo commands
 - [Examples](../experiments/README.md) - YAML patterns

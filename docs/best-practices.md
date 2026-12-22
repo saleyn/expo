@@ -50,7 +50,7 @@ version: optional, increment for breaking changes
 
 ```bash
 # Create isolated experiment for safe testing
-exp create feature/checkout-v2 --traffic none
+expo create feature/checkout-v2 --traffic none
 
 # Test locally, run integration tests
 # No impact to users - safe to fail
@@ -65,7 +65,7 @@ exp create feature/checkout-v2 --traffic none
 ```bash
 # Move experiment to staging
 # Configure staging-specific resources (databases, APIs)
-exp create feature/checkout-v2 --traffic none
+expo create feature/checkout-v2 --traffic none
 
 # Run production-like workload
 # Monitor errors and performance
@@ -79,7 +79,7 @@ exp create feature/checkout-v2 --traffic none
 
 ```bash
 # Start with minimal traffic
-exp create feature/checkout-v2 --traffic split --percent 5
+expo create feature/checkout-v2 --traffic split --percent 5
 
 # Monitor metrics:
 # - Error rates
@@ -109,7 +109,7 @@ exp create feature/checkout-v2 --traffic split --percent 5
 # After TTL expires or branch is merged, experiment auto-disables
 
 # Option B: Manual cleanup
-exp disable checkout-v2 --force
+expo disable checkout-v2 --force
 ```
 
 ## Experiment Configuration Best Practices
@@ -475,7 +475,7 @@ experiments:
 3. Helm renders plain Kubernetes Deployment (`experiment-syn-*`)
 4. Expo controller ignores (owns only `experiment-dyn-*` resources)
 
-**Important:** TTL and dynamic traffic percent warnings in synced mode indicate incompatible fields. Use `exp lint` to validate before committing.
+**Important:** TTL and dynamic traffic percent warnings in synced mode indicate incompatible fields. Use `expo lint` to validate before committing.
 
 ### Mode: Dynamic (Expo-Managed)
 
@@ -558,10 +558,10 @@ experiments:
 
 ### Mode Validation
 
-Always validate your mode configuration with `exp lint`:
+Always validate your mode configuration with `expo lint`:
 
 ```bash
-exp lint examples/experiments/
+expo lint examples/experiments/
 
 # Warnings for mode mismatches:
 # - TTL in synced mode (ignored by Git)

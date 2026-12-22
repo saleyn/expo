@@ -102,26 +102,26 @@ jobs:
           go-version: '1.26'
           cache: true
 
-      - name: Build exp CLI
+      - name: Build expo CLI
         run: |
-          cd cmd/exp && go build -o ../../_build/exp . && cd ../..
+          cd cmd/exp && go build -o ../../_build/expo . && cd ../..
 
-      - name: Validate example experiment files with exp lint
+      - name: Validate example experiment files with expo lint
         run: |
-          ./_build/exp lint examples/experiments/dual-mode-example.yaml
-          ./_build/exp lint examples/experiments/dual-mode-warnings.yaml
+          ./_build/expo lint examples/experiments/dual-mode-example.yaml
+          ./_build/expo lint examples/experiments/dual-mode-warnings.yaml
 
       - name: Verify example YAML contains correct modes
         run: |
           grep -q "mode: synced" examples/experiments/dual-mode-example.yaml && echo "✓ Synced-mode declared in example"
           grep -q "mode: dynamic" examples/experiments/dual-mode-example.yaml && echo "✓ Dynamic-mode declared in example"
 
-      - name: Test exp lint mode validation
+      - name: Test expo lint mode validation
         run: |
-          ./_build/exp lint examples/experiments/dual-mode-warnings.yaml | \
-          grep -q "spec.ttl is ignored in synced mode" && echo "✓ exp lint detects TTL in synced mode"
-          ./_build/exp lint examples/experiments/dual-mode-warnings.yaml | \
-          grep -q "spec.trafficPercent is static in synced mode" && echo "✓ exp lint detects trafficPercent in synced mode"
+          ./_build/expo lint examples/experiments/dual-mode-warnings.yaml | \
+          grep -q "spec.ttl is ignored in synced mode" && echo "✓ expo lint detects TTL in synced mode"
+          ./_build/expo lint examples/experiments/dual-mode-warnings.yaml | \
+          grep -q "spec.trafficPercent is static in synced mode" && echo "✓ expo lint detects trafficPercent in synced mode"
 
   integration-tests:
     name: Integration Tests with k3d

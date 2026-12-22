@@ -1,5 +1,5 @@
 # Example: Mode-incompatible warnings
-# This file demonstrates cases where exp lint will warn about mode mismatches
+# This file demonstrates cases where expo lint will warn about mode mismatches
 
 globals:
   mode: synced
@@ -10,7 +10,7 @@ globals:
 experiments:
   # WARNING: synced mode with TTL set
   # TTL is ignored in synced mode (Git owns expiry, not Expo)
-  # exp lint will warn: "spec.ttl is ignored in synced mode"
+  # expo lint will warn: "spec.ttl is ignored in synced mode"
   - name: checkout-with-ttl
     branch: feature/checkout
     mode: synced
@@ -20,7 +20,7 @@ experiments:
 
   # WARNING: synced mode with non-default trafficPercent
   # Traffic dial is static in synced mode; change requires Git commit
-  # exp lint will warn: "spec.trafficPercent is static in synced mode"
+  # expo lint will warn: "spec.trafficPercent is static in synced mode"
   - name: auth-with-traffic
     branch: feature/auth
     mode: synced

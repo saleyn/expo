@@ -360,6 +360,176 @@ kubectl logs -n expo-system deployment/expo-controller-manager | tail -100
 - Scale up controller resources
 - Check cluster resource availability
 
+## Status Condition Troubleshooting
+
+### SpecValid Condition Issues
+
+The `SpecValid` condition indicates whether the experiment specification passes all validation checks. When SpecValid=false, check the reason field for specific guidance.
+
+#### Naming Convention Error
+
+**Symptom:** `SpecValid=false` with reason `NamingConventionError`
+
+**Error message example:**
+```
+Experiment name must follow convention: experiment-dyn-* (e.g., experiment-dyn-checkout-v2), got: checkout-v2
+```
+
+**Root cause:** Experiment name doesn't follow the required naming convention `experiment-dyn-*` for dynamic mode.
+
+**Solution:**
+```bash
+# Rename your experiment to follow the convention
+kubectl delete experiment <bad-name> -n <namespace>
+
+# Create with correct name
+cat <<EOF | kubectl apply -f -
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-checkout-v2    # Must start with experiment-dyn-
+  namespace: <namespace>
+spec:
+  branch: feature/checkout-v2
+  workloadType: Deployment
+EOF
+```
+
+#### Cluster Targeting Error
+
+**Symptom:** `SpecValid=false` with reason `ClusterTargetingError`
+
+**Error message example:**
+```
+experiment does not target this cluster 'staging-us'; targeted clusters: [staging-eu production]
+```
+
+**Root cause:** The experiment's `targetClusters` list doesn't include the cluster where it's deployed.
+
+**Solution 1: Add current cluster to targetClusters**
+```bash
+kubectl patch experiment <name> -n <namespace> --type='json' \
+  -p='[{"op":"add","path":"/spec/targetClusters/-","value":"staging-us"}]'
+```
+
+**Solution 2: Clear targetClusters to target all clusters**
+```bash
+kubectl patch experiment <name> -n <namespace> \
+  -p='{"spec":{"targetClusters":[]}}'
+```
+
+**Solution 3: Check cluster name**
+```bash
+# Get current cluster name
+kubectl get configmap -n expo-system cluster-info \
+  -o jsonpath='{.data.cluster-name}' || echo "staging-us"
+
+# Update experiment to match
+kubectl patch experiment <name> -n <namespace> \
+  -p='{"spec":{"targetClusters":["<correct-cluster-name>"]}}'
+```
+
+#### Baseline Selector Error
+
+**Symptom:** `SpecValid=false` with reason `BaselineSelectorError`
+
+**Error message example:**
+```
+no pods found matching baseline selector: map[app:nonexistent]
+```
+
+**Root cause:** The `baselineSelector` label selector doesn't match any existing pods in the cluster.
+
+**Solution 1: Verify production pods exist with matching labels**
+```bash
+# Find pods in the target namespace
+kubectl get pods -n <namespace> --show-labels | head -20
+
+# Check what labels exist
+kubectl get pods -n <namespace> -o jsonpath='{.items[0].metadata.labels}' | jq .
+```
+
+**Solution 2: Update baselineSelector to match production pods**
+```bash
+# Example: If production pods have label app=api
+kubectl patch experiment <name> -n <namespace> \
+  -p='{"spec":{"baselineSelector":{"app":"api"}}}'
+```
+
+**Solution 3: Remove baselineSelector if not needed**
+```bash
+# baselineSelector is optional; if you don't need template copying, omit it
+kubectl patch experiment <name> -n <namespace> \
+  -p='{"spec":{"baselineSelector":{}}}'
+```
+
+**Debug: Find correct selector**
+```bash
+# Get labels from production deployment
+kubectl get deployment <prod-deployment> -o yaml | grep -A5 "selector:"
+
+# Use those labels in baselineSelector
+kubectl patch experiment <name> -n <namespace> \
+  -p='{"spec":{"baselineSelector":<those-labels>}}'
+```
+
+### ResourcesCreated Condition Issues
+
+**Symptom:** `ResourcesCreated=false` with reason `WorkloadError`
+
+**Error message example:**
+```
+Failed to create workload: image pull failure
+```
+
+**Common causes:**
+
+| Issue | Solution |
+|-------|----------|
+| Image not found | Verify image exists: `docker pull <image>` |
+| Image pull auth failed | Ensure ImagePullSecret configured |
+| Resource quota exceeded | Check cluster quota: `kubectl describe resourcequota` |
+| Insufficient CPU/Memory | Scale up cluster or reduce replicas |
+
+**Debug:**
+```bash
+# Check deployment for detailed errors
+kubectl describe deployment experiment-dyn-<name> -n <namespace>
+
+# Check pod events for image pull errors
+kubectl describe pod -l experiment=<name> -n <namespace>
+```
+
+### TrafficRouted Condition Issues
+
+**Symptom:** `TrafficRouted=false` with reason `CanaryConflict`
+
+**Error message example:**
+```
+Host api.example.com already in use by experiment experiment-dyn-other-feature
+```
+
+**Root cause:** Another split-mode experiment is using the same hostname.
+
+**Solution:**
+```bash
+# Find the conflicting experiment
+kubectl get experiments -A -o yaml | \
+  grep -B10 "host: api.example.com"
+
+# Either:
+# 1. Use a different hostname
+kubectl patch experiment <name> -n <namespace> \
+  -p='{"spec":{"host":"api-new.example.com"}}'
+
+# 2. Wait for other experiment to complete/disable
+kubectl get experiment <other-name> -n <namespace>
+
+# 3. Disable the conflicting experiment
+kubectl patch experiment <other-name> -n <namespace> \
+  -p='{"spec":{"enabled":false}}'
+```
+
 ## Common Error Messages
 
 ### "Canary conflict: host already in use"

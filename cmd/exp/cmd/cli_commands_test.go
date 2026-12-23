@@ -89,7 +89,7 @@ func TestRunListTableShowsOnlyNamespaceSorted(t *testing.T) {
 	)
 
 	var out bytes.Buffer
-	if err := runList(context.Background(), c, &ListOptions{Namespace: defaultNamespace, Output: "table"},
+	if err := runList(context.Background(), c, &ListOptions{Namespace: defaultNamespace, Output: outputTable},
 		&out); err != nil {
 		t.Fatalf("runList: %v", err)
 	}
@@ -311,3 +311,73 @@ func TestRunSetTrafficRejectsInvalidInput(t *testing.T) {
 		t.Error("missing experiment should fail")
 	}
 }
+
+func TestFormatExpiry(t *testing.T) {
+	created := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	exp := func(ttl *string) *experimentalv1.Experiment {
+		return &experimentalv1.Experiment{
+			ObjectMeta: metav1.ObjectMeta{CreationTimestamp: metav1.NewTime(created)},
+			Spec:       experimentalv1.ExperimentSpec{TTL: ttl},
+		}
+	}
+	twoHours, bad := "2h", invalidTTL
+	est := time.FixedZone("EST", -5*3600)
+
+	tests := []struct {
+		name string
+		exp  *experimentalv1.Experiment
+		loc  *time.Location
+		want string
+	}{
+		{"utc", exp(&twoHours), time.UTC, "2026-12-20 12:00:00 UTC"},
+		{"local zone", exp(&twoHours), est, "2026-12-20 07:00:00 EST"},
+		{"compound ttl", exp(new("1h30m")), time.UTC, "2026-12-20 11:30:00 UTC"},
+		{"no ttl", exp(nil), time.UTC, "-"},
+		{"unparseable ttl", exp(&bad), time.UTC, "-"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := formatExpiry(tt.exp, tt.loc); got != tt.want {
+				t.Errorf("formatExpiry = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunListShowsExpiresColumnInRequestedZone(t *testing.T) {
+	// The zone is passed in explicitly, so the expected text does not depend on the
+	// machine's own zone (CI runs in UTC).
+	created := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	ttl := "2h"
+	items := []experimentalv1.Experiment{{
+		ObjectMeta: metav1.ObjectMeta{Name: cliExpName, CreationTimestamp: metav1.NewTime(created)},
+		Spec:       experimentalv1.ExperimentSpec{TTL: &ttl},
+	}}
+	est := time.FixedZone("EST", -5*3600)
+
+	for _, tt := range []struct {
+		name string
+		loc  *time.Location
+		want string
+	}{
+		{"utc", time.UTC, "2026-12-20 12:00:00 UTC"},
+		{"other zone", est, "2026-12-20 07:00:00 EST"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			if err := writeListTable(&out, items, created, tt.loc); err != nil {
+				t.Fatalf("writeListTable: %v", err)
+			}
+			text := out.String()
+			if !strings.Contains(text, "EXPIRES") {
+				t.Fatalf("header lacks EXPIRES:\n%s", text)
+			}
+			if !strings.Contains(text, tt.want) {
+				t.Errorf("output lacks %q:\n%s", tt.want, text)
+			}
+		})
+	}
+}
+
+// invalidTTL is a duration that no parser accepts.
+const invalidTTL = "7days"

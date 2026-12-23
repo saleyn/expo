@@ -32,6 +32,10 @@ expo list
 expo get my-feature-branch
 ```
 
+`expo list` shows when each experiment expires in the `EXPIRES` column, in local
+time (`--utc` for UTC).
+Use `--sort` to order the rows, for example `expo list --sort expires`.
+
 ## 3. Monitor (3 min)
 
 ```bash

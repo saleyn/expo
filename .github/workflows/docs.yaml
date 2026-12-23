@@ -1,10 +1,11 @@
-name: docs
+name: Docs
 
 on:
   push:
     branches: [main]
     paths:
       - 'docs/**'
+      - 'examples/**'
       - 'mkdocs.yml'
       - '.github/workflows/docs.yaml'
   workflow_dispatch:

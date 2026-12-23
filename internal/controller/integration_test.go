@@ -27,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 
 	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
@@ -347,15 +348,20 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			}, 10*time.Second, 1*time.Second).Should(Succeed())
 
 			By("Disabling Experiment")
-			// Refetch to get latest version
-			Expect(k8sClient.Get(ctx, types.NamespacedName{
-				Name:      exp.Name,
-				Namespace: namespace,
-			}, exp)).Should(Succeed())
-
-			enabled := false
-			exp.Spec.Enabled = &enabled
-			Expect(k8sClient.Update(ctx, exp)).Should(Succeed())
+			// The controller writes status concurrently, which bumps the
+			// resourceVersion, so re-read and retry on conflict.
+			Expect(retry.RetryOnConflict(retry.DefaultRetry, func() error {
+				current := &experimentalv1.Experiment{}
+				if err := k8sClient.Get(ctx, types.NamespacedName{
+					Name:      exp.Name,
+					Namespace: namespace,
+				}, current); err != nil {
+					return err
+				}
+				enabled := false
+				current.Spec.Enabled = &enabled
+				return k8sClient.Update(ctx, current)
+			})).Should(Succeed())
 
 			By("Verifying Deployment is deleted")
 			Eventually(func() bool {

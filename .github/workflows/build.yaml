@@ -38,8 +38,11 @@ jobs:
           build-args: |
             VERSION=${{ steps.version.outputs.version }}
           outputs: type=oci,dest=${{ runner.temp }}/expo-oci.tar
+          # Every run reads the cache. Only runs on main write it: exporting the full
+          # cache takes about two minutes, and a pull request's cache entries are
+          # never reused by another branch's run.
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
 
       - name: Upload image artifact
         uses: actions/upload-artifact@v4

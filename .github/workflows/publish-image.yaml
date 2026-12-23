@@ -1,8 +1,9 @@
 name: Publish Image
 
-# Builds the controller image for several architectures and pushes it to GitHub Container
-# Registry as ghcr.io/saleyn/expo. Runs when a version tag is pushed (the release workflow
-# creates tags such as 0.1.0), or manually for an existing tag.
+# Publishes the controller image to GitHub Container Registry as ghcr.io/<owner>/expo. It does
+# not rebuild: it downloads the expo-image-oci archive that ci-k3d-tests.yaml built for the
+# same commit, and copies both architectures to the registry. Runs when a version tag is
+# pushed (the release workflow creates tags such as 0.1.0), or manually for an existing tag.
 on:
   push:
     tags:
@@ -13,32 +14,45 @@ permissions: {}
 
 jobs:
   publish:
-    name: Build and push image
+    name: Publish image from the CI build
     # Only tag refs are published; a manual run must be started on a version tag.
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
       packages: write
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      - name: Find the successful CI run for this commit
+        id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO:     ${{ github.repository }}
+          SHA:      ${{ github.sha }}
+        run: |
+          RUN_ID=$(gh run list --repo "$REPO" --workflow ci-k3d-tests.yaml --commit "$SHA" \
+            --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "ERROR: no successful CI run for ${SHA:0:7}; the image artifact is not available"
+            exit 1
+          fi
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "Using CI run $RUN_ID"
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+      - name: Download the image archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO:     ${{ github.repository }}
+          RUN_ID:   ${{ steps.ci.outputs.run_id }}
+        run: |
+          gh run download "$RUN_ID" --repo "$REPO" --name expo-image-oci --dir "$RUNNER_TEMP/image"
+          test -s "$RUNNER_TEMP/image/expo-oci.tar"
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install skopeo
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y skopeo
 
       - name: Generate image tags
         id: meta
@@ -50,16 +64,15 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
-      - name: Build and push
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: Dockerfile
-          platforms: linux/amd64,linux/arm64
-          build-args: |
-            VERSION=${{ github.ref_name }}
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Push both architectures to the registry
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          skopeo login ghcr.io --username "$REGISTRY_USER" --password "$REGISTRY_TOKEN"
+          while read -r TAG; do
+            [ -n "$TAG" ] || continue
+            echo "Pushing $TAG"
+            skopeo copy --all "oci-archive:$RUNNER_TEMP/image/expo-oci.tar" "docker://$TAG"
+          done <<< "$TAGS"

@@ -56,37 +56,13 @@ jobs:
           files: ./_build/coverage.out
           flags: unittests
 
+  # Builds the multi-architecture image and uploads it as the expo-image-oci artifact (see build.yaml).
   build-image:
     name: Build Controller Image
-    runs-on: ubuntu-latest
     needs: unit-tests
+    uses: ./.github/workflows/build.yaml
     permissions:
       contents: read
-      packages: write
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Podman
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y podman
-
-      - name: Build image
-        run: |
-          make docker-build IMG=localhost:5000/expo:${{ github.sha }}
-
-      - name: Save image
-        run: |
-          mkdir -p /tmp/images
-          podman save localhost:5000/expo:${{ github.sha }} -o /tmp/images/expo.tar
-
-      - name: Upload image artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: expo-image
-          path: /tmp/images/expo.tar
-          retention-days: 1
 
   validate-dual-mode:
     name: Validate Dual-Mode Experiments
@@ -163,11 +139,19 @@ jobs:
           fi
           echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
 
-      - name: Download image artifact
+      - name: Download image archive
         uses: actions/download-artifact@v4
         with:
-          name: expo-image
+          name: expo-image-oci
           path: /tmp/images
+
+      - name: Convert the amd64 image for k3d
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+          skopeo copy --override-os linux --override-arch amd64 \
+            "oci-archive:/tmp/images/expo-oci.tar" \
+            "docker-archive:/tmp/images/expo.tar:localhost:5000/expo:${{ github.sha }}"
 
       - name: Load image
         run: |
@@ -245,7 +229,8 @@ jobs:
   e2e-tests:
     name: End-to-End Tests
     runs-on: ubuntu-latest
-    needs: integration-tests
+    # Runs alongside integration-tests: each job has its own runner and cluster.
+    needs: build-image
     timeout-minutes: 20
     steps:
       - name: Checkout code
@@ -282,11 +267,19 @@ jobs:
           fi
           echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
 
-      - name: Download image artifact
+      - name: Download image archive
         uses: actions/download-artifact@v4
         with:
-          name: expo-image
+          name: expo-image-oci
           path: /tmp/images
+
+      - name: Convert the amd64 image for k3d
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+          skopeo copy --override-os linux --override-arch amd64 \
+            "oci-archive:/tmp/images/expo-oci.tar" \
+            "docker-archive:/tmp/images/expo.tar:localhost:5000/expo:${{ github.sha }}"
 
       - name: Load image
         run: |

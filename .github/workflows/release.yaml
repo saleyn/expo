@@ -84,11 +84,17 @@ jobs:
               fi
             done
 
-            [ "$FAILED"   = "true" ] && break
-            [ "$PENDING" != "true" ] && PASSED=true && break
-            [ "$SECONDS" -ge "$DEADLINE" ] &&
-              echo "Timed out waiting for required workflows on ${SHA:0:7}" &&
+            if [ "$FAILED" = "true" ]; then
               break
+            fi
+            if [ "$PENDING" != "true" ]; then
+              PASSED=true
+              break
+            fi
+            if [ "$SECONDS" -ge "$DEADLINE" ]; then
+              echo "Timed out waiting for required workflows on ${SHA:0:7}"
+              break
+            fi
 
             sleep 30
           done
@@ -191,6 +197,7 @@ jobs:
     needs: [detect]
     if: needs.detect.outputs.should_tag == 'true'
     permissions:
+      contents: read
       # Needed by the SignPath action to read the unsigned artifact back.
       actions: read
     strategy:

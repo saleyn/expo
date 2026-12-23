@@ -1,7 +1,7 @@
 name: Publish Image
 
 # Publishes the controller image to GitHub Container Registry as ghcr.io/<owner>/expo. It does
-# not rebuild: it downloads the expo-image-oci archive that ci-k3d-tests.yaml built for the
+# not rebuild: it downloads the expo-image-oci archive that tests-integration.yaml built for the
 # same commit, and copies both architectures to the registry. Runs when a version tag is
 # pushed (the release workflow creates tags such as 0.1.0), or manually for an existing tag.
 on:
@@ -31,7 +31,7 @@ jobs:
           REPO:     ${{ github.repository }}
           SHA:      ${{ github.sha }}
         run: |
-          RUN_ID=$(gh run list --repo "$REPO" --workflow ci-k3d-tests.yaml --commit "$SHA" \
+          RUN_ID=$(gh run list --repo "$REPO" --workflow tests-integration.yaml --commit "$SHA" \
             --status success --limit 1 --json databaseId --jq '.[0].databaseId')
           if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
             echo "ERROR: no successful CI run for ${SHA:0:7}; the image artifact is not available"

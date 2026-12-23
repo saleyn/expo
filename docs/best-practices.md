@@ -541,6 +541,7 @@ experiments:
     mode: synced
     traffic: split
     trafficPercent: 10
+    host: api.example.com
 
   # Quick test: Expo manages it
   - name: payment-flow-test
@@ -548,6 +549,7 @@ experiments:
     mode: dynamic
     traffic: split
     trafficPercent: 5
+    host: api-test.example.com
     ttl: "24h"
 ```
 

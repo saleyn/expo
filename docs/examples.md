@@ -144,28 +144,35 @@ experiment repository.
 
 ## Rejected by validation
 
-These files are meant to fail `expo lint`. They show the errors the validator
-reports, so you can recognize them.
+These files are invalid. Each one is rejected at a different stage, and the
+stage is listed under the file name:
 
-??? example "invalid-traffic.yaml"
+- `expo lint` rejects `invalid-name.yaml` and `invalid-traffic.yaml`.
+- The admission webhook rejects `invalid-cluster.yaml` when the controller has a
+  cluster list. Lint cannot check cluster names, because it has no cluster list.
+- The controller rejects `invalid-baseline.yaml` at reconcile time. Lint cannot
+  check it, because it has no view of the production pods. The experiment
+  reports `SpecValid=false` with reason `BaselineSelectorError`.
+
+??? example "invalid-traffic.yaml (expo lint)"
 
     ```yaml
     --8<-- "examples/experiments/invalid-traffic.yaml"
     ```
 
-??? example "invalid-baseline.yaml"
+??? example "invalid-baseline.yaml (controller, at reconcile time)"
 
     ```yaml
     --8<-- "examples/experiments/invalid-baseline.yaml"
     ```
 
-??? example "invalid-name.yaml"
+??? example "invalid-name.yaml (expo lint)"
 
     ```yaml
     --8<-- "examples/experiments/invalid-name.yaml"
     ```
 
-??? example "invalid-cluster.yaml"
+??? example "invalid-cluster.yaml (admission webhook)"
 
     ```yaml
     --8<-- "examples/experiments/invalid-cluster.yaml"

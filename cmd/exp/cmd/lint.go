@@ -515,7 +515,7 @@ func validateRequiredFields(exp *experimentalv1.Experiment, mode string) []strin
 	// For dynamic mode (or unspecified), validate naming convention (experiment-dyn-*)
 	if mode != modeSynced && !strings.HasPrefix(exp.Name, "experiment-dyn-") {
 		issues = append(issues, fmt.Sprintf(
-			"spec.name must follow convention: experiment-dyn-* (e.g., experiment-dyn-checkout-v2), got: %s",
+			"metadata.name must follow convention: experiment-dyn-* (e.g., experiment-dyn-checkout-v2), got: %s",
 			exp.Name))
 	}
 

@@ -94,10 +94,15 @@ test-k3d: ## Run e2e tests on a k3d cluster; the cluster is deleted when the run
 test-k3d-keep: ## Run e2e tests on a k3d cluster and keep the cluster for debugging.
 	@./test/run-k3d-tests.sh $(K3D_CLUSTER) $(K3D_IMG) false
 
+# k3d needs the podman API service to see the cluster, so the service is started
+# for the delete (a second start on a live socket fails harmlessly). The [p] in
+# the pkill pattern keeps it from matching the recipe's own shell, whose command
+# line contains the pattern text; a plain pattern killed make.
 .PHONY: k3d-cleanup
 k3d-cleanup: ## Delete the k3d test cluster and stop the rootful podman API service.
+	@sudo podman system service --time=0 unix://$(K3D_PODMAN_SOCKET) > /dev/null 2>&1 & sleep 2
 	@sudo env DOCKER_HOST=unix://$(K3D_PODMAN_SOCKET) k3d cluster delete $(K3D_CLUSTER) || true
-	@sudo pkill -f "podman system service --time=0 unix://$(K3D_PODMAN_SOCKET)" || true
+	@sudo pkill -f "[p]odman system service --time=0 unix://$(K3D_PODMAN_SOCKET)" || true
 
 .PHONY: k3d-logs
 k3d-logs: ## View controller logs from k3d cluster

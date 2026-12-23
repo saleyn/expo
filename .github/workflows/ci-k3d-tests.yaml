@@ -162,11 +162,14 @@ jobs:
         timeout-minutes: 8
         run: |
           mkdir -p /tmp/k3d-test
+          # metrics-server is disabled: the tests do not use it, and while its API is
+          # unreachable, Kubernetes cannot finish deleting a namespace.
           sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d cluster create expo-ci \
             --agents=2 \
             --servers=1 \
             --no-lb \
             --k3s-arg "--kubelet-arg=feature-gates=KubeletInUserNamespace=true@all:*" \
+            --k3s-arg "--disable=metrics-server@server:*" \
             --volume /tmp/k3d-test:/var/lib/rancher/k3s/server/manifests \
             --kubeconfig-update-default=false \
             --kubeconfig-switch-context=false \
@@ -288,11 +291,14 @@ jobs:
       - name: Create k3d cluster for e2e
         timeout-minutes: 8
         run: |
+          # metrics-server is disabled: the tests do not use it, and while its API is
+          # unreachable, Kubernetes cannot finish deleting a namespace.
           sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d cluster create expo-e2e \
             --agents=2 \
             --servers=1 \
             --no-lb \
             --k3s-arg "--kubelet-arg=feature-gates=KubeletInUserNamespace=true@all:*" \
+            --k3s-arg "--disable=metrics-server@server:*" \
             --kubeconfig-update-default=false \
             --kubeconfig-switch-context=false \
             --wait --timeout 5m

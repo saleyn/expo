@@ -70,10 +70,14 @@ create_cluster() {
     echo "ERROR: cluster ${CLUSTER_NAME} already exists; delete it or choose another name"
     exit 1
   fi
+  # metrics-server is disabled: the tests do not use it, and while its API is
+  # unreachable (for example when its image cannot be pulled), Kubernetes
+  # cannot finish deleting a namespace, so the suite hangs.
   k3d_root cluster create "${CLUSTER_NAME}" \
     --agents=2 \
     --servers=1 \
     --no-lb \
+    --k3s-arg "--disable=metrics-server@server:*" \
     --kubeconfig-update-default=false \
     --kubeconfig-switch-context=false \
     --wait
@@ -114,7 +118,8 @@ cleanup() {
     echo "🧹 Deleting cluster ${CLUSTER_NAME} and stopping podman service..."
     k3d_root cluster delete "${CLUSTER_NAME}" || true
     if [ -n "${SERVICE_PID}" ]; then
-      sudo pkill -f "podman system service --time=0 ${DOCKER_HOST_VALUE}" || true
+      # [p] keeps the pattern from matching this pkill's own sudo parent.
+      sudo pkill -f "[p]odman system service --time=0 ${DOCKER_HOST_VALUE}" || true
     fi
     rm -rf "${WORKDIR}"
   else

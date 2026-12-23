@@ -36,6 +36,7 @@ with controlled traffic exposure.`,
 	}
 
 	// Add subcommands
+	cmd.AddCommand(NewApplyCmd())
 	cmd.AddCommand(NewCreateCmd())
 	cmd.AddCommand(NewListCmd())
 	cmd.AddCommand(NewGetCmd())

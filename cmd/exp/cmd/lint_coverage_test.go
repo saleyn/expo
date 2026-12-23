@@ -95,7 +95,10 @@ func TestErrorIssuesExcludesWarnings(t *testing.T) {
 
 func TestMapToExperimentDefaultsAndOverrides(t *testing.T) {
 	t.Run("global defaults apply", func(t *testing.T) {
-		exp := mapToExperiment(map[string]any{testKeyName: "experiment-dyn-a", "branch": "feature/a"}, modeDynamic)
+		exp, issues := mapToExperiment(map[string]any{testKeyName: "a", "branch": "feature/a"}, modeDynamic)
+		if len(issues) != 0 {
+			t.Errorf("unexpected issues: %v", issues)
+		}
 		if exp.Name != "experiment-dyn-a" || exp.Spec.Branch != "feature/a" {
 			t.Errorf("name/branch not mapped: %+v", exp)
 		}
@@ -118,18 +121,21 @@ func TestMapToExperimentDefaultsAndOverrides(t *testing.T) {
 	})
 
 	t.Run("experiment overrides win over globals", func(t *testing.T) {
-		exp := mapToExperiment(map[string]any{
-			testKeyName:      "experiment-dyn-b",
-			"mode":           modeSynced,
-			"workloadType":   "StatefulSet",
+		exp, _ := mapToExperiment(map[string]any{
+			testKeyName:      "b",
+			keyMode:          modeSynced,
+			"workloadType":   globalsTestWorkload,
 			"traffic":        "split",
 			"trafficPercent": float64(25),
-			"replicas":       float64(3),
+			keyReplicas:      float64(3),
 			"host":           "b.example.com",
 			"ttl":            "2d",
 		}, modeDynamic)
 		if exp.Labels["_mode"] != modeSynced {
 			t.Errorf("mode override not applied: %q", exp.Labels["_mode"])
+		}
+		if exp.Name != "experiment-syn-b" {
+			t.Errorf("synced mode should render experiment-syn-b, got %q", exp.Name)
 		}
 		if string(exp.Spec.WorkloadType) != "StatefulSet" || string(exp.Spec.Traffic) != "split" {
 			t.Errorf("workloadType/traffic overrides not applied: %+v", exp.Spec)
@@ -143,9 +149,20 @@ func TestMapToExperimentDefaultsAndOverrides(t *testing.T) {
 	})
 
 	t.Run("empty global mode defaults to synced", func(t *testing.T) {
-		exp := mapToExperiment(map[string]any{testKeyName: "experiment-syn-c"}, "")
-		if exp.Labels["_mode"] != modeSynced {
-			t.Errorf("mode = %q, want synced", exp.Labels["_mode"])
+		exp, _ := mapToExperiment(map[string]any{testKeyName: "c"}, "")
+		if exp.Labels["_mode"] != modeSynced || exp.Name != "experiment-syn-c" {
+			t.Errorf("mode = %q name = %q, want synced experiment-syn-c", exp.Labels["_mode"], exp.Name)
+		}
+	})
+
+	t.Run("prefixed names are rejected", func(t *testing.T) {
+		exp, issues := mapToExperiment(map[string]any{testKeyName: "experiment-dyn-d"}, modeDynamic)
+		if len(issues) != 1 || !strings.Contains(issues[0],
+			"must not include the experiment-dyn- or experiment-syn- prefix") {
+			t.Errorf("issues = %v, want one prefix error", issues)
+		}
+		if exp.Name != "experiment-dyn-d" {
+			t.Errorf("a rejected name should be kept as written, got %q", exp.Name)
 		}
 	})
 }
@@ -183,9 +200,9 @@ func TestLintFileHelmValuesGlobalMode(t *testing.T) {
 globals:
   mode: dynamic
 experiments:
-  - name: experiment-dyn-ok
+  - name: ok
     branch: feature/ok
-  - name: bad-name
+  - name: experiment-dyn-bad
     branch: feature/bad
 `)
 	issues, docs, err := lintFile(path)
@@ -196,11 +213,11 @@ experiments:
 		t.Errorf("docs = %d, want 2", docs)
 	}
 	if len(issues) == 0 {
-		t.Fatal("expected a naming-convention issue for bad-name")
+		t.Fatal("expected a prefix issue for experiment-dyn-bad")
 	}
 	for _, issue := range issues {
-		if !strings.HasPrefix(issue, "bad-name: ") {
-			t.Errorf("issue not labelled with its experiment: %q", issue)
+		if !strings.Contains(issue, "must not include the experiment-dyn- or experiment-syn- prefix") {
+			t.Errorf("unexpected issue: %q", issue)
 		}
 	}
 }

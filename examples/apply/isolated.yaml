@@ -1,0 +1,8 @@
+# Isolated: runs the branch with no user traffic.
+# Apply with: expo apply -f isolated.yaml
+branch: feature/payment-retry
+replicas: 2
+traffic: none
+ttl: 3d
+config:
+  LOG_LEVEL: debug

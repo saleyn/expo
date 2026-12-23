@@ -199,7 +199,12 @@ func runCreate(branch string, opts *CreateOptions) error {
 // which must carry the experiment-dyn- prefix the webhook and lint enforce:
 // feature/checkout-v2 -> experiment-dyn-checkout-v2
 func branchToExperimentName(branch string) string {
+	return prefixDynamic + shortNameFromBranch(branch)
+}
+
+// shortNameFromBranch derives the short experiment name from a branch name:
+// feature/checkout-v2 -> checkout-v2.
+func shortNameFromBranch(branch string) string {
 	name := strings.TrimPrefix(branch, "feature/")
-	name = strings.ReplaceAll(name, "/", "-")
-	return "experiment-dyn-" + name
+	return strings.ReplaceAll(name, "/", "-")
 }

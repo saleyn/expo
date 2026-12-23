@@ -1,0 +1,8 @@
+# Shared pool: joins the production pods labeled app=checkout.
+# Apply with: expo apply -f shared-pool.yaml
+branch: feature/cache-v2
+replicas: 2
+traffic: all
+baselineSelector:
+  app: checkout
+ttl: 24h

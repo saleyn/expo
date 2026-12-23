@@ -31,7 +31,7 @@ import (
 // columnTTL is the sort column for spec.ttl.
 const columnTTL = "ttl"
 
-var sortColumns = []string{"name", "phase", "enabled", "traffic", "pods", columnTTL, "expires", "age"}
+var sortColumns = []string{keyName, "phase", "enabled", "traffic", "pods", columnTTL, "expires", "age"}
 
 type sortKey struct {
 	column string

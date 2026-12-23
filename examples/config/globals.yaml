@@ -1,0 +1,17 @@
+# Shared defaults for the experiment files under examples/.
+#
+# expo apply and expo lint use the nearest config/globals.yaml they find by
+# walking up from each experiment file. helm reads it with -f:
+#   helm template expo charts/expo-experiments -f examples/config/globals.yaml -f <file>
+#
+# A globals block in an experiment file overrides these values, and an entry's
+# own keys override both. The chart-only keys (registry, defaultReplicas,
+# containerPort) are ignored by expo apply and expo lint.
+globals:
+  workloadType: Deployment
+  replicas: 1
+  config:
+    LOG_LEVEL: info
+  registry: ghcr.io/saleyn/experiment-k8s-controller   # chart only
+  defaultReplicas: 1                                    # chart only
+  containerPort: 8080                                   # chart only

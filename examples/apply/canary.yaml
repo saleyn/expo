@@ -1,0 +1,7 @@
+# Canary: 5% of traffic through the canary Ingress.
+# Apply with: expo apply -f canary.yaml
+branch: feature/checkout-v2
+traffic: split
+trafficPercent: 5
+host: api.example.com
+ttl: 7d

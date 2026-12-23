@@ -79,12 +79,14 @@ Example:
 	}
 
 	cmd.Flags().BoolP("recursive", "R", false, "Recurse into subdirectories when a path is a directory")
+	cmd.Flags().String("globals", "", "Globals file; default is the nearest config/globals.yaml")
 
 	return cmd
 }
 
 func runLint(cmd *cobra.Command, args []string) error {
 	recursive, _ := cmd.Flags().GetBool("recursive")
+	globalsFlag, _ := cmd.Flags().GetString("globals")
 
 	paths, err := resolveLintPaths(args, recursive)
 	if err != nil {
@@ -98,7 +100,11 @@ func runLint(cmd *cobra.Command, args []string) error {
 	totalDocs := 0
 
 	for _, path := range paths {
-		issues, docs, err := lintFile(path)
+		configGlobals, err := resolveGlobals(globalsFlag, path)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		issues, docs, err := lintFileWith(path, configGlobals)
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
@@ -214,6 +220,16 @@ func collectYAMLFiles(dir string, recursive bool) ([]string, error) {
 // 2. Experiment array: [{name: "...", branch: "...", ...}, ...]
 // 3. Native Experiment CR: apiVersion: expo.aleynikov.org/v1, kind: Experiment, ...
 func lintFile(path string) ([]string, int, error) {
+	configGlobals, err := resolveGlobals("", path)
+	if err != nil {
+		return nil, 0, err
+	}
+	return lintFileWith(path, configGlobals)
+}
+
+// lintFileWith lints a file with configGlobals, the globals from
+// config/globals.yaml, beneath the file's own globals block.
+func lintFileWith(path string, configGlobals map[string]any) ([]string, int, error) {
 	var reader io.Reader
 	if path == "-" {
 		reader = os.Stdin
@@ -228,7 +244,9 @@ func lintFile(path string) ([]string, int, error) {
 
 	var issues []string
 	docs := 0
-	globalMode := ""
+	// defaults holds the globals that apply to the entries of the document
+	// being read: config globals first, then the file's own globals block.
+	defaults := configGlobals
 
 	decoder := k8syaml.NewYAMLOrJSONDecoder(reader, 4096)
 
@@ -245,24 +263,23 @@ func lintFile(path string) ([]string, int, error) {
 		// Handle different input types
 		switch v := rawValue.(type) {
 		case map[string]any:
-			// Check for globals section
-			if globals, ok := v["globals"].(map[string]any); ok {
-				if mode, ok := globals["mode"].(string); ok {
-					globalMode = mode
-				}
+			fileGlobals, err := globalsFromTop(v)
+			if err != nil {
+				return nil, docs, err
 			}
+			defaults = mergeDefaults(configGlobals, fileGlobals)
 
 			// Check for experiments array within the map
 			if expsRaw, ok := v["experiments"].([]any); ok {
 				for _, expRaw := range expsRaw {
 					if expMap, ok := expRaw.(map[string]any); ok {
 						docs++
-						exp := mapToExperiment(expMap, globalMode)
+						exp, nameIssues := mapToExperiment(mergeEntry(defaults, expMap), "")
 						label := exp.Name
 						if label == "" {
 							label = fmt.Sprintf("experiment %d", docs)
 						}
-						for _, msg := range validateExperiment(&exp) {
+						for _, msg := range append(nameIssues, validateExperiment(&exp)...) {
 							issues = append(issues, formatIssue(label, msg))
 						}
 					}
@@ -289,12 +306,12 @@ func lintFile(path string) ([]string, int, error) {
 			for _, expRaw := range v {
 				if expMap, ok := expRaw.(map[string]any); ok {
 					docs++
-					exp := mapToExperiment(expMap, globalMode)
+					exp, nameIssues := mapToExperiment(mergeEntry(defaults, expMap), "")
 					label := exp.Name
 					if label == "" {
 						label = fmt.Sprintf("experiment %d", docs)
 					}
-					for _, msg := range validateExperiment(&exp) {
+					for _, msg := range append(nameIssues, validateExperiment(&exp)...) {
 						issues = append(issues, formatIssue(label, msg))
 					}
 				}
@@ -305,26 +322,64 @@ func lintFile(path string) ([]string, int, error) {
 	return issues, docs, nil
 }
 
+// Name prefixes. The file carries one short name; the mode chooses the prefix.
+const (
+	prefixDynamic = "experiment-dyn-"
+	prefixSynced  = "experiment-syn-"
+)
+
+// renderedName returns the name an entry gets in the given mode. The short name
+// must not carry a prefix, because expo adds the one that matches the mode.
+func renderedName(short, mode string) (string, error) {
+	if short == "" {
+		return "", fmt.Errorf("name is required")
+	}
+	if strings.HasPrefix(short, prefixDynamic) || strings.HasPrefix(short, prefixSynced) {
+		return "", fmt.Errorf("name %q must not include the %s or %s prefix; expo adds it from mode",
+			short, prefixDynamic, prefixSynced)
+	}
+	if mode == modeSynced {
+		return prefixSynced + short, nil
+	}
+	return prefixDynamic + short, nil
+}
+
 // mapToExperiment converts a Helm values experiment map to an Experiment struct,
 // merging experiment-specific values with global defaults.
 // Defaults are applied for: workloadType, traffic, trafficPercent, replicas, mode.
-func mapToExperiment(m map[string]any, globalMode string) experimentalv1.Experiment {
+func mapToExperiment(m map[string]any, globalMode string) (experimentalv1.Experiment, []string) {
 	exp := experimentalv1.Experiment{}
+	var issues []string
 
-	if name, ok := m["name"].(string); ok {
-		exp.Name = name
-	}
-	if branch, ok := m["branch"].(string); ok {
-		exp.Spec.Branch = branch
-	}
-
-	// Apply mode: experiment override > global default > "synced"
+	// Apply mode: experiment override > global default > "synced". The mode is
+	// read first, because it chooses the prefix of the rendered name.
 	mode := globalMode
 	if modeVal, ok := m["mode"].(string); ok {
 		mode = modeVal
 	}
 	if mode == "" {
 		mode = modeSynced
+	}
+
+	if name, ok := m["name"].(string); ok {
+		// A rejected name is kept as written, so the only issue reported is the
+		// prefix error rather than a cascade of name errors.
+		exp.Name = name
+		if rendered, err := renderedName(name, mode); err != nil {
+			issues = append(issues, err.Error())
+		} else {
+			exp.Name = rendered
+		}
+	}
+	if branch, ok := m["branch"].(string); ok {
+		exp.Spec.Branch = branch
+	}
+	if raw, ok := m["clusters"].([]any); ok {
+		for _, c := range raw {
+			if name, ok := c.(string); ok {
+				exp.Spec.TargetClusters = append(exp.Spec.TargetClusters, name)
+			}
+		}
 	}
 	if exp.Labels == nil {
 		exp.Labels = make(map[string]string)
@@ -369,7 +424,7 @@ func mapToExperiment(m map[string]any, globalMode string) experimentalv1.Experim
 		exp.Spec.TTL = &ttl
 	}
 
-	return exp
+	return exp, issues
 }
 
 // decodeMap decodes a native Experiment CR map into an Experiment. It goes

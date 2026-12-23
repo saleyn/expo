@@ -63,6 +63,15 @@ type ExperimentReconciler struct {
 	APIReader client.Reader
 }
 
+// reader returns the client for reads of objects the cache does not hold, such as
+// the cluster-info ConfigMap. It uses APIReader when set and otherwise Client.
+func (r *ExperimentReconciler) reader() client.Reader {
+	if r.APIReader != nil {
+		return r.APIReader
+	}
+	return r.Client
+}
+
 // +kubebuilder:rbac:groups=expo.aleynikov.org,resources=experiments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=expo.aleynikov.org,resources=experiments/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=expo.aleynikov.org,resources=experiments/finalizers,verbs=update
@@ -276,7 +285,7 @@ func (r *ExperimentReconciler) validateTargetCluster(ctx context.Context, exp *e
 		return false
 	}
 
-	clusterName := getClusterName(ctx, r.Client)
+	clusterName := getClusterName(ctx, r.reader())
 	if !isTargetCluster(clusterName, exp.Spec.TargetClusters) {
 		log.V(1).Info("Skipping experiment, not targeted for this cluster", "experiment", exp.Name, "clusterName", clusterName, "targetClusters", exp.Spec.TargetClusters)
 		return true
@@ -449,7 +458,7 @@ func parseDuration(s string) (time.Duration, error) {
 }
 
 // getClusterName returns the name of the current cluster
-func getClusterName(ctx context.Context, c client.Client) string {
+func getClusterName(ctx context.Context, c client.Reader) string {
 	// First, try environment variable
 	if clusterName := os.Getenv("CLUSTER_NAME"); clusterName != "" {
 		return clusterName
@@ -1123,7 +1132,7 @@ func (r *ExperimentReconciler) validateClusterTargeting(ctx context.Context, exp
 		return nil
 	}
 
-	clusterName := getClusterName(ctx, r.Client)
+	clusterName := getClusterName(ctx, r.reader())
 	if !isTargetCluster(clusterName, exp.Spec.TargetClusters) {
 		log.Info("Cluster targeting validation failed", "experiment", exp.Name, "clusterName", clusterName, "targetClusters", exp.Spec.TargetClusters)
 		return fmt.Errorf("experiment does not target this cluster '%s'; targeted clusters: %v", clusterName, exp.Spec.TargetClusters)

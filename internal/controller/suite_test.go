@@ -92,6 +92,7 @@ var _ = BeforeSuite(func() {
 	By("starting the controller manager")
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		Scheme: scheme.Scheme,
+		Cache:  CacheOptions(),
 	})
 	Expect(err).NotTo(HaveOccurred())
 

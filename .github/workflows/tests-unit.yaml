@@ -30,6 +30,10 @@ on:
       - 'VERSION'
       - '.github/workflows/tests-unit.yaml'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions: {}
 
 jobs:

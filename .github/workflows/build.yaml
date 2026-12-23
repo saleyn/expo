@@ -1,6 +1,6 @@
 name: Build Image
 
-# Reusable build of the controller image, called by ci-k3d-tests.yaml. It builds linux/amd64
+# Reusable build of the controller image, called by tests-integration.yaml. It builds linux/amd64
 # and linux/arm64 once per commit and uploads them as one OCI archive (the expo-image-oci
 # artifact). The k3d tests load the amd64 image from it, and publish-image.yaml pushes the
 # same archive to GitHub Container Registry, so nothing is built twice.
@@ -21,9 +21,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3

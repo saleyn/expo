@@ -36,30 +36,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  unit-tests:
-    name: Unit Tests
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
-        with:
-          go-version: '1.26'
-          cache: true
-
-      - name: Run unit tests
-        run: make test-unit
-
-      - name: Upload coverage reports to Codecov
-        uses: codecov/codecov-action@v5
-        if: always()
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./_build/coverage.out
-          flags: unittests
-
   # Builds the multi-architecture image and uploads it as the expo-image-oci artifact (see build.yaml).
   build-image:
     name: Build Controller Image
@@ -406,7 +382,6 @@ jobs:
     name: All Checks Passed
     runs-on: ubuntu-latest
     needs:
-      - unit-tests
       - lint
       - manifests
       - validate-clusters

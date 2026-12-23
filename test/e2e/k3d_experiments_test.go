@@ -218,6 +218,30 @@ spec:
 		})
 
 		It("should handle all mode traffic", func() {
+			// All mode joins the pool chosen by baselineSelector, so a production
+			// pod must exist first. It only has to exist, not run: the controller
+			// copies its spec and counts it, and the pause image k3s ships keeps
+			// the test independent of registry pulls.
+			By("creating a baseline production pod")
+			baselineYAML := fmt.Sprintf(`
+apiVersion: v1
+kind: Pod
+metadata:
+  name: traffic-all-prod-0
+  namespace: %s
+  labels:
+    app: traffic-all-prod
+spec:
+  containers:
+  - name: app
+    image: rancher/mirrored-pause:3.6
+    imagePullPolicy: IfNotPresent
+`, experimentNamespace)
+			cmd := exec.Command("kubectl", "apply", "-f", "-")
+			cmd.Stdin = strings.NewReader(baselineYAML)
+			_, err := utils.Run(cmd)
+			Expect(err).NotTo(HaveOccurred())
+
 			By("creating experiment with all traffic mode")
 			expYAML := fmt.Sprintf(`
 apiVersion: expo.aleynikov.org/v1
@@ -230,11 +254,13 @@ spec:
   workloadType: Deployment
   replicas: 2
   traffic: all
+  baselineSelector:
+    app: traffic-all-prod
 `, experimentNamespace)
 
-			cmd := exec.Command("kubectl", "apply", "-f", "-")
+			cmd = exec.Command("kubectl", "apply", "-f", "-")
 			cmd.Stdin = strings.NewReader(expYAML)
-			_, err := utils.Run(cmd)
+			_, err = utils.Run(cmd)
 			Expect(err).NotTo(HaveOccurred())
 
 			By("verifying traffic serving shows pool mode")
@@ -246,7 +272,7 @@ spec:
 					return ""
 				}
 				return strings.TrimSpace(output)
-			}, 30*time.Second, 1*time.Second).Should(ContainSubstring("%"))
+			}, 30*time.Second, 1*time.Second).Should(Equal("67%"), "2 experiment replicas out of 3 pods in the pool")
 		})
 	})
 

@@ -73,11 +73,15 @@ create_cluster() {
   # metrics-server is disabled: the tests do not use it, and while its API is
   # unreachable (for example when its image cannot be pulled), Kubernetes
   # cannot finish deleting a namespace, so the suite hangs.
+  # Traefik is disabled so ingress-nginx, which the traffic specs install, is the
+  # only IngressClass; Expo's canary Ingress carries nginx annotations and names
+  # no class.
   k3d_root cluster create "${CLUSTER_NAME}" \
     --agents=2 \
     --servers=1 \
     --no-lb \
     --k3s-arg "--disable=metrics-server@server:*" \
+    --k3s-arg "--disable=traefik@server:*" \
     --kubeconfig-update-default=false \
     --kubeconfig-switch-context=false \
     --wait
@@ -107,7 +111,7 @@ deploy_controller() {
 run_tests() {
   echo ""
   echo "5️⃣  Running e2e tests against the cluster..."
-  E2E_EXTERNAL_CLUSTER=true go test -v -tags=e2e ./test/e2e/ -ginkgo.v
+  E2E_EXTERNAL_CLUSTER=true go test -v -tags=e2e ./test/e2e/ -ginkgo.v -timeout 20m
 }
 
 cleanup() {

@@ -39,6 +39,7 @@ type CreateOptions struct {
 	Enabled        bool
 	DryRun         bool
 	Config         map[string]string
+	Baseline       map[string]string
 }
 
 // NewCreateCmd creates the create command
@@ -48,9 +49,10 @@ func NewCreateCmd() *cobra.Command {
 		Workload:       defaultWorkloadType,
 		Replicas:       1,
 		Traffic:        trafficNone,
-		TrafficPercent: 10,
+		TrafficPercent: experimentalv1.DefaultTrafficPercent,
 		Enabled:        true,
 		Config:         make(map[string]string),
+		Baseline:       make(map[string]string),
 	}
 
 	cmd := &cobra.Command{
@@ -60,7 +62,8 @@ func NewCreateCmd() *cobra.Command {
 
 Example:
   expo create feature/checkout-v2
-  expo create feature/payment-retry -r 2 --traffic split --percent 10`,
+  expo create feature/payment-retry -r 2 --traffic split --percent 10
+  expo create feature/cache-v2 --traffic all --baseline app=checkout`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runCreate(args[0], opts)
@@ -76,6 +79,8 @@ Example:
 	cmd.Flags().StringVar(&opts.TTL, "ttl", opts.TTL, "Time-to-live for experiment (e.g., 7d, 48h)")
 	cmd.Flags().BoolVar(&opts.Enabled, "enabled", opts.Enabled, "Whether the experiment starts enabled")
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", opts.DryRun, "Validate the experiment and print it without creating it")
+	cmd.Flags().StringToStringVar(&opts.Baseline, "baseline", opts.Baseline,
+		"Labels of the production pods to copy the template from, and to join in all mode (key=value,...)")
 
 	return cmd
 }
@@ -91,7 +96,7 @@ func runCreate(branch string, opts *CreateOptions) error {
 		trafficMode = experimentalv1.TrafficModeNone
 	case trafficSplit:
 		trafficMode = experimentalv1.TrafficModeSplit
-	case "all":
+	case trafficAll:
 		trafficMode = experimentalv1.TrafficModeAll
 	default:
 		return fmt.Errorf("invalid traffic mode: %s", opts.Traffic)
@@ -130,6 +135,13 @@ func runCreate(branch string, opts *CreateOptions) error {
 		}
 		exp.Spec.Host = &opts.Host
 		exp.Spec.TrafficPercent = &opts.TrafficPercent
+	}
+
+	if len(opts.Baseline) > 0 {
+		exp.Spec.BaselineSelector = opts.Baseline
+	}
+	if opts.Traffic == trafficAll && len(opts.Baseline) == 0 {
+		return fmt.Errorf("--baseline is required for all traffic mode")
 	}
 
 	// Add TTL if specified

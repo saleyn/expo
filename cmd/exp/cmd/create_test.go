@@ -199,3 +199,27 @@ func TestCreateOptions(t *testing.T) {
 		t.Errorf("Expected TTL '7d', got '%s'", opts.TTL)
 	}
 }
+
+func TestCreateAllModeNeedsBaseline(t *testing.T) {
+	newOpts := func(baseline map[string]string) *CreateOptions {
+		return &CreateOptions{
+			Namespace: defaultNamespace,
+			Workload:  defaultWorkloadType,
+			Replicas:  1,
+			Traffic:   trafficAll,
+			Enabled:   true,
+			DryRun:    true,
+			Config:    map[string]string{},
+			Baseline:  baseline,
+		}
+	}
+
+	err := runCreate("feature/cache-v2", newOpts(nil))
+	if err == nil || !strings.Contains(err.Error(), "--baseline is required") {
+		t.Fatalf("expected a --baseline error, got %v", err)
+	}
+
+	if err := runCreate("feature/cache-v2", newOpts(map[string]string{"tier": "checkout"})); err != nil {
+		t.Fatalf("expected all mode with --baseline to pass the dry run, got %v", err)
+	}
+}

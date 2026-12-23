@@ -33,6 +33,9 @@ type SetTrafficOptions struct {
 	Namespace string
 	Mode      string
 	Percent   int32
+	// KeepPercent leaves the stored weight of an experiment that is already in
+	// split mode unchanged; the command sets it when --percent is not given.
+	KeepPercent bool
 }
 
 // NewSetTrafficCmd creates the set-traffic command
@@ -40,7 +43,7 @@ func NewSetTrafficCmd() *cobra.Command {
 	opts := &SetTrafficOptions{
 		Namespace: defaultNamespace,
 		Mode:      trafficSplit,
-		Percent:   10,
+		Percent:   experimentalv1.DefaultTrafficPercent,
 	}
 
 	cmd := &cobra.Command{
@@ -62,6 +65,7 @@ Example:
 			if err := validateTrafficFlags(opts); err != nil {
 				return err
 			}
+			opts.KeepPercent = !cmd.Flags().Changed("percent")
 			c, err := newClient()
 			if err != nil {
 				return err
@@ -72,7 +76,8 @@ Example:
 
 	cmd.Flags().StringVarP(&opts.Namespace, "namespace", "n", opts.Namespace, "Kubernetes namespace")
 	cmd.Flags().StringVar(&opts.Mode, "mode", opts.Mode, "Traffic mode (none, split, or all)")
-	cmd.Flags().Int32Var(&opts.Percent, "percent", opts.Percent, "Traffic percentage for split mode (0-100)")
+	cmd.Flags().Int32Var(&opts.Percent, "percent", opts.Percent,
+		"Traffic percentage for split mode (0-100); without it, an experiment already in split mode keeps its weight")
 
 	return cmd
 }
@@ -95,6 +100,7 @@ func runSetTraffic(ctx context.Context, c client.Client, name string, opts *SetT
 	}
 
 	key := client.ObjectKey{Namespace: opts.Namespace, Name: name}
+	percent := opts.Percent
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		exp := &experimentalv1.Experiment{}
 		if err := c.Get(ctx, key, exp); err != nil {
@@ -106,7 +112,11 @@ func runSetTraffic(ctx context.Context, c client.Client, name string, opts *SetT
 			if stringValue(exp.Spec.Host) == "" {
 				return fmt.Errorf("experiment %s has no spec.host; split traffic needs a canary host", name)
 			}
-			percent := opts.Percent
+			percent = opts.Percent
+			alreadySplit := exp.Spec.Traffic == experimentalv1.TrafficModeSplit && exp.Spec.TrafficPercent != nil
+			if opts.KeepPercent && alreadySplit {
+				percent = *exp.Spec.TrafficPercent
+			}
 			exp.Spec.TrafficPercent = &percent
 		}
 		exp.Spec.Traffic = experimentalv1.TrafficMode(opts.Mode)
@@ -118,7 +128,7 @@ func runSetTraffic(ctx context.Context, c client.Client, name string, opts *SetT
 
 	_, _ = fmt.Fprintf(out, "✓ Traffic for experiment %s set to %s", name, opts.Mode)
 	if opts.Mode == trafficSplit {
-		_, _ = fmt.Fprintf(out, " (%d%%)", opts.Percent)
+		_, _ = fmt.Fprintf(out, " (%d%%)", percent)
 	}
 	_, _ = fmt.Fprintln(out)
 	_, _ = fmt.Fprintf(out, "View status: expo get %s -n %s\n", name, opts.Namespace)

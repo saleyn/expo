@@ -250,6 +250,43 @@ func TestRunSetTraffic(t *testing.T) {
 	}
 }
 
+// TestRunSetTrafficKeepsWeight checks that set-traffic without --percent keeps
+// the weight of an experiment already in split mode, and uses the default when
+// the experiment switches into split mode.
+func TestRunSetTrafficKeepsWeight(t *testing.T) {
+	host := "checkout.example.com"
+	c := fakeCLIClient(t, cliExperiment(cliExpName, defaultNamespace, func(e *experimentalv1.Experiment) {
+		e.Spec.Host = &host
+	}))
+	var out bytes.Buffer
+	keep := func() *SetTrafficOptions {
+		return &SetTrafficOptions{Namespace: defaultNamespace, Mode: trafficSplit,
+			Percent: experimentalv1.DefaultTrafficPercent, KeepPercent: true}
+	}
+
+	if err := runSetTraffic(context.Background(), c, cliExpName, keep(), &out); err != nil {
+		t.Fatalf("switch into split: %v", err)
+	}
+	if p := getTestExperiment(t, c).Spec.TrafficPercent; p == nil || *p != experimentalv1.DefaultTrafficPercent {
+		t.Errorf("switching into split: trafficPercent = %v, want the default %d", p, experimentalv1.DefaultTrafficPercent)
+	}
+
+	if err := runSetTraffic(context.Background(), c, cliExpName, &SetTrafficOptions{Namespace: defaultNamespace,
+		Mode: trafficSplit, Percent: 25}, &out); err != nil {
+		t.Fatalf("set 25%%: %v", err)
+	}
+	out.Reset()
+	if err := runSetTraffic(context.Background(), c, cliExpName, keep(), &out); err != nil {
+		t.Fatalf("split again without --percent: %v", err)
+	}
+	if p := getTestExperiment(t, c).Spec.TrafficPercent; p == nil || *p != 25 {
+		t.Errorf("split without --percent: trafficPercent = %v, want 25 kept", p)
+	}
+	if !strings.Contains(out.String(), "(25%)") {
+		t.Errorf("output should report the kept weight, got %q", out.String())
+	}
+}
+
 func TestRunSetTrafficRejectsInvalidInput(t *testing.T) {
 	c := fakeCLIClient(t, cliExperiment(cliExpName, defaultNamespace, nil)) // no spec.host
 	var out bytes.Buffer

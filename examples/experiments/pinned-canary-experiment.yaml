@@ -1,0 +1,52 @@
+---
+# Pinned canary (traffic: split with match)
+#
+# Some requests always reach the experiment, whatever the weight is:
+# - a request with the header X-Experiment: checkout-v2
+# - a request with the cookie exp-checkout=always
+# Every other request follows trafficPercent. The two combine: if 0.5% of
+# requests match, and trafficPercent is 5, about 5.5% of all requests reach
+# the experiment (0.5% + 5% of the remaining 99.5%).
+#
+# Use it for:
+# - QA and internal testers who need the experiment on every request
+# - Pinning one user or session to the experiment during a rollout
+#
+# The rules are evaluated only at the edge Ingress for requests that enter
+# through spec.host. Nothing sets the header or cookie for you: the client,
+# the gateway or the application must send them.
+#
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-checkout-pinned
+  namespace: production
+spec:
+  branch: feature/checkout-v2
+  workloadType: Deployment
+  replicas: 2
+  image: ghcr.io/mycompany/api:feature-checkout-v2
+
+  # Split mode with a 5% weight for everyone who matches no rule
+  traffic: split
+  trafficPercent: 5
+  host: api.example.com
+
+  # Header rule: exact value, one per experiment
+  # Cookie rule: value must be "always"
+  match:
+    header:
+      name: X-Experiment
+      value: checkout-v2
+    cookie: exp-checkout
+
+  ttl: "7d"
+  enabled: true
+---
+# Testing the rules by hand:
+#
+#   curl -H 'Host: api.example.com' -H 'X-Experiment: checkout-v2' http://<ingress>/
+#   curl -H 'Host: api.example.com' -H 'Cookie: exp-checkout=always' http://<ingress>/
+#
+# Both requests reach the experiment pods. Other requests reach production
+# with probability 95%.

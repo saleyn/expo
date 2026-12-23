@@ -1051,13 +1051,10 @@ func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *expe
 	pathType := networkingv1.PathTypePrefix
 	ingress := &networkingv1.Ingress{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      ingressName,
-			Namespace: exp.Namespace,
-			Annotations: map[string]string{
-				"nginx.ingress.kubernetes.io/canary":        labelValueTrue,
-				"nginx.ingress.kubernetes.io/canary-weight": fmt.Sprintf("%d", trafficPercent),
-			},
-			Labels: ownedLabels(exp),
+			Name:        ingressName,
+			Namespace:   exp.Namespace,
+			Annotations: canaryAnnotations(exp.Spec.Match, trafficPercent),
+			Labels:      ownedLabels(exp),
 		},
 		Spec: networkingv1.IngressSpec{
 			Rules: []networkingv1.IngressRule{

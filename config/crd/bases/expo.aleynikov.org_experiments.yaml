@@ -80,6 +80,40 @@ spec:
                 description: Image is the container image URI. If omitted, derived
                   from registry + branch
                 type: string
+              match:
+                description: |-
+                  Match routes requests to the experiment in split mode before the
+                  trafficPercent weight applies. Requests that match neither rule still
+                  follow trafficPercent. The rules are checked only at the edge Ingress.
+                properties:
+                  cookie:
+                    description: |-
+                      Cookie routes requests that carry this cookie with the value "always"
+                      to the experiment. The cookie must be set by the client, the gateway,
+                      or the application.
+                    maxLength: 64
+                    pattern: ^[A-Za-z0-9_.-]+$
+                    type: string
+                  header:
+                    description: Header routes requests whose header has exactly Value
+                      to the experiment
+                    properties:
+                      name:
+                        description: Name is the HTTP header name, such as X-Experiment
+                        maxLength: 128
+                        pattern: ^[A-Za-z0-9-]+$
+                        type: string
+                      value:
+                        description: Value is the exact header value that routes to
+                          the experiment
+                        maxLength: 256
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    - value
+                    type: object
+                type: object
               replicas:
                 default: 1
                 description: Replicas is the number of pod replicas

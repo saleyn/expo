@@ -20,10 +20,26 @@ feature branch in the production cluster without any risk to users.
 ## Canary experiment
 
 `traffic: split`: a weighted share of requests goes to the experiment through a
-canary Ingress. Change `trafficPercent` on the live object to move the dial.
+canary Ingress. Change `trafficPercent` on the live object to move the dial. The
+weight applies only at the edge. Services that the experiment calls, or that
+call it, are not weighted (see the [API
+reference](api.md#mode-split-manual-canary)).
 
 ```yaml
 --8<-- "examples/experiments/canary-experiment.yaml"
+```
+
+## Pinned canary
+
+`traffic: split` with `match`: requests with a given header value, or a cookie
+set to `always`, reach the experiment whatever the weight is. Everything else
+follows `trafficPercent`, so the overall share is the matched share plus
+`trafficPercent` of the rest. A percentage of the matched requests is not
+supported; see [the limitation and options](api.md#mode-split-manual-canary). The rules are checked at the edge Ingress only; see
+[how match and trafficPercent combine](api.md#mode-split-manual-canary).
+
+```yaml
+--8<-- "examples/experiments/pinned-canary-experiment.yaml"
 ```
 
 ## Shared pool

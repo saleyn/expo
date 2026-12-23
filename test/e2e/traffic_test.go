@@ -45,6 +45,7 @@ const (
 	trafficProdName      = "traffic-prod"
 	trafficCanaryExpName = "canary-exp"
 	trafficPoolExpName   = "pool-exp"
+	trafficMatchExpName  = "match-exp"
 	ingressNginxManifest = "test/e2e/testdata/ingress-nginx-baremetal-v1.15.1.yaml"
 	ingressNginxNS       = "ingress-nginx"
 	agnhostImage         = "registry.k8s.io/e2e-test-images/agnhost:2.61"
@@ -98,12 +99,15 @@ var _ = Describe("Traffic distribution through ingress-nginx", Ordered, func() {
 
 	// sample sends n requests for trafficHost and counts which pods answered:
 	// production pods are named traffic-prod-*, experiment pods <expName>-*.
-	sample := func(n int, expName string) backendCounts {
+	sampleWith := func(n int, expName string, decorate func(*http.Request)) backendCounts {
 		var c backendCounts
 		for range n {
 			req, err := http.NewRequest(http.MethodGet, baseURL+"/hostname", nil)
 			Expect(err).NotTo(HaveOccurred())
 			req.Host = trafficHost
+			if decorate != nil {
+				decorate(req)
+			}
 			resp, err := httpClient.Do(req)
 			if err != nil {
 				c.failed++
@@ -125,6 +129,9 @@ var _ = Describe("Traffic distribution through ingress-nginx", Ordered, func() {
 			}
 		}
 		return c
+	}
+	sample := func(n int, expName string) backendCounts {
+		return sampleWith(n, expName, nil)
 	}
 
 	// measure waits until the experiment answers at all (ingress-nginx reloads
@@ -300,6 +307,64 @@ spec:
 			c := sample(100, trafficCanaryExpName)
 			g.Expect(c.prod).To(Equal(100), c.String())
 		}, 90*time.Second, 2*time.Second).Should(Succeed())
+	})
+
+	It("should pin requests that match the header or cookie to the experiment in split mode", func() {
+		By("creating a split experiment at 0% with a header and a cookie match")
+		apply(fmt.Sprintf(`
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: %s
+  namespace: %s
+spec:
+  branch: main
+  workloadType: Deployment
+  replicas: 1
+  traffic: split
+  trafficPercent: 0
+  host: %s
+  match:
+    header:
+      name: X-Experiment
+      value: checkout-v2
+    cookie: exp-checkout
+  baselineSelector:
+    app: %s
+`, trafficMatchExpName, trafficNamespace, trafficHost, trafficProdName))
+		Eventually(func() error {
+			_, err := utils.Run(exec.Command("kubectl", "rollout", "status", "-n", trafficNamespace,
+				"deployment/"+trafficMatchExpName, "--timeout=10s"))
+			return err
+		}, 300*time.Second, 5*time.Second).Should(Succeed())
+
+		withHeader := func(r *http.Request) { r.Header.Set("X-Experiment", "checkout-v2") }
+		withCookie := func(r *http.Request) {
+			r.AddCookie(&http.Cookie{Name: "exp-checkout", Value: "always"})
+		}
+		withOtherHeader := func(r *http.Request) { r.Header.Set("X-Experiment", "other") }
+
+		By("checking that every request with the header reaches the experiment")
+		Eventually(func(g Gomega) {
+			c := sampleWith(100, trafficMatchExpName, withHeader)
+			g.Expect(c.failed).To(BeZero(), c.String())
+			g.Expect(c.exp).To(Equal(100), c.String())
+		}, 90*time.Second, 2*time.Second).Should(Succeed())
+
+		By("checking that every request with the cookie reaches the experiment")
+		c := sampleWith(100, trafficMatchExpName, withCookie)
+		Expect(c.failed).To(BeZero(), c.String())
+		Expect(c.exp).To(Equal(100), c.String())
+
+		By("checking that requests without a match, or with another header value, stay on production at 0%")
+		for _, decorate := range []func(*http.Request){nil, withOtherHeader} {
+			c := sampleWith(100, trafficMatchExpName, decorate)
+			Expect(c.failed).To(BeZero(), c.String())
+			Expect(c.prod).To(Equal(100), c.String())
+		}
+
+		By("deleting the experiment")
+		kubectl("delete", "experiment", trafficMatchExpName, "-n", trafficNamespace)
 	})
 
 	It("should spread requests across production and experiment pods in all mode", func() {

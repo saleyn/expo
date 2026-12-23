@@ -1,5 +1,7 @@
 # Expo
 
+![Expo - Kubernetes Experiment Controller](assets/expo-banner.jpg)
+
 **Expo** is a Kubernetes controller that lets teams safely test risky feature
 branches in production. It runs the branch as an `Experiment` resource next to
 the production workload, and routes traffic to it at a level you choose. The
@@ -14,7 +16,10 @@ and it disables itself when its TTL expires.
 | `split` | Sends a weighted share (`trafficPercent`) of requests through a canary Ingress.       | Gradual rollout with a measured, adjustable exposure.   |
 | `all`   | Adds the experiment's pods to the production Service pool, selected by `baselineSelector`. | Load under full production traffic, side by side. |
 
-A `split` experiment defaults to 1% when `trafficPercent` is not set. In `all`
+A `split` experiment defaults to 1% when `trafficPercent` is not set. The split
+happens only at the edge: the canary Ingress decides which external requests go
+to the experiment. Calls that those requests make to other services are not
+weighted. They reach the experiment only if the callee is also serving it. In `all`
 mode there is no weight to set: the share follows from the replica counts. With
 100 production pods and one experiment replica, the experiment gets about 1% of
 the traffic. See the [API reference](api.md#mode-all-shared-pool) for the details.

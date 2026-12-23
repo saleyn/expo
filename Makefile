@@ -290,6 +290,7 @@ $(GOLANGCI_LINT): $(LOCALBIN)
 
 # Usage: make bump-version            (increments the patch number, e.g. 0.1.0 -> 0.1.1)
 #        make bump-version VSN=0.2.0  (sets the version explicitly)
+# Afterwards it asks whether to commit VERSION and README.md; only y or Y commits.
 .PHONY: bump-version
 bump-version: ## Set VERSION (patch bump by default, or VSN=<x.y.z>) and update README version references.
 	@OLD=$$(tr -d '[:space:]' < VERSION); \
@@ -302,7 +303,13 @@ bump-version: ## Set VERSION (patch bump by default, or VSN=<x.y.z>) and update 
 	OLD_RE=$$(echo "$$OLD" | sed 's/\./\\./g'); \
 	printf '%s\n' "$$NEW" > VERSION; \
 	sed -i.bak -e "s/\\b$$OLD_RE\\b/$$NEW/g" README.md && rm -f README.md.bak; \
-	echo "Bumped version $$OLD -> $$NEW (VERSION and README.md updated)"
+	echo "Bumped version $$OLD -> $$NEW (VERSION and README.md updated)"; \
+	printf 'Commit VERSION and README.md as "Bump version to %s"? [y/N] ' "$$NEW"; \
+	read -r ANSWER || ANSWER=; \
+	case "$$ANSWER" in \
+		[yY]) git commit -m "Bump version to $$NEW" -- VERSION README.md && echo "Committed version $$NEW" ;; \
+		*) echo "Not committed. To commit later: git commit -m 'Bump version to $$NEW' -- VERSION README.md" ;; \
+	esac
 
 define go-install-tool
 @[ -f "$(1)-$(3)" ] && [ "$$(readlink -- "$(1)" 2>/dev/null)" = "$(1)-$(3)" ] || { \

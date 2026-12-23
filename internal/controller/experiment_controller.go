@@ -28,13 +28,18 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
@@ -45,22 +50,25 @@ const (
 	experimentSourceLabelKey = "experiment-source"
 )
 
-// errCanaryConflict reports that the experiment's canary host is already used by another experiment.
-// The experiment status is already set to Failed when it is returned, so Reconcile must stop
-// without updating the status again.
+// errCanaryConflict reports that the experiment's canary host is already used
+// by another experiment. The experiment status is already set to Failed when it
+// is returned, so Reconcile must stop without updating the status again.
 var errCanaryConflict = errors.New("canary host already in use by another experiment")
 
 // ExperimentReconciler reconciles a Experiment object
 type ExperimentReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+	// APIReader reads baseline pods straight from the API server, so the
+	// controller keeps no cluster-wide Pod cache. Falls back to Client when nil.
+	APIReader client.Reader
 }
 
 // +kubebuilder:rbac:groups=expo.aleynikov.org,resources=experiments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=expo.aleynikov.org,resources=experiments/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=expo.aleynikov.org,resources=experiments/finalizers,verbs=update
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list
 // +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
@@ -68,17 +76,18 @@ type ExperimentReconciler struct {
 
 // Reconcile implements the reconciliation loop for Experiment resources.
 //
-// Ownership Guard:
-// This controller only processes Experiment CRs (dynamic mode). Synced-mode experiments
-// are rendered by Helm as plain Kubernetes objects (Deployment, Service, Ingress) with
-// labels app.kubernetes.io/managed-by: gitops. By design, the controller does not
+// Ownership Guard: This controller only processes Experiment CRs (dynamic
+// mode). Synced-mode experiments are rendered by Helm as plain Kubernetes
+// objects (Deployment, Service, Ingress) with labels
+// app.kubernetes.io/managed-by: gitops. By design, the controller does not
 // watch or process these resources:
 // - Only Experiment CRs are watched by this controller
 // - Synced-mode plain resources cannot trigger Experiment reconciliation
 // - GitOps tools (ArgoCD, Flux, Kargo) own and manage synced-mode resources
 //
-// This natural separation prevents interference: each mode is managed by its owner.
-// No additional ownership checks are needed since synced-mode resources are never Experiment CRs.
+// This natural separation prevents interference: each mode is managed by its
+// owner. No additional ownership checks are needed since synced-mode resources
+// are never Experiment CRs.
 func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
@@ -92,6 +101,48 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
+	// The reconcile computes the status in memory, and the status is written once
+	// here, so a pass costs at most one status write.
+	before := exp.Status.DeepCopy()
+	result, err := r.reconcileExperiment(ctx, exp)
+	statusResult, statusErr := r.persistStatus(ctx, exp, before)
+	if err != nil {
+		if statusErr != nil {
+			log.Error(statusErr, "Failed to update Experiment status", "experiment", exp.Name)
+		}
+		return result, err
+	}
+	if statusErr != nil {
+		return ctrl.Result{}, statusErr
+	}
+	if !statusResult.IsZero() {
+		return statusResult, nil
+	}
+	return result, nil
+}
+
+// persistStatus writes the status only when it differs from the copy taken
+// before the reconcile. A status conflict requeues quickly instead of failing
+// the pass.
+func (r *ExperimentReconciler) persistStatus(ctx context.Context, exp *experimentalv1.Experiment, before *experimentalv1.ExperimentStatus) (ctrl.Result, error) {
+	if equality.Semantic.DeepEqual(before, &exp.Status) {
+		return ctrl.Result{}, nil
+	}
+	if err := r.Status().Update(ctx, exp); err != nil {
+		if apierrors.IsConflict(err) {
+			logf.FromContext(ctx).V(1).Info("Conflict updating status, will retry", "experiment", exp.Name)
+			return ctrl.Result{RequeueAfter: time.Second}, nil
+		}
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{}, nil
+}
+
+// reconcileExperiment computes the desired state and updates the status in exp.
+// It does not write the status itself; Reconcile does that once per pass.
+func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+
 	log.Info("Reconciling Experiment",
 		"experiment", exp.Name,
 		"branch", exp.Spec.Branch,
@@ -101,8 +152,9 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 	if !isEnabled(exp) {
 		log.Info("Experiment is disabled, cleaning up resources", "experiment", exp.Name)
-		// Record Disabled before removing resources so the status is already final when they are gone.
-		// Patch only the phase so a status message written by another actor (e.g. the webhook) is kept.
+		// Record Disabled before removing resources so the status is already final
+		// when they are gone. Patch only the phase so a status message written by
+		// another actor (e.g. the webhook) is kept.
 		if exp.Status.Phase != experimentalv1.PhaseDisabled {
 			patch := client.MergeFrom(exp.DeepCopy())
 			exp.Status.Phase = experimentalv1.PhaseDisabled
@@ -116,15 +168,10 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, nil
 	}
 
-	result, err := r.initializeStatus(ctx, exp)
-	if err != nil {
-		return result, err
-	}
-	if !result.IsZero() {
-		return result, nil
-	}
+	initializeStatus(exp)
 
-	// Set ControllerActive condition to indicate the controller is actively reconciling
+	// Set ControllerActive condition to indicate the controller is actively
+	// reconciling
 	setCondition(&exp.Status, experimentalv1.ConditionControllerActive, metav1.ConditionTrue, "Reconciling", "Controller is actively reconciling this experiment")
 
 	if handled, err := r.handleTTLExpiration(ctx, exp); handled {
@@ -138,9 +185,6 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		exp.Status.Phase = experimentalv1.PhaseFailed
 		exp.Status.Message = fmt.Sprintf("Cluster targeting validation failed: %v", err)
 		setCondition(&exp.Status, experimentalv1.ConditionSpecValid, metav1.ConditionFalse, "ClusterTargetingError", err.Error())
-		if statusErr := r.Status().Update(ctx, exp); statusErr != nil {
-			log.Error(statusErr, "Failed to update Experiment status")
-		}
 		return ctrl.Result{}, nil
 	}
 
@@ -148,14 +192,12 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, nil
 	}
 
-	if err := r.validateBaselineSelector(ctx, exp); err != nil {
+	baselinePods, err := r.validateBaselineSelector(ctx, exp)
+	if err != nil {
 		log.Error(err, "Baseline selector validation failed", "experiment", exp.Name)
 		exp.Status.Phase = experimentalv1.PhaseFailed
 		exp.Status.Message = fmt.Sprintf("Baseline selector validation failed: %v", err)
 		setCondition(&exp.Status, experimentalv1.ConditionSpecValid, metav1.ConditionFalse, "BaselineSelectorError", err.Error())
-		if statusErr := r.Status().Update(ctx, exp); statusErr != nil {
-			log.Error(statusErr, "Failed to update Experiment status")
-		}
 		return ctrl.Result{}, nil
 	}
 
@@ -164,49 +206,36 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		exp.Status.Phase = experimentalv1.PhaseFailed
 		exp.Status.Message = fmt.Sprintf("Cluster targeting validation failed: %v", err)
 		setCondition(&exp.Status, experimentalv1.ConditionSpecValid, metav1.ConditionFalse, "ClusterTargetingError", err.Error())
-		if statusErr := r.Status().Update(ctx, exp); statusErr != nil {
-			log.Error(statusErr, "Failed to update Experiment status")
-		}
 		return ctrl.Result{}, nil
 	}
 
 	// All validations passed, set SpecValid=true
 	setCondition(&exp.Status, experimentalv1.ConditionSpecValid, metav1.ConditionTrue, "Valid", "Experiment specification is valid")
 
-	if err := r.reconcileResources(ctx, exp); err != nil {
+	if err := r.reconcileResources(ctx, exp, baselinePods); err != nil {
 		if errors.Is(err, errCanaryConflict) {
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err
 	}
 
-	if result, err := r.updateReconcilationStatus(ctx, exp); err != nil || !result.IsZero() {
-		return result, err
-	}
+	r.updateReconcilationStatus(exp)
 
 	log.Info("Reconciliation complete", "experiment", exp.Name)
 
 	return r.requeueIfTTLSet(ctx, exp)
 }
 
-func (r *ExperimentReconciler) initializeStatus(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
-	log := logf.FromContext(ctx)
-
+// initializeStatus marks a new Experiment as Pending. Reconcile writes the
+// status.
+func initializeStatus(exp *experimentalv1.Experiment) {
 	if exp.Status.Phase != "" {
-		return ctrl.Result{}, nil
+		return
 	}
 
 	exp.Status.Phase = experimentalv1.PhasePending
 	exp.Status.ObservedGeneration = exp.Generation
 	setCondition(&exp.Status, "Reconciling", metav1.ConditionTrue, "Starting", "Experiment reconciliation started")
-	if err := r.Status().Update(ctx, exp); err != nil {
-		if !apierrors.IsConflict(err) {
-			log.Error(err, "Failed to update Experiment status to Pending")
-			return ctrl.Result{}, err
-		}
-		return ctrl.Result{RequeueAfter: time.Second}, nil
-	}
-	return ctrl.Result{}, nil
 }
 
 func (r *ExperimentReconciler) handleTTLExpiration(ctx context.Context, exp *experimentalv1.Experiment) (bool, error) {
@@ -223,16 +252,14 @@ func (r *ExperimentReconciler) handleTTLExpiration(ctx context.Context, exp *exp
 		log.Error(err, "Failed to auto-disable experiment due to TTL")
 		return true, err
 	}
+	// The status is written by Reconcile after this returns.
 	exp.Status.Phase = experimentalv1.PhaseDisabled
 	exp.Status.Message = fmt.Sprintf("Experiment auto-disabled after TTL: %s", *exp.Spec.TTL)
-	if err := r.Status().Update(ctx, exp); err != nil {
-		log.Error(err, "Failed to update Experiment status")
-	}
 	return true, nil
 }
 
-// validateClusterNames rejects targetClusters entries that are not configured cluster names.
-// When no cluster names are configured, every name is accepted.
+// validateClusterNames rejects targetClusters entries that are not configured
+// cluster names. When no cluster names are configured, every name is accepted.
 func validateClusterNames(exp *experimentalv1.Experiment) error {
 	for _, name := range exp.Spec.TargetClusters {
 		if !experimentalv1.IsValidClusterName(name) {
@@ -258,10 +285,11 @@ func (r *ExperimentReconciler) validateTargetCluster(ctx context.Context, exp *e
 	return false
 }
 
-func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *experimentalv1.Experiment) error {
+func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *experimentalv1.Experiment, baselinePods []corev1.Pod) error {
 	log := logf.FromContext(ctx)
 
-	// Set ResourcesCreated=false initially to indicate we're working on creating resources
+	// Set ResourcesCreated=false initially to indicate we're working on creating
+	// resources
 	setCondition(&exp.Status, experimentalv1.ConditionResourcesCreated, metav1.ConditionFalse, "CreatingResources", "Waiting for workload creation")
 
 	if err := r.reconcileConfigMap(ctx, exp); err != nil {
@@ -270,21 +298,15 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		exp.Status.Message = fmt.Sprintf("Failed to reconcile ConfigMap: %v", err)
 		setCondition(&exp.Status, "ConfigValid", metav1.ConditionFalse, "ConfigMapError", fmt.Sprintf("Failed to reconcile ConfigMap: %v", err))
 		setCondition(&exp.Status, experimentalv1.ConditionResourcesCreated, metav1.ConditionFalse, "ConfigError", fmt.Sprintf("Failed to create ConfigMap: %v", err))
-		if err := r.Status().Update(ctx, exp); err != nil {
-			log.Error(err, "Failed to update Experiment status")
-		}
 		return err
 	}
 	setCondition(&exp.Status, "ConfigValid", metav1.ConditionTrue, "ConfigReady", "Configuration is valid")
 
-	if err := r.reconcileWorkload(ctx, exp); err != nil {
+	if err := r.reconcileWorkload(ctx, exp, baselinePods); err != nil {
 		log.Error(err, "Failed to reconcile workload")
 		exp.Status.Phase = experimentalv1.PhaseFailed
 		exp.Status.Message = fmt.Sprintf("Failed to reconcile workload: %v", err)
 		setCondition(&exp.Status, experimentalv1.ConditionResourcesCreated, metav1.ConditionFalse, "WorkloadError", fmt.Sprintf("Failed to create workload: %v", err))
-		if err := r.Status().Update(ctx, exp); err != nil {
-			log.Error(err, "Failed to update Experiment status")
-		}
 		return err
 	}
 
@@ -296,7 +318,8 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		traffic = exp.Spec.Traffic
 	}
 
-	// For traffic: none, no routing is needed, so TrafficRouted is immediately true
+	// For traffic: none, no routing is needed, so TrafficRouted is immediately
+	// true
 	if traffic == experimentalv1.TrafficModeNone {
 		setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionTrue, "NoTrafficMode", "No traffic routing needed for none mode")
 		exp.Status.TrafficServing = "0%"
@@ -310,9 +333,6 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 			exp.Status.Phase = experimentalv1.PhaseFailed
 			exp.Status.Message = fmt.Sprintf("Canary conflict: host %s already in use by experiment %s", *exp.Spec.Host, conflictExp)
 			setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, "CanaryConflict", fmt.Sprintf("Host %s already in use by experiment %s", *exp.Spec.Host, conflictExp))
-			if err := r.Status().Update(ctx, exp); err != nil {
-				log.Error(err, "Failed to update Experiment status")
-			}
 			return errCanaryConflict
 		}
 	}
@@ -322,9 +342,6 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		exp.Status.Phase = experimentalv1.PhaseFailed
 		exp.Status.Message = fmt.Sprintf("Failed to reconcile traffic: %v", err)
 		setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, "TrafficError", fmt.Sprintf("Failed to configure traffic routing: %v", err))
-		if err := r.Status().Update(ctx, exp); err != nil {
-			log.Error(err, "Failed to update Experiment status")
-		}
 		return err
 	}
 	setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionTrue, "TrafficReady", fmt.Sprintf("Traffic routing configured for mode: %s", traffic))
@@ -332,9 +349,9 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 	return nil
 }
 
-func (r *ExperimentReconciler) updateReconcilationStatus(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
-	log := logf.FromContext(ctx)
-
+// updateReconcilationStatus marks the Experiment as Running. Reconcile writes
+// the status.
+func (r *ExperimentReconciler) updateReconcilationStatus(exp *experimentalv1.Experiment) {
 	exp.Status.Phase = experimentalv1.PhaseRunning
 	exp.Status.ObservedGeneration = exp.Generation
 	setCondition(&exp.Status, "Reconciling", metav1.ConditionFalse, "Complete", "Experiment reconciliation complete")
@@ -345,16 +362,6 @@ func (r *ExperimentReconciler) updateReconcilationStatus(ctx context.Context, ex
 	} else {
 		setCondition(&exp.Status, experimentalv1.ConditionReady, metav1.ConditionFalse, "PrerequisitesPending", "Waiting for all prerequisites (validation, resources, traffic) to be ready")
 	}
-
-	if err := r.Status().Update(ctx, exp); err != nil {
-		if apierrors.IsConflict(err) {
-			log.V(1).Info("Conflict updating status, will retry", "experiment", exp.Name)
-			return ctrl.Result{RequeueAfter: time.Second}, nil
-		}
-		log.Error(err, "Failed to update Experiment status to Running")
-		return ctrl.Result{}, err
-	}
-	return ctrl.Result{}, nil
 }
 
 func (r *ExperimentReconciler) requeueIfTTLSet(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
@@ -460,9 +467,9 @@ func getClusterName(ctx context.Context, c client.Client) string {
 		}
 	}
 
-	// Fall back to reading from kube-system/kube-apiserver-audit-policy or use a default
-	// Try to infer from kubeconfig current context (would need kubeconfig access)
-	// For now, default to "default-cluster"
+	// Fall back to reading from kube-system/kube-apiserver-audit-policy or use a
+	// default Try to infer from kubeconfig current context (would need kubeconfig
+	// access) For now, default to "default-cluster"
 	return "default-cluster"
 }
 
@@ -471,33 +478,73 @@ func isTargetCluster(clusterName string, targetClusters []string) bool {
 	return slices.Contains(targetClusters, clusterName)
 }
 
-// setCondition updates or adds a condition to the status
+// fieldOwner names this controller in the managed fields of the objects it
+// applies.
+const fieldOwner = "expo-controller"
+
+// applyOwned server-side applies obj with exp as its controller owner. The
+// apply writes only when the object differs from the desired state, so an
+// unchanged workload costs no write. The owner reference lets Kubernetes
+// garbage-collect the object when the Experiment is deleted, and lets the
+// controller watch it.
+func (r *ExperimentReconciler) applyOwned(ctx context.Context, exp *experimentalv1.Experiment, obj client.Object) error {
+	if err := controllerutil.SetControllerReference(exp, obj, r.Scheme); err != nil {
+		return fmt.Errorf("failed to set owner reference: %w", err)
+	}
+	gvks, _, err := r.Scheme.ObjectKinds(obj)
+	if err != nil {
+		return fmt.Errorf("failed to resolve object kind: %w", err)
+	}
+	obj.GetObjectKind().SetGroupVersionKind(gvks[0])
+
+	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
+	if err != nil {
+		return fmt.Errorf("failed to convert object for apply: %w", err)
+	}
+	u := &unstructured.Unstructured{Object: content}
+	// A typed object carries an empty status and a null creationTimestamp.
+	// Neither belongs in the applied configuration.
+	unstructured.RemoveNestedField(u.Object, "status")
+	unstructured.RemoveNestedField(u.Object, "metadata", "creationTimestamp")
+	return r.Apply(ctx, client.ApplyConfigurationFromUnstructured(u), client.FieldOwner(fieldOwner), client.ForceOwnership)
+}
+
+// setCondition updates or adds a condition to the status. LastTransitionTime
+// changes only when the condition's Status changes, as the Kubernetes condition
+// convention requires. Rewriting it on every pass would make each reconcile
+// produce a status write even when nothing changed.
 func setCondition(status *experimentalv1.ExperimentStatus, condType string, condStatus metav1.ConditionStatus, reason, message string) {
-	condition := metav1.Condition{
+	for i, cond := range status.Conditions {
+		if cond.Type != condType {
+			continue
+		}
+		transitionTime := cond.LastTransitionTime
+		if cond.Status != condStatus || transitionTime.IsZero() {
+			transitionTime = metav1.Now()
+		}
+		status.Conditions[i] = metav1.Condition{
+			Type:               condType,
+			Status:             condStatus,
+			ObservedGeneration: status.ObservedGeneration,
+			Reason:             reason,
+			Message:            message,
+			LastTransitionTime: transitionTime,
+		}
+		return
+	}
+
+	status.Conditions = append(status.Conditions, metav1.Condition{
 		Type:               condType,
 		Status:             condStatus,
 		ObservedGeneration: status.ObservedGeneration,
 		Reason:             reason,
 		Message:            message,
 		LastTransitionTime: metav1.Now(),
-	}
-
-	// Find and update existing condition or append new one
-	found := false
-	for i, cond := range status.Conditions {
-		if cond.Type == condType {
-			status.Conditions[i] = condition
-			found = true
-			break
-		}
-	}
-
-	if !found {
-		status.Conditions = append(status.Conditions, condition)
-	}
+	})
 }
 
-// checkCanaryConflict verifies no other experiment has a canary on the same host
+// checkCanaryConflict verifies no other experiment has a canary on the same
+// host
 func (r *ExperimentReconciler) checkCanaryConflict(ctx context.Context, exp *experimentalv1.Experiment) (bool, string) {
 	log := logf.FromContext(ctx)
 
@@ -556,15 +603,8 @@ func (r *ExperimentReconciler) reconcileConfigMap(ctx context.Context, exp *expe
 		Data: exp.Spec.Config,
 	}
 
-	if err := r.Create(ctx, configMap); err != nil {
-		if apierrors.IsAlreadyExists(err) {
-			log.V(1).Info("ConfigMap already exists, updating", "configmap", configMapName)
-			if err := r.Update(ctx, configMap); err != nil {
-				return fmt.Errorf("failed to update ConfigMap: %w", err)
-			}
-		} else {
-			return fmt.Errorf("failed to create ConfigMap: %w", err)
-		}
+	if err := r.applyOwned(ctx, exp, configMap); err != nil {
+		return fmt.Errorf("failed to apply ConfigMap: %w", err)
 	}
 
 	log.Info("ConfigMap reconciled", "configmap", configMapName)
@@ -572,44 +612,54 @@ func (r *ExperimentReconciler) reconcileConfigMap(ctx context.Context, exp *expe
 }
 
 // reconcileWorkload creates or updates the Deployment or StatefulSet
-func (r *ExperimentReconciler) reconcileWorkload(ctx context.Context, exp *experimentalv1.Experiment) error {
+func (r *ExperimentReconciler) reconcileWorkload(ctx context.Context, exp *experimentalv1.Experiment, baselinePods []corev1.Pod) error {
 	switch exp.Spec.WorkloadType {
 	case experimentalv1.WorkloadTypeDeployment:
-		return r.reconcileDeployment(ctx, exp)
+		return r.reconcileDeployment(ctx, exp, baselinePods)
 	case experimentalv1.WorkloadTypeStatefulSet:
-		return r.reconcileStatefulSet(ctx, exp)
+		return r.reconcileStatefulSet(ctx, exp, baselinePods)
 	default:
 		return fmt.Errorf("unsupported workload type: %s", exp.Spec.WorkloadType)
 	}
 }
 
-// getPodTemplateFromBaseline queries production pods matching baselineSelector and returns template spec
-func (r *ExperimentReconciler) getPodTemplateFromBaseline(ctx context.Context, exp *experimentalv1.Experiment) (*corev1.PodSpec, error) {
+// listBaselinePods returns the pods in the experiment's namespace that match
+// its baselineSelector. It returns nil when no selector is set.
+func (r *ExperimentReconciler) listBaselinePods(ctx context.Context, exp *experimentalv1.Experiment) ([]corev1.Pod, error) {
 	if len(exp.Spec.BaselineSelector) == 0 {
 		return nil, nil
 	}
 
-	log := logf.FromContext(ctx)
-	selector := client.MatchingLabels(exp.Spec.BaselineSelector)
-	pods := &corev1.PodList{}
-
-	if err := r.List(ctx, pods, selector, client.InNamespace(exp.Namespace)); err != nil {
+	reader := r.APIReader
+	if reader == nil {
+		reader = r.Client
+	}
+	podList := &corev1.PodList{}
+	if err := reader.List(ctx, podList, client.InNamespace(exp.Namespace), client.MatchingLabels(exp.Spec.BaselineSelector)); err != nil {
 		return nil, fmt.Errorf("failed to query baseline pods: %w", err)
 	}
+	return podList.Items, nil
+}
 
-	if len(pods.Items) == 0 {
+// getPodTemplateFromBaseline returns the pod template of the first baseline pod
+func (r *ExperimentReconciler) getPodTemplateFromBaseline(ctx context.Context, exp *experimentalv1.Experiment, pods []corev1.Pod) (*corev1.PodSpec, error) {
+	if len(exp.Spec.BaselineSelector) == 0 {
+		return nil, nil
+	}
+
+	if len(pods) == 0 {
 		return nil, fmt.Errorf("no baseline pods found matching selector %v", exp.Spec.BaselineSelector)
 	}
 
-	baselinePod := &pods.Items[0]
-	log.Info("Using baseline pod template", "pod", baselinePod.Name, "selector", exp.Spec.BaselineSelector)
+	baselinePod := &pods[0]
+	logf.FromContext(ctx).Info("Using baseline pod template", "pod", baselinePod.Name, "selector", exp.Spec.BaselineSelector)
 
 	podSpec := baselinePod.Spec.DeepCopy()
 	return podSpec, nil
 }
 
 // reconcileDeployment creates or updates the experiment Deployment
-func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *experimentalv1.Experiment) error {
+func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *experimentalv1.Experiment, baselinePods []corev1.Pod) error {
 	log := logf.FromContext(ctx)
 
 	deploymentName := exp.Name
@@ -632,7 +682,7 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 
 	// Get baseline pod template if specified
 	var podSpec corev1.PodSpec
-	baselinePodSpec, err := r.getPodTemplateFromBaseline(ctx, exp)
+	baselinePodSpec, err := r.getPodTemplateFromBaseline(ctx, exp, baselinePods)
 	if err != nil {
 		log.Error(err, "Failed to get baseline pod template")
 		return err
@@ -706,15 +756,8 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 		)
 	}
 
-	if err := r.Create(ctx, deployment); err != nil {
-		if apierrors.IsAlreadyExists(err) {
-			log.V(1).Info("Deployment already exists, updating", "deployment", deploymentName)
-			if err := r.Update(ctx, deployment); err != nil {
-				return fmt.Errorf("failed to update Deployment: %w", err)
-			}
-		} else {
-			return fmt.Errorf("failed to create Deployment: %w", err)
-		}
+	if err := r.applyOwned(ctx, exp, deployment); err != nil {
+		return fmt.Errorf("failed to apply Deployment: %w", err)
 	}
 
 	log.Info("Deployment reconciled", "deployment", deploymentName, "replicas", replicas)
@@ -722,7 +765,7 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 }
 
 // reconcileStatefulSet creates or updates the experiment StatefulSet
-func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *experimentalv1.Experiment) error {
+func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *experimentalv1.Experiment, baselinePods []corev1.Pod) error {
 	log := logf.FromContext(ctx)
 
 	statefulSetName := exp.Name
@@ -745,7 +788,7 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 
 	// Get baseline pod template if specified
 	var podSpec corev1.PodSpec
-	baselinePodSpec, err := r.getPodTemplateFromBaseline(ctx, exp)
+	baselinePodSpec, err := r.getPodTemplateFromBaseline(ctx, exp, baselinePods)
 	if err != nil {
 		log.Error(err, "Failed to get baseline pod template")
 		return err
@@ -820,15 +863,8 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 		)
 	}
 
-	if err := r.Create(ctx, statefulSet); err != nil {
-		if apierrors.IsAlreadyExists(err) {
-			log.V(1).Info("StatefulSet already exists, updating", "statefulset", statefulSetName)
-			if err := r.Update(ctx, statefulSet); err != nil {
-				return fmt.Errorf("failed to update StatefulSet: %w", err)
-			}
-		} else {
-			return fmt.Errorf("failed to create StatefulSet: %w", err)
-		}
+	if err := r.applyOwned(ctx, exp, statefulSet); err != nil {
+		return fmt.Errorf("failed to apply StatefulSet: %w", err)
 	}
 
 	log.Info("StatefulSet reconciled", "statefulset", statefulSetName, "replicas", replicas)
@@ -881,6 +917,30 @@ func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experi
 		return err
 	}
 
+	// Delete the canary Ingress before its Service, so the ingress controller
+	// stops routing the experiment's share of traffic before the backend goes.
+	ingressName := fmt.Sprintf("experiment-%s-canary", exp.Name)
+	if err := r.Delete(ctx, &networkingv1.Ingress{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ingressName,
+			Namespace: exp.Namespace,
+		},
+	}); err != nil && !apierrors.IsNotFound(err) {
+		log.Error(err, "Failed to delete Ingress", "ingress", ingressName)
+		return err
+	}
+
+	serviceName := fmt.Sprintf("experiment-%s-svc", exp.Name)
+	if err := r.Delete(ctx, &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      serviceName,
+			Namespace: exp.Namespace,
+		},
+	}); err != nil && !apierrors.IsNotFound(err) {
+		log.Error(err, "Failed to delete Service", "service", serviceName)
+		return err
+	}
+
 	log.V(1).Info("Cleaned up resources for experiment", "experiment", exp.Name)
 	return nil
 }
@@ -918,7 +978,8 @@ func (r *ExperimentReconciler) reconcileTraffic(ctx context.Context, exp *experi
 	}
 }
 
-// reconcileSplitMode creates Service and canary Ingress for weighted traffic routing
+// reconcileSplitMode creates Service and canary Ingress for weighted traffic
+// routing
 func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *experimentalv1.Experiment) error {
 	log := logf.FromContext(ctx)
 
@@ -957,8 +1018,8 @@ func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *expe
 		},
 	}
 
-	if err := r.Create(ctx, service); err != nil && !apierrors.IsAlreadyExists(err) {
-		return fmt.Errorf("failed to create Service: %w", err)
+	if err := r.applyOwned(ctx, exp, service); err != nil {
+		return fmt.Errorf("failed to apply Service: %w", err)
 	}
 
 	log.Info("Service reconciled", "service", serviceName)
@@ -1006,8 +1067,8 @@ func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *expe
 		},
 	}
 
-	if err := r.Create(ctx, ingress); err != nil && !apierrors.IsAlreadyExists(err) {
-		return fmt.Errorf("failed to create Ingress: %w", err)
+	if err := r.applyOwned(ctx, exp, ingress); err != nil {
+		return fmt.Errorf("failed to apply Ingress: %w", err)
 	}
 
 	log.Info("Canary Ingress reconciled", "ingress", ingressName, "weight", trafficPercent)
@@ -1018,42 +1079,47 @@ func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *expe
 func (r *ExperimentReconciler) reconcileAllMode(ctx context.Context, exp *experimentalv1.Experiment) {
 	log := logf.FromContext(ctx)
 
-	// In all mode, experiment pods are added to production Service via label selector
-	// The production Service should be modified to include the experiment label
-	// This is typically done by the application owner, not the controller
+	// In all mode, experiment pods are added to production Service via label
+	// selector The production Service should be modified to include the
+	// experiment label This is typically done by the application owner, not the
+	// controller
 	log.Info("All mode: experiment pods will be included in production Service via label selector",
 		"experiment", exp.Name)
 }
 
-// validateBaselineSelector checks if baselineSelector matches at least one pod
-func (r *ExperimentReconciler) validateBaselineSelector(ctx context.Context, exp *experimentalv1.Experiment) error {
+// validateBaselineSelector checks that baselineSelector matches at least one
+// pod and returns the matching pods, so the caller can reuse them without a
+// second list.
+func (r *ExperimentReconciler) validateBaselineSelector(ctx context.Context, exp *experimentalv1.Experiment) ([]corev1.Pod, error) {
 	log := logf.FromContext(ctx)
 
-	// If no baselineSelector is specified, validation passes (selector is optional)
+	// If no baselineSelector is specified, validation passes (selector is
+	// optional)
 	if len(exp.Spec.BaselineSelector) == 0 {
-		return nil
+		return nil, nil
 	}
 
-	// Find pods matching the selector
-	podList := &corev1.PodList{}
-	if err := r.List(ctx, podList, client.InNamespace(exp.Namespace), client.MatchingLabels(exp.Spec.BaselineSelector)); err != nil {
-		return fmt.Errorf("failed to query baseline pods: %w", err)
+	pods, err := r.listBaselinePods(ctx, exp)
+	if err != nil {
+		return nil, err
 	}
 
-	if len(podList.Items) == 0 {
+	if len(pods) == 0 {
 		log.Info("No baseline pods found", "experiment", exp.Name, "selector", exp.Spec.BaselineSelector)
-		return fmt.Errorf("no pods found matching baseline selector: %v", exp.Spec.BaselineSelector)
+		return nil, fmt.Errorf("no pods found matching baseline selector: %v", exp.Spec.BaselineSelector)
 	}
 
-	log.V(1).Info("Baseline selector validation passed", "experiment", exp.Name, "podCount", len(podList.Items))
-	return nil
+	log.V(1).Info("Baseline selector validation passed", "experiment", exp.Name, "podCount", len(pods))
+	return pods, nil
 }
 
-// validateClusterTargeting re-validates that the experiment targets this cluster
+// validateClusterTargeting re-validates that the experiment targets this
+// cluster
 func (r *ExperimentReconciler) validateClusterTargeting(ctx context.Context, exp *experimentalv1.Experiment) error {
 	log := logf.FromContext(ctx)
 
-	// If no targetClusters specified, it applies to all clusters (validation passes)
+	// If no targetClusters specified, it applies to all clusters (validation
+	// passes)
 	if len(exp.Spec.TargetClusters) == 0 {
 		return nil
 	}
@@ -1088,7 +1154,12 @@ func (r *ExperimentReconciler) isExperimentReady(exp *experimentalv1.Experiment)
 // SetupWithManager sets up the controller with the Manager.
 func (r *ExperimentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&experimentalv1.Experiment{}).
+		For(&experimentalv1.Experiment{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Owns(&appsv1.Deployment{}).
+		Owns(&appsv1.StatefulSet{}).
+		Owns(&corev1.ConfigMap{}).
+		Owns(&corev1.Service{}).
+		Owns(&networkingv1.Ingress{}).
 		Named(labelValueExperiment).
 		Complete(r)
 }

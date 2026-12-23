@@ -113,7 +113,7 @@ func TestValidateBaselineSelector(t *testing.T) {
 				},
 			}
 
-			err := reconciler.validateBaselineSelector(context.Background(), exp)
+			_, err := reconciler.validateBaselineSelector(context.Background(), exp)
 
 			if tt.shouldFail && err == nil {
 				t.Errorf("Expected error but got none")

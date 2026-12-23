@@ -157,14 +157,14 @@ func TestExperimentModeMarkerIsRemoved(t *testing.T) {
 	}
 
 	exp = &experimentalv1.Experiment{}
-	exp.Labels = map[string]string{"_mode": modeSynced, "keep": "yes"}
+	exp.Labels = map[string]string{"_mode": modeSynced, "keep": "kept"}
 	if got := experimentMode(exp); got != modeSynced {
 		t.Errorf("marker: mode = %q, want synced", got)
 	}
 	if _, ok := exp.Labels["_mode"]; ok {
 		t.Error("_mode marker should be removed from labels")
 	}
-	if exp.Labels["keep"] != "yes" {
+	if exp.Labels["keep"] != "kept" {
 		t.Error("other labels must be kept")
 	}
 }

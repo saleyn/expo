@@ -21,8 +21,10 @@ import (
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 )
+
+// changedValue replaces copied values in the mutation checks.
+const changedValue = "changed"
 
 // fullExperiment returns an Experiment with every optional field set, so the
 // generated DeepCopy code takes each non-nil branch.
@@ -36,7 +38,7 @@ func fullExperiment() *Experiment {
 			Replicas:         new(int32(3)),
 			Traffic:          TrafficModeSplit,
 			TrafficPercent:   new(int32(5)),
-			BaselineSelector: map[string]string{"app": "checkout"},
+			BaselineSelector: map[string]string{"tier": "checkout"},
 			Config:           map[string]string{"LOG_LEVEL": "debug"},
 			Enabled:          new(true),
 			TTL:              new("7d"),
@@ -72,14 +74,14 @@ func TestDeepCopyIsIndependent(t *testing.T) {
 
 	// Mutate every reference-typed field of the copy; the original must not change.
 	*cp.Spec.Replicas = 9
-	*cp.Spec.Image = "other"
-	cp.Spec.BaselineSelector["app"] = "other"
-	cp.Spec.Config["LOG_LEVEL"] = "other"
-	cp.Spec.TargetClusters[0] = "other"
+	*cp.Spec.Image = changedValue
+	cp.Spec.BaselineSelector["tier"] = changedValue
+	cp.Spec.Config["LOG_LEVEL"] = changedValue
+	cp.Spec.TargetClusters[0] = changedValue
 	*cp.Spec.Enabled = false
-	cp.Spec.Match.Header.Value = "other"
-	*cp.Spec.Match.Cookie = "other"
-	cp.Status.Conditions[0].Reason = "other"
+	cp.Spec.Match.Header.Value = changedValue
+	*cp.Spec.Match.Cookie = changedValue
+	cp.Status.Conditions[0].Reason = changedValue
 
 	if !reflect.DeepEqual(orig, fullExperiment()) {
 		t.Errorf("mutating the copy changed the original: %+v", orig.Spec)
@@ -127,15 +129,12 @@ func TestExperimentListDeepCopy(t *testing.T) {
 	if !reflect.DeepEqual(list, cp) {
 		t.Fatalf("ExperimentList.DeepCopy differs from the original")
 	}
-	cp.Items[0].Spec.Branch = "other"
-	if list.Items[0].Spec.Branch == "other" {
+	cp.Items[0].Spec.Branch = changedValue
+	if list.Items[0].Spec.Branch == changedValue {
 		t.Errorf("mutating a copied item changed the original list")
 	}
 
 	obj := list.DeepCopyObject()
-	if _, ok := obj.(runtime.Object); !ok {
-		t.Fatalf("DeepCopyObject did not return a runtime.Object")
-	}
 	if got := obj.(*ExperimentList); !reflect.DeepEqual(list.ListMeta, got.ListMeta) {
 		t.Errorf("DeepCopyObject lost list metadata")
 	}

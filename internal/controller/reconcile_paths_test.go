@@ -34,6 +34,9 @@ import (
 	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
 
+// testProdCluster is a configured cluster name used by the reconcile specs.
+const testProdCluster = "prod"
+
 // specCondition returns "<status>/<reason>" of the named condition, or "" when
 // the condition is not set yet.
 func specCondition(ctx context.Context, key types.NamespacedName, condType string) string {
@@ -101,7 +104,7 @@ var _ = Describe("Reconcile failure and cleanup paths", func() {
 	})
 
 	It("should mark the Experiment Failed when it targets a cluster that is not configured", func() {
-		experimentalv1.SetValidClusterNames([]string{"prod"})
+		experimentalv1.SetValidClusterNames([]string{testProdCluster})
 		DeferCleanup(func() { experimentalv1.SetValidClusterNames(nil) })
 
 		key := types.NamespacedName{Name: "test-unknown-cluster", Namespace: testNamespace}

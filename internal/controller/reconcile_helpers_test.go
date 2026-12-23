@@ -71,7 +71,7 @@ func TestShouldDisableDueToTTL(t *testing.T) {
 }
 
 func TestIsTargetCluster(t *testing.T) {
-	if !isTargetCluster("prod", []string{"stage", "prod"}) {
+	if !isTargetCluster(testProdCluster, []string{"stage", testProdCluster}) {
 		t.Error("expected prod to be a target")
 	}
 	if isTargetCluster("dev", []string{"stage", "prod"}) {

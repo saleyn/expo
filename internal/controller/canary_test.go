@@ -23,14 +23,20 @@ import (
 	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
 
+// Header rule values used by the canary annotation tests.
+const (
+	testHeaderName  = "X-Experiment"
+	testHeaderValue = "checkout-v2"
+)
+
 func TestCanaryAnnotations(t *testing.T) {
 	base := map[string]string{
 		annotationCanary:       "true",
 		annotationCanaryWeight: "5",
 	}
 	withHeader := map[string]string{
-		annotationCanaryByHeader:    "X-Experiment",
-		annotationCanaryHeaderValue: "checkout-v2",
+		annotationCanaryByHeader:    testHeaderName,
+		annotationCanaryHeaderValue: testHeaderValue,
 	}
 	withCookie := map[string]string{
 		annotationCanaryByCookie: "exp-checkout",
@@ -44,7 +50,7 @@ func TestCanaryAnnotations(t *testing.T) {
 		{name: "empty match", match: &experimentalv1.TrafficMatch{}},
 		{
 			name:  "header only",
-			match: &experimentalv1.TrafficMatch{Header: &experimentalv1.HeaderMatch{Name: "X-Experiment", Value: "checkout-v2"}},
+			match: &experimentalv1.TrafficMatch{Header: &experimentalv1.HeaderMatch{Name: testHeaderName, Value: testHeaderValue}},
 			extra: withHeader,
 		},
 		{
@@ -55,12 +61,12 @@ func TestCanaryAnnotations(t *testing.T) {
 		{
 			name: "header and cookie",
 			match: &experimentalv1.TrafficMatch{
-				Header: &experimentalv1.HeaderMatch{Name: "X-Experiment", Value: "checkout-v2"},
+				Header: &experimentalv1.HeaderMatch{Name: testHeaderName, Value: testHeaderValue},
 				Cookie: new("exp-checkout"),
 			},
 			extra: map[string]string{
-				annotationCanaryByHeader:    "X-Experiment",
-				annotationCanaryHeaderValue: "checkout-v2",
+				annotationCanaryByHeader:    testHeaderName,
+				annotationCanaryHeaderValue: testHeaderValue,
 				annotationCanaryByCookie:    "exp-checkout",
 			},
 		},

@@ -112,6 +112,9 @@ expo list
 # List in production namespace
 expo list -n production
 
+# Show expiration times in UTC
+expo list --utc
+
 # Output as JSON
 expo list -o json
 ```
@@ -119,17 +122,22 @@ expo list -o json
 **Output Format:**
 
 ```
-NAME                STATUS   TRAFFIC       PODS  TTL   AGE
-----                ------   -------       ----  ---   ---
-checkout-v2         Running  none          2/2   5d    2d
-payment-retry       Running  split(10%)    3/3   10d   5d
-auth-upgrade        Running  all           1/1   3d    1d
+NAME           PHASE    ENABLED  TRAFFIC      PODS  TTL   EXPIRES                 AGE
+----           -----    -------  -------      ----  ---   -------                 ---
+checkout-v2    Running  yes      none         2/2   5d    2026-12-28 09:15:00 EST  2d
+payment-retry  Running  yes      split(10%)   3/3   10d   2027-01-01 17:40:00 EST  5d
+auth-upgrade   Running  yes      all          1/1   3d    2026-12-26 11:02:00 EST  1d
 ```
+
+`EXPIRES` is the creation time plus `ttl`, in local time with its zone
+abbreviation. With `--utc`, it is shown in UTC. Experiments without a `ttl`
+show `-`.
 
 **Flags:**
 
 - `-n, --namespace string` - Kubernetes namespace (default: "default")
 - `-o, --output string` - Output format: table or json (default: "table")
+- `--utc` - Show expiration times in UTC instead of local time
 
 ### Get Experiment
 

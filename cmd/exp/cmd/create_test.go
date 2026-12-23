@@ -149,7 +149,7 @@ func TestCreateDryRun(t *testing.T) {
 
 	t.Run("invalid ttl fails dry-run", func(t *testing.T) {
 		opts := baseOpts()
-		opts.TTL = "7days"
+		opts.TTL = invalidTTL
 		err := runCreate(testCheckoutBranch, opts)
 		if err == nil {
 			t.Fatal("expected dry-run to fail on bad ttl, got nil")

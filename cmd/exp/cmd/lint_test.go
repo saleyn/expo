@@ -121,7 +121,7 @@ func TestValidateExperiment(t *testing.T) {
 		},
 		{
 			name:    "bad ttl",
-			mutate:  func(e *experimentalv1.Experiment) { e.Spec.TTL = new("7days") },
+			mutate:  func(e *experimentalv1.Experiment) { e.Spec.TTL = new(invalidTTL) },
 			wantErr: "spec.ttl is invalid",
 		},
 		{
@@ -216,7 +216,7 @@ func TestValidateTTLFormat(t *testing.T) {
 		{"2d12h", true},
 		{"1e300d", true},
 		{"", true},
-		{"7days", true},
+		{invalidTTL, true},
 		{"abc", true},
 		{"d", true},
 	}

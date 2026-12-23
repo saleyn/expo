@@ -89,7 +89,7 @@ func TestRunListTableShowsOnlyNamespaceSorted(t *testing.T) {
 	)
 
 	var out bytes.Buffer
-	if err := runList(context.Background(), c, &ListOptions{Namespace: defaultNamespace, Output: "table"},
+	if err := runList(context.Background(), c, &ListOptions{Namespace: defaultNamespace, Output: outputTable},
 		&out); err != nil {
 		t.Fatalf("runList: %v", err)
 	}
@@ -311,3 +311,62 @@ func TestRunSetTrafficRejectsInvalidInput(t *testing.T) {
 		t.Error("missing experiment should fail")
 	}
 }
+
+func TestFormatExpiry(t *testing.T) {
+	created := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	exp := func(ttl *string) *experimentalv1.Experiment {
+		return &experimentalv1.Experiment{
+			ObjectMeta: metav1.ObjectMeta{CreationTimestamp: metav1.NewTime(created)},
+			Spec:       experimentalv1.ExperimentSpec{TTL: ttl},
+		}
+	}
+	twoHours, bad := "2h", invalidTTL
+	est := time.FixedZone("EST", -5*3600)
+
+	tests := []struct {
+		name string
+		exp  *experimentalv1.Experiment
+		loc  *time.Location
+		want string
+	}{
+		{"utc", exp(&twoHours), time.UTC, "2026-12-20 12:00:00 UTC"},
+		{"local zone", exp(&twoHours), est, "2026-12-20 07:00:00 EST"},
+		{"compound ttl", exp(new("1h30m")), time.UTC, "2026-12-20 11:30:00 UTC"},
+		{"no ttl", exp(nil), time.UTC, "-"},
+		{"unparseable ttl", exp(&bad), time.UTC, "-"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := formatExpiry(tt.exp, tt.loc); got != tt.want {
+				t.Errorf("formatExpiry = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunListShowsExpiresColumnInRequestedZone(t *testing.T) {
+	c := fakeCLIClient(t, cliExperiment(cliExpName, defaultNamespace, func(e *experimentalv1.Experiment) {
+		e.Spec.TTL = new("7d")
+	}))
+
+	for _, utc := range []bool{false, true} {
+		var out bytes.Buffer
+		if err := runList(context.Background(), c, &ListOptions{Namespace: defaultNamespace, Output: "table", UTC: utc},
+			&out); err != nil {
+			t.Fatalf("runList utc=%v: %v", utc, err)
+		}
+		text := out.String()
+		if !strings.Contains(text, "TTL") || !strings.Contains(text, "EXPIRES") {
+			t.Fatalf("header lacks TTL/EXPIRES:\n%s", text)
+		}
+		if utc && !strings.Contains(text, " UTC") {
+			t.Errorf("--utc output does not show UTC:\n%s", text)
+		}
+		if !utc && strings.Contains(text, " UTC") && time.Local != time.UTC {
+			t.Errorf("local output shows UTC in a non-UTC zone:\n%s", text)
+		}
+	}
+}
+
+// invalidTTL is a duration that no parser accepts.
+const invalidTTL = "7days"

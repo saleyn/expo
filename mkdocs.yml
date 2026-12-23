@@ -8,6 +8,23 @@ edit_uri: edit/main/docs/
 
 theme:
   name: material
+  # Light and dark schemes. Visitors get the one that matches their system setting,
+  # and a toggle in the header switches between them.
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
   features:
     - navigation.sections
     - navigation.top

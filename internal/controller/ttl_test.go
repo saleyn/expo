@@ -33,7 +33,7 @@ var _ = Describe("TTL parsing", func() {
 	// int64, so "1h" came out as about 2.9s and "48h" as a negative duration.
 	DescribeTable("should parse TTL values to their exact duration",
 		func(input string, expected time.Duration) {
-			got, err := parseDuration(input)
+			got, err := experimentalv1.ParseTTL(input)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got).To(Equal(expected))
 		},
@@ -49,7 +49,7 @@ var _ = Describe("TTL parsing", func() {
 
 	DescribeTable("should reject malformed TTL values",
 		func(input string) {
-			_, err := parseDuration(input)
+			_, err := experimentalv1.ParseTTL(input)
 			Expect(err).To(HaveOccurred())
 		},
 		Entry("empty", ""),

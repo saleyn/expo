@@ -66,12 +66,10 @@ var _ = BeforeSuite(func() {
 	// +kubebuilder:scaffold:scheme
 
 	By("bootstrapping test environment")
-	crdDir := "testdata/crds"
-	if _, err := os.Stat(crdDir); err != nil {
-		crdDir = filepath.Join("..", "..", configVolumeName, "crd", "bases")
-	}
+	// The CRDs `make manifests` generates, so the tests always run against the
+	// current API. configVolumeName is "config", the directory's name.
 	testEnv = &envtest.Environment{
-		CRDDirectoryPaths:     []string{crdDir},
+		CRDDirectoryPaths:     []string{filepath.Join("..", "..", configVolumeName, "crd", "bases")},
 		ErrorIfCRDPathMissing: true,
 	}
 

@@ -100,9 +100,10 @@ spec:
                 - all
                 type: string
               trafficPercent:
-                default: 10
-                description: TrafficPercent is the percentage of traffic for split
-                  mode (0-100)
+                description: |-
+                  TrafficPercent is the percentage of traffic for split mode (0-100).
+                  When unset, split mode uses DefaultTrafficPercent (1). Other modes
+                  ignore it, so it has no API-server default: an unset field stays unset.
                 format: int32
                 maximum: 100
                 minimum: 0

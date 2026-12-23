@@ -101,6 +101,7 @@ func TestAdmissionValidator_ValidateTrafficMode(t *testing.T) {
 		name      string
 		traffic   experimentalv1.TrafficMode
 		host      *string
+		baseline  map[string]string
 		allowed   bool
 		msgSubstr string
 	}{
@@ -129,6 +130,18 @@ func TestAdmissionValidator_ValidateTrafficMode(t *testing.T) {
 			host:      nil,
 			allowed:   false,
 			msgSubstr: "host field is required",
+		}, {
+			name:      "all mode with baselineSelector and no host",
+			traffic:   experimentalv1.TrafficModeAll,
+			baseline:  map[string]string{"app": "checkout"},
+			allowed:   true,
+			msgSubstr: testValidationPassed,
+		},
+		{
+			name:      "all mode without baselineSelector",
+			traffic:   experimentalv1.TrafficModeAll,
+			allowed:   false,
+			msgSubstr: "baselineSelector is required",
 		},
 	}
 
@@ -142,10 +155,11 @@ func TestAdmissionValidator_ValidateTrafficMode(t *testing.T) {
 					Namespace: testNamespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:       testBranch,
-					WorkloadType: experimentalv1.WorkloadTypeDeployment,
-					Traffic:      tt.traffic,
-					Host:         tt.host,
+					Branch:           testBranch,
+					WorkloadType:     experimentalv1.WorkloadTypeDeployment,
+					Traffic:          tt.traffic,
+					Host:             tt.host,
+					BaselineSelector: tt.baseline,
 				},
 			}
 

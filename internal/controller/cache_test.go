@@ -28,7 +28,7 @@ var _ = Describe("Cache options", func() {
 		Expect(opts.ByObject).To(HaveLen(5))
 
 		labelled := labels.Set{experimentLabelKey: labelValueTrue}
-		unlabelled := labels.Set{"app": "web"}
+		unlabelled := labels.Set{testLabelKey: "web"}
 		for obj, byObject := range opts.ByObject {
 			Expect(byObject.Label).NotTo(BeNil(), "%T has no label selector", obj)
 			Expect(byObject.Label.Matches(labelled)).To(BeTrue(), "%T should cache experiment objects", obj)

@@ -109,6 +109,39 @@ var _ = Describe("Owned resources", func() {
 		Eventually(canaryWeight, 15*time.Second, 200*time.Millisecond).Should(Equal("40"))
 	})
 
+	It("should use a 1% canary weight when split mode sets no trafficPercent", func() {
+		host := "default-weight.example.com"
+		key := types.NamespacedName{Name: "test-default-weight", Namespace: testNamespace}
+		exp := &experimentalv1.Experiment{
+			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+			Spec: experimentalv1.ExperimentSpec{
+				Branch:       testBranch,
+				WorkloadType: experimentalv1.WorkloadTypeDeployment,
+				Traffic:      experimentalv1.TrafficModeSplit,
+				Host:         &host,
+			},
+		}
+		Expect(k8sClient.Create(ctx, exp)).Should(Succeed())
+
+		ingressKey := types.NamespacedName{Name: "experiment-test-default-weight-canary", Namespace: testNamespace}
+		Eventually(func() string {
+			ingress := &networkingv1.Ingress{}
+			if err := k8sClient.Get(ctx, ingressKey, ingress); err != nil {
+				return ""
+			}
+			return ingress.Annotations["nginx.ingress.kubernetes.io/canary-weight"]
+		}, 15*time.Second, 200*time.Millisecond).Should(Equal("1"))
+
+		stored := &experimentalv1.Experiment{}
+		Eventually(func() string {
+			if err := k8sClient.Get(ctx, key, stored); err != nil {
+				return ""
+			}
+			return stored.Status.TrafficServing
+		}, 15*time.Second, 200*time.Millisecond).Should(Equal("1%"))
+		Expect(stored.Spec.TrafficPercent).To(BeNil(), "the API server must not fill in a default")
+	})
+
 	It("should remove the canary Ingress and Service when the Experiment is disabled", func() {
 		host := "disable-cleanup.example.com"
 		key := types.NamespacedName{Name: "test-disable-canary", Namespace: testNamespace}

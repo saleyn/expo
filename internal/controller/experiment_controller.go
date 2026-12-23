@@ -19,10 +19,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -207,6 +205,15 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 		return ctrl.Result{}, nil
 	}
 
+	if exp.Spec.Traffic == experimentalv1.TrafficModeAll && len(exp.Spec.BaselineSelector) == 0 {
+		err := errors.New("traffic mode 'all' requires baselineSelector to choose the production pods the experiment joins")
+		log.Error(err, "Traffic mode validation failed", "experiment", exp.Name)
+		exp.Status.Phase = experimentalv1.PhaseFailed
+		exp.Status.Message = fmt.Sprintf("Traffic mode validation failed: %v", err)
+		setCondition(&exp.Status, experimentalv1.ConditionSpecValid, metav1.ConditionFalse, "TrafficModeError", err.Error())
+		return ctrl.Result{}, nil
+	}
+
 	baselinePods, err := r.validateBaselineSelector(ctx, exp)
 	if err != nil {
 		log.Error(err, "Baseline selector validation failed", "experiment", exp.Name)
@@ -387,7 +394,7 @@ func (r *ExperimentReconciler) requeueIfTTLSet(ctx context.Context, exp *experim
 	}
 
 	ttlStr := *exp.Spec.TTL
-	duration, err := parseDuration(ttlStr)
+	duration, err := experimentalv1.ParseTTL(ttlStr)
 	if err != nil {
 		return ctrl.Result{}, nil
 	}
@@ -420,7 +427,7 @@ func shouldDisableDueToTTL(exp *experimentalv1.Experiment) bool {
 
 	// Parse TTL duration
 	ttl := *exp.Spec.TTL
-	duration, err := parseDuration(ttl)
+	duration, err := experimentalv1.ParseTTL(ttl)
 	if err != nil {
 		return false
 	}
@@ -430,41 +437,6 @@ func shouldDisableDueToTTL(exp *experimentalv1.Experiment) bool {
 	expirationTime := creationTime.Add(duration)
 
 	return time.Now().After(expirationTime)
-}
-
-// parseDuration parses a TTL such as "7d", "48h", "30m" or "60s". A number
-// (decimals allowed) followed by d, h, m or s is multiplied out here; anything
-// else, such as "1h30m" or "500ms", goes to time.ParseDuration. It matches what
-// the CLI's lint accepts.
-func parseDuration(s string) (time.Duration, error) {
-	if s == "" {
-		return 0, fmt.Errorf("empty duration string")
-	}
-
-	var unit time.Duration
-	switch s[len(s)-1] {
-	case 'd':
-		unit = 24 * time.Hour
-	case 'h':
-		unit = time.Hour
-	case 'm':
-		unit = time.Minute
-	case 's':
-		unit = time.Second
-	default:
-		return time.ParseDuration(s)
-	}
-
-	n, err := strconv.ParseFloat(s[:len(s)-1], 64)
-	if err != nil {
-		// Compound forms such as "1h30m" end in a unit but are not one number.
-		return time.ParseDuration(s)
-	}
-	total := n * float64(unit)
-	if math.IsNaN(total) || math.Abs(total) > math.MaxInt64 {
-		return 0, fmt.Errorf("duration %q is out of range", s)
-	}
-	return time.Duration(total), nil
 }
 
 // getClusterName returns the name of the current cluster
@@ -646,11 +618,7 @@ func (r *ExperimentReconciler) reconcileConfigMap(ctx context.Context, exp *expe
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      configMapName,
 			Namespace: exp.Namespace,
-			Labels: map[string]string{
-				labelAppName:           labelValueExperiment,
-				experimentNameLabelKey: exp.Name,
-				experimentLabelKey:     labelValueTrue,
-			},
+			Labels:    ownedLabels(exp),
 		},
 		Data: exp.Spec.Config,
 	}
@@ -684,12 +652,12 @@ func (r *ExperimentReconciler) listBaselinePods(ctx context.Context, exp *experi
 		return nil, nil
 	}
 
-	reader := r.APIReader
-	if reader == nil {
-		reader = r.Client
+	selector, err := baselineLabelSelector(exp)
+	if err != nil {
+		return nil, err
 	}
 	podList := &corev1.PodList{}
-	if err := reader.List(ctx, podList, client.InNamespace(exp.Namespace), client.MatchingLabels(exp.Spec.BaselineSelector), client.Limit(1)); err != nil {
+	if err := r.reader().List(ctx, podList, client.InNamespace(exp.Namespace), client.MatchingLabelsSelector{Selector: selector}, client.Limit(1)); err != nil {
 		return nil, fmt.Errorf("failed to query baseline pods: %w", err)
 	}
 	return podList.Items, nil
@@ -706,9 +674,18 @@ func (r *ExperimentReconciler) getPodTemplateFromBaseline(ctx context.Context, e
 	}
 
 	baselinePod := &pods[0]
-	logf.FromContext(ctx).Info("Using baseline pod template", "pod", baselinePod.Name, "selector", exp.Spec.BaselineSelector)
+	log := logf.FromContext(ctx)
+	log.Info("Using baseline pod template", "pod", baselinePod.Name, "selector", exp.Spec.BaselineSelector)
 
 	podSpec := baselinePod.Spec.DeepCopy()
+	sanitizeBaselinePodSpec(podSpec)
+	// The experiment runs its own image in the production template. Without an
+	// explicit image the baseline image is kept: the derived default names an
+	// image that the baseline application does not publish.
+	if exp.Spec.Image != nil && len(podSpec.Containers) > 0 {
+		podSpec.Containers[0].Image = *exp.Spec.Image
+		log.V(1).Info("Applied experiment image to baseline template", "container", podSpec.Containers[0].Name, "image", *exp.Spec.Image)
+	}
 	return podSpec, nil
 }
 
@@ -728,11 +705,7 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 		image = &defaultImage
 	}
 
-	labels := map[string]string{
-		labelAppName:           labelValueExperiment,
-		experimentLabelKey:     labelValueTrue,
-		experimentNameLabelKey: exp.Name,
-	}
+	labels := ownedLabels(exp)
 
 	// Get baseline pod template if specified
 	var podSpec corev1.PodSpec
@@ -777,7 +750,7 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 			},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels: labels,
+					Labels: podTemplateLabels(exp, labels),
 				},
 				Spec: podSpec,
 			},
@@ -834,11 +807,7 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 		image = &defaultImage
 	}
 
-	labels := map[string]string{
-		labelAppName:           labelValueExperiment,
-		experimentLabelKey:     labelValueTrue,
-		experimentNameLabelKey: exp.Name,
-	}
+	labels := ownedLabels(exp)
 
 	// Get baseline pod template if specified
 	var podSpec corev1.PodSpec
@@ -884,7 +853,7 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 			},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels: labels,
+					Labels: podTemplateLabels(exp, labels),
 				},
 				Spec: podSpec,
 			},
@@ -1015,7 +984,7 @@ func (r *ExperimentReconciler) reconcileTraffic(ctx context.Context, exp *experi
 		if err := r.reconcileSplitMode(ctx, exp); err != nil {
 			return fmt.Errorf("failed to reconcile split mode: %w", err)
 		}
-		trafficPercent := int32(10)
+		trafficPercent := experimentalv1.DefaultTrafficPercent
 		if exp.Spec.TrafficPercent != nil {
 			trafficPercent = *exp.Spec.TrafficPercent
 		}
@@ -1024,8 +993,11 @@ func (r *ExperimentReconciler) reconcileTraffic(ctx context.Context, exp *experi
 
 	case experimentalv1.TrafficModeAll:
 		log.Info("Traffic mode: all (experiment pods in production pool)", "experiment", exp.Name)
-		r.reconcileAllMode(ctx, exp)
-		exp.Status.TrafficServing = "~50%"
+		serving, err := r.reconcileAllMode(ctx, exp)
+		if err != nil {
+			return fmt.Errorf("failed to reconcile all mode: %w", err)
+		}
+		exp.Status.TrafficServing = serving
 		return nil
 
 	default:
@@ -1044,7 +1016,7 @@ func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *expe
 	if exp.Spec.Host != nil {
 		host = *exp.Spec.Host
 	}
-	trafficPercent := int32(10)
+	trafficPercent := experimentalv1.DefaultTrafficPercent
 	if exp.Spec.TrafficPercent != nil {
 		trafficPercent = *exp.Spec.TrafficPercent
 	}
@@ -1054,11 +1026,7 @@ func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *expe
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      serviceName,
 			Namespace: exp.Namespace,
-			Labels: map[string]string{
-				labelAppName:           labelValueExperiment,
-				experimentLabelKey:     labelValueTrue,
-				experimentNameLabelKey: exp.Name,
-			},
+			Labels:    ownedLabels(exp),
 		},
 		Spec: corev1.ServiceSpec{
 			Selector: map[string]string{
@@ -1089,11 +1057,7 @@ func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *expe
 				"nginx.ingress.kubernetes.io/canary":        labelValueTrue,
 				"nginx.ingress.kubernetes.io/canary-weight": fmt.Sprintf("%d", trafficPercent),
 			},
-			Labels: map[string]string{
-				labelAppName:           labelValueExperiment,
-				experimentLabelKey:     labelValueTrue,
-				experimentNameLabelKey: exp.Name,
-			},
+			Labels: ownedLabels(exp),
 		},
 		Spec: networkingv1.IngressSpec{
 			Rules: []networkingv1.IngressRule{
@@ -1130,16 +1094,24 @@ func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *expe
 	return nil
 }
 
-// reconcileAllMode modifies production Service to include experiment pods
-func (r *ExperimentReconciler) reconcileAllMode(ctx context.Context, exp *experimentalv1.Experiment) {
-	log := logf.FromContext(ctx)
-
-	// In all mode, experiment pods are added to production Service via label
-	// selector The production Service should be modified to include the
-	// experiment label This is typically done by the application owner, not the
-	// controller
-	log.Info("All mode: experiment pods will be included in production Service via label selector",
-		"experiment", exp.Name)
+// reconcileAllMode returns the experiment's share of the production pool. The
+// pool membership itself comes from the pod template labels (podTemplateLabels):
+// Services that select the baseline labels route to experiment pods as well, in
+// proportion to the number of pods.
+func (r *ExperimentReconciler) reconcileAllMode(ctx context.Context, exp *experimentalv1.Experiment) (string, error) {
+	baseline, err := r.countBaselinePods(ctx, exp)
+	if err != nil {
+		return "", err
+	}
+	replicas := 1
+	if exp.Spec.Replicas != nil {
+		replicas = int(*exp.Spec.Replicas)
+	}
+	total := replicas + baseline
+	if total == 0 {
+		return "0%", nil
+	}
+	return fmt.Sprintf("%d%%", (replicas*100+total/2)/total), nil
 }
 
 // validateBaselineSelector checks that baselineSelector matches at least one

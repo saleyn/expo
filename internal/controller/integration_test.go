@@ -557,16 +557,21 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 		})
 
 		It("should load-balance traffic in all mode (7.2)", func() {
+			By("Creating a baseline production pod for the experiment to join")
+			baselineLabels := map[string]string{testLabelKey: "traffic-all-prod"}
+			Expect(k8sClient.Create(ctx, newBaselinePod("traffic-all-prod-0", baselineLabels))).Should(Succeed())
+
 			exp := &experimentalv1.Experiment{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test-traffic-all",
 					Namespace: namespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:       testBranch,
-					WorkloadType: experimentalv1.WorkloadTypeDeployment,
-					Traffic:      experimentalv1.TrafficModeAll,
-					Replicas:     new(int32(2)),
+					Branch:           testBranch,
+					WorkloadType:     experimentalv1.WorkloadTypeDeployment,
+					Traffic:          experimentalv1.TrafficModeAll,
+					Replicas:         new(int32(2)),
+					BaselineSelector: baselineLabels,
 				},
 			}
 
@@ -596,14 +601,15 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			}, 10*time.Second, 1*time.Second).Should(Equal(experimentalv1.PhaseRunning))
 
 			By("Verifying TrafficServing for all mode (proportional)")
-			updated := &experimentalv1.Experiment{}
-			_ = k8sClient.Get(ctx, types.NamespacedName{
-				Name:      exp.Name,
-				Namespace: namespace,
-			}, updated)
-			// In all mode, traffic is proportional to replicas. We expect a non-empty
-			// traffic serving status
-			Expect(updated.Status.TrafficServing).NotTo(BeEmpty())
+			// Two experiment replicas next to one baseline pod: two thirds of the pool.
+			Eventually(func() string {
+				updated := &experimentalv1.Experiment{}
+				_ = k8sClient.Get(ctx, types.NamespacedName{
+					Name:      exp.Name,
+					Namespace: namespace,
+				}, updated)
+				return updated.Status.TrafficServing
+			}, 10*time.Second, 1*time.Second).Should(Equal("67%"))
 		})
 	})
 

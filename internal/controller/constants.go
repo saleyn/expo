@@ -16,6 +16,8 @@ package controller
 
 const (
 	labelAppName         = "app.kubernetes.io/name"
+	labelManagedBy       = "app.kubernetes.io/managed-by"
+	labelValueExpo       = "expo"
 	labelValueTrue       = "true"
 	labelValueExperiment = "experiment"
 	configVolumeName     = "config"

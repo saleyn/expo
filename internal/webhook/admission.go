@@ -79,11 +79,17 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 		))
 	}
 
-	// 3. Validate traffic mode prerequisites
-	if (exp.Spec.Traffic == experimentalv1.TrafficModeSplit || exp.Spec.Traffic == experimentalv1.TrafficModeAll) &&
-		(exp.Spec.Host == nil || *exp.Spec.Host == "") {
+	// 3. Validate traffic mode prerequisites. Split mode routes by host through a
+	// canary Ingress; all mode joins the production pool chosen by baselineSelector.
+	if exp.Spec.Traffic == experimentalv1.TrafficModeSplit && (exp.Spec.Host == nil || *exp.Spec.Host == "") {
 		allErrors = append(allErrors, fmt.Sprintf(
 			"host field is required when traffic mode is '%s'",
+			exp.Spec.Traffic,
+		))
+	}
+	if exp.Spec.Traffic == experimentalv1.TrafficModeAll && len(exp.Spec.BaselineSelector) == 0 {
+		allErrors = append(allErrors, fmt.Sprintf(
+			"baselineSelector is required when traffic mode is '%s'",
 			exp.Spec.Traffic,
 		))
 	}

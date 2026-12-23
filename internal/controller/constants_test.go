@@ -24,4 +24,5 @@ const (
 	testNamespace      = "default"
 	testCleanupName    = "test-cleanup"
 	testUnknownCluster = "nonexistent"
+	testBaselineApp    = "checkout"
 )

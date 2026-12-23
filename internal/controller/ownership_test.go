@@ -86,7 +86,7 @@ var _ = Describe("Owned resources", func() {
 		}
 		Expect(k8sClient.Create(ctx, exp)).Should(Succeed())
 
-		ingressKey := types.NamespacedName{Name: "experiment-test-weight-update-canary", Namespace: testNamespace}
+		ingressKey := types.NamespacedName{Name: "test-weight-update-canary", Namespace: testNamespace}
 		canaryWeight := func() string {
 			ingress := &networkingv1.Ingress{}
 			if err := k8sClient.Get(ctx, ingressKey, ingress); err != nil {
@@ -123,7 +123,7 @@ var _ = Describe("Owned resources", func() {
 		}
 		Expect(k8sClient.Create(ctx, exp)).Should(Succeed())
 
-		ingressKey := types.NamespacedName{Name: "experiment-test-default-weight-canary", Namespace: testNamespace}
+		ingressKey := types.NamespacedName{Name: "test-default-weight-canary", Namespace: testNamespace}
 		Eventually(func() string {
 			ingress := &networkingv1.Ingress{}
 			if err := k8sClient.Get(ctx, ingressKey, ingress); err != nil {
@@ -157,8 +157,8 @@ var _ = Describe("Owned resources", func() {
 		}
 		Expect(k8sClient.Create(ctx, exp)).Should(Succeed())
 
-		ingressKey := types.NamespacedName{Name: "experiment-test-disable-canary-canary", Namespace: testNamespace}
-		serviceKey := types.NamespacedName{Name: "experiment-test-disable-canary-svc", Namespace: testNamespace}
+		ingressKey := types.NamespacedName{Name: "test-disable-canary-canary", Namespace: testNamespace}
+		serviceKey := types.NamespacedName{Name: "test-disable-canary-svc", Namespace: testNamespace}
 		Eventually(func() error {
 			return k8sClient.Get(ctx, ingressKey, &networkingv1.Ingress{})
 		}, 15*time.Second, 200*time.Millisecond).Should(Succeed())

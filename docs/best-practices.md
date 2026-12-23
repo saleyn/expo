@@ -79,7 +79,7 @@ expo create feature/checkout-v2 --traffic none
 
 ```bash
 # Start with minimal traffic
-expo create feature/checkout-v2 --traffic split --percent 5
+expo create feature/checkout-v2 --traffic split --percent 5 --host api.example.com
 
 # Monitor metrics:
 # - Error rates

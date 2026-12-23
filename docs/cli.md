@@ -64,7 +64,7 @@ expo create feature/cache-v2 --traffic all --baseline app=checkout
 expo create feature/db-opt --ttl 7d -n production
 
 # StatefulSet experiment
-expo create feature/cache-service -w StatefulSet -r 2 --traffic all
+expo create feature/cache-service -w StatefulSet -r 2 --traffic all --baseline app=cache-service
 ```
 
 **Flags:**
@@ -193,9 +193,11 @@ expo lint --globals config/globals.yaml experiments/checkout.yaml
 cat experiment.yaml | expo lint -          # read from stdin
 ```
 
-Lint reads the same file formats as `expo apply` and the Helm chart. The
-`--globals` flag overrides the nearest `config/globals.yaml`, as it does for
-`expo apply`.
+Lint reads the same file formats as `expo apply` and the Helm chart, and full
+`Experiment` resources. It rejects the same unknown keys as `expo apply`, which
+the chart would ignore. A YAML document with no experiment key and no `globals`
+block is not an experiment, so lint skips it. The `--globals` flag overrides the
+nearest `config/globals.yaml`, as it does for `expo apply`.
 
 ### List Experiments
 
@@ -387,18 +389,18 @@ expo disable experiment-dyn-auth-upgrade -n production --force
 Test a risky feature branch with zero production impact:
 
 ```bash
-# Create isolated experiment
-expo create feature/risky-feature
+# Create an isolated experiment that expires in 7 days
+expo create feature/risky-feature --ttl 7d
 
 # Monitor for a few days
 expo list
-expo get feature-risky-feature
+expo get experiment-dyn-risky-feature
 
 # If issues found, disable
-expo disable feature-risky-feature --force
+expo disable experiment-dyn-risky-feature --force
 
 # If all good, merge branch
-# (Experiment auto-disables after TTL)
+# (The experiment disables itself when the TTL expires)
 ```
 
 ### Progressive Canary Rollout
@@ -428,13 +430,13 @@ Test new code handling production traffic patterns:
 
 ```bash
 # 1. Start with 1 replica in shared pool
-expo create feature/db-opt -r 1 --traffic all
+expo create feature/db-opt -r 1 --traffic all --baseline app=db
 
 # 2. Monitor performance and errors
-expo get db-opt
+expo get experiment-dyn-db-opt
 
 # 3. If stable, increase replicas
-kubectl patch experiment db-opt --type merge -p '{"spec":{"replicas":3}}'
+kubectl patch experiment experiment-dyn-db-opt --type merge -p '{"spec":{"replicas":3}}'
 
 # 4. After verification, merge
 ```
@@ -445,7 +447,7 @@ Run long-term validation on a feature:
 
 ```bash
 # Create with 14-day TTL
-expo create feature/auth-new --traffic split --percent 10 --ttl 14d
+expo create feature/auth-new --traffic split --percent 10 --host auth.example.com --ttl 14d
 
 # Daily monitoring
 expo list              # Quick status

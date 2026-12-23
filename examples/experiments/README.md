@@ -108,7 +108,7 @@ Features:
 5. **Monitor and Adjust**
    - Check status: `kubectl describe experiment <name>`
    - Adjust traffic: `kubectl patch experiment <name> --type merge -p '{"spec":{"trafficPercent":25}}'`
-   - Review logs: `kubectl logs -l experiment=<name>`
+   - Review logs: `kubectl logs -l experiment-name=<name>`
 
 ### Advanced Patterns
 
@@ -214,13 +214,13 @@ kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager
 ### Canary traffic not splitting
 ```bash
 # Verify Service exists
-kubectl get svc experiment-<name>-svc
+kubectl get svc <name>-svc
 
 # Check Ingress is created
-kubectl get ingress experiment-<name>-ingress
+kubectl get ingress <name>-canary
 
 # Verify NGINX has canary annotations
-kubectl get ingress experiment-<name>-ingress -o yaml
+kubectl get ingress <name>-canary -o yaml
 ```
 
 ### Experiment stuck after TTL expiry
@@ -232,6 +232,21 @@ kubectl get configmaps
 # Manual cleanup if needed
 kubectl delete experiment <name>
 ```
+
+## Other Files
+
+- [dual-mode-example.yaml](dual-mode-example.yaml) and
+  [dual-mode-warnings.yaml](dual-mode-warnings.yaml): Helm values files with
+  synced and dynamic entries. The second one has settings that `expo lint` warns
+  about.
+- [valid-example.yaml](valid-example.yaml): a complete Experiment that passes
+  every check.
+- `invalid-*.yaml`: files that are rejected on purpose.
+  [invalid-name.yaml](invalid-name.yaml) and
+  [invalid-traffic.yaml](invalid-traffic.yaml) fail `expo lint`;
+  [invalid-cluster.yaml](invalid-cluster.yaml) fails the admission webhook when
+  the controller has a cluster list; [invalid-baseline.yaml](invalid-baseline.yaml)
+  fails in the controller at reconcile time.
 
 ## See Also
 

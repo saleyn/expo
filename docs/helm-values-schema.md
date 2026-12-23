@@ -298,18 +298,22 @@ sources:
 
 The `expo lint` command validates the mode field and warns about mode-incompatible settings:
 
-```bash
-# Valid: synced mode with no dynamic-only fields
-expo lint experiments/checkout-v2.yaml
-# Output: ✓ checkout-v2 is valid
+```console
+$ expo lint experiments/checkout-v2.yaml      # valid synced entry
+✓ experiments/checkout-v2.yaml (1 experiment(s)) - OK
 
-# Warning: synced mode with TTL set (TTL is not used in GitOps mode)
-expo lint experiments/payment.yaml
-# Output: ⚠ payment-retry: spec.ttl is ignored in synced mode (Git owns expiry)
+✓ Validation passed - 1 experiment(s) are valid
 
-# Error: invalid mode
-expo lint experiments/broken.yaml
-# Output: ✗ broken: spec.mode must be synced or dynamic, got "invalid"
+$ expo lint experiments/payment.yaml          # synced entry with ttl: warning, exit 0
+✓ experiments/payment.yaml (1 experiment(s)) - OK
+    warning: experiment-syn-payment-retry: spec.ttl is ignored in synced mode (Git owns expiry, not Expo)
+
+✓ Validation passed - 1 experiment(s) are valid
+
+$ expo lint experiments/broken.yaml           # invalid mode: error, exit 1
+✗ experiments/broken.yaml
+    experiment-dyn-broken: spec.mode must be synced or dynamic, got "invalid"
+Error: lint failed: 1 issue(s) in 1 experiment(s)
 ```
 
 See [CLI Reference](cli.md) for details on `expo lint` and `expo create --dry-run`.

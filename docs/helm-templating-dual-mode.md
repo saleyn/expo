@@ -22,8 +22,8 @@ for split traffic, a canary Ingress. Dynamic entries render as
 `experiment-dyn-<name>` Experiment resources. The chart checks the same rules as
 `expo lint`: a name must not carry a prefix, split needs a host, all needs a
 `baselineSelector`, and mode must be `synced` or `dynamic`. `make chart-check`
-lints the chart, renders every example, and lints the dual-mode examples with
-`expo`.
+lints the chart, renders every example, and lints the dual-mode examples and
+the example experiment repository with `expo`.
 `make chart-golden` compares the rendered output of each example with the saved
 file in `charts/expo-experiments/testdata/`. `make chart-golden-update` regenerates
 those files after an intended change. `make chart-schema` validates the rendered

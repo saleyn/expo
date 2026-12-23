@@ -51,7 +51,7 @@ kubectl get experiment <name> -o jsonpath='{.status.message}'
 kubectl get experiment <name> -o jsonpath='{.status.conditions}'
 
 # 3. Check if ConfigMap creation failed
-kubectl get configmap experiment-<name>-config
+kubectl get configmap <name>-config
 ```
 
 **ConfigMap creation failed**
@@ -76,13 +76,13 @@ kubectl get configmap experiment-<name>-config
 **Check pod status**
 ```bash
 # List experiment pods
-kubectl get pod -l experiment=<experiment-name>
+kubectl get pod -l experiment-name=<experiment-name>
 
 # Check pod events
-kubectl describe pod -l experiment=<experiment-name>
+kubectl describe pod -l experiment-name=<experiment-name>
 
 # Check pod logs
-kubectl logs -l experiment=<experiment-name> --tail=50
+kubectl logs -l experiment-name=<experiment-name> --tail=50
 ```
 
 **Common issues:**
@@ -104,19 +104,19 @@ kubectl logs -l experiment=<experiment-name> --tail=50
 **Check Service creation**
 ```bash
 # Verify service was created
-kubectl get svc experiment-<name>-svc
+kubectl get svc <name>-svc
 
 # Check service endpoints
-kubectl get endpoints experiment-<name>-svc
+kubectl get endpoints <name>-svc
 ```
 
 **Check Ingress**
 ```bash
 # Verify ingress was created
-kubectl get ingress experiment-<name>-ingress
+kubectl get ingress <name>-canary
 
 # Check NGINX annotations
-kubectl get ingress experiment-<name>-ingress -o yaml | grep -A5 canary
+kubectl get ingress <name>-canary -o yaml | grep -A5 canary
 ```
 
 **Check NGINX Ingress Controller**
@@ -143,7 +143,7 @@ kubectl logs -n ingress-nginx -l app.kubernetes.io/name=nginx-ingress
 kubectl get svc -n <namespace> -o jsonpath='{.items[0].spec.selector}'
 
 # Check if experiment pods have matching labels
-kubectl get pod -l experiment=<experiment-name> -o jsonpath='{.items[0].metadata.labels}'
+kubectl get pod -l experiment-name=<experiment-name> -o jsonpath='{.items[0].metadata.labels}'
 ```
 
 **Check Service endpoints**
@@ -498,7 +498,7 @@ Failed to create workload: image pull failure
 kubectl describe deployment experiment-dyn-<name> -n <namespace>
 
 # Check pod events for image pull errors
-kubectl describe pod -l experiment=<name> -n <namespace>
+kubectl describe pod -l experiment-name=<name> -n <namespace>
 ```
 
 ### TrafficRouted Condition Issues

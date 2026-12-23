@@ -29,7 +29,7 @@ expo create feature/my-feature-branch
 
 # Check status
 expo list
-expo get my-feature-branch
+expo get experiment-dyn-my-feature-branch
 ```
 
 `expo list` shows when each experiment expires in the `EXPIRES` column, in local
@@ -46,7 +46,7 @@ kubectl get experiments -w
 kubectl logs -n expo-system -f -l app.kubernetes.io/name=expo-controller-manager
 
 # Check pods
-kubectl get pod -l experiment=my-feature-branch
+kubectl get pod -l experiment-name=experiment-dyn-my-feature-branch
 ```
 
 ## Common Workflows

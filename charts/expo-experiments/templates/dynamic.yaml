@@ -34,7 +34,10 @@ experiment-dyn-<name>.
 {{- with $e.targetClusters -}}{{- $_ := set $spec "targetClusters" . -}}{{- end -}}
 {{- with $e.baselineSelector -}}{{- $_ := set $spec "baselineSelector" . -}}{{- end -}}
 {{- with $e.match -}}{{- $_ := set $spec "match" . -}}{{- end -}}
-{{- with $e.image -}}{{- $_ := set $spec "image" . -}}{{- end }}
+{{- with $e.image -}}{{- $_ := set $spec "image" . -}}{{- end -}}
+{{- if hasKey $e "disableOnMerge" -}}{{- $_ := set $spec "disableOnMerge" $e.disableOnMerge -}}{{- end -}}
+{{- with $e.gitProvider -}}{{- $_ := set $spec "gitProvider" . -}}{{- end -}}
+{{- with $e.gitWebhookSecret -}}{{- $_ := set $spec "gitWebhookSecret" . -}}{{- end }}
 ---
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment

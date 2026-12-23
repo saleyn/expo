@@ -32,6 +32,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -66,6 +67,17 @@ type ExperimentReconciler struct {
 	// are not applied again on every pass.
 	applied appliedTracker
 }
+
+// The objects an experiment owns are named from the experiment name plus a
+// suffix. Experiment names already start with experiment-dyn-, so no further
+// prefix is added.
+func configMapNameFor(exp *experimentalv1.Experiment) string { return exp.Name + "-config" }
+func serviceNameFor(exp *experimentalv1.Experiment) string   { return exp.Name + "-svc" }
+func ingressNameFor(exp *experimentalv1.Experiment) string   { return exp.Name + "-canary" }
+
+// legacyNamePrefix is the prefix that earlier releases put in front of the
+// experiment name, which doubled it, as in experiment-experiment-dyn-x-svc.
+const legacyNamePrefix = "experiment-"
 
 // imageForBranch returns the image of an experiment that sets no spec.image:
 // the project image tagged with the branch. A Git branch can contain "/", which
@@ -321,6 +333,14 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 	// Set ResourcesCreated=false initially to indicate we're working on creating
 	// resources
 	setCondition(&exp.Status, experimentalv1.ConditionResourcesCreated, metav1.ConditionFalse, "CreatingResources", "Waiting for workload creation")
+
+	// Remove objects left under the doubled prefix by earlier releases first, so
+	// an old canary Ingress never routes the same host next to the new one. On
+	// failure the reconcile stops here and is retried, before anything new is applied.
+	if err := r.deleteLegacyObjects(ctx, exp); err != nil {
+		log.Error(err, "Failed to delete objects with legacy names")
+		return fmt.Errorf("failed to delete objects with legacy names: %w", err)
+	}
 
 	if err := r.reconcileConfigMap(ctx, exp); err != nil {
 		log.Error(err, "Failed to reconcile ConfigMap")
@@ -621,7 +641,7 @@ func (r *ExperimentReconciler) reconcileConfigMap(ctx context.Context, exp *expe
 		return nil
 	}
 
-	configMapName := fmt.Sprintf("experiment-%s-config", exp.Name)
+	configMapName := configMapNameFor(exp)
 	configMap := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      configMapName,
@@ -767,7 +787,7 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 
 	// Add ConfigMap volume if config exists
 	if len(exp.Spec.Config) > 0 {
-		configMapName := fmt.Sprintf("experiment-%s-config", exp.Name)
+		configMapName := configMapNameFor(exp)
 		deployment.Spec.Template.Spec.Volumes = append(
 			deployment.Spec.Template.Spec.Volumes,
 			corev1.Volume{
@@ -870,7 +890,7 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 
 	// Add ConfigMap volume if config exists
 	if len(exp.Spec.Config) > 0 {
-		configMapName := fmt.Sprintf("experiment-%s-config", exp.Name)
+		configMapName := configMapNameFor(exp)
 		statefulSet.Spec.Template.Spec.Volumes = append(
 			statefulSet.Spec.Template.Spec.Volumes,
 			corev1.Volume{
@@ -938,7 +958,7 @@ func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experi
 	}
 
 	// Delete ConfigMap if it exists
-	configMapName := fmt.Sprintf("experiment-%s-config", exp.Name)
+	configMapName := configMapNameFor(exp)
 	if err := r.Delete(ctx, &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      configMapName,
@@ -951,7 +971,7 @@ func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experi
 
 	// Delete the canary Ingress before its Service, so the ingress controller
 	// stops routing the experiment's share of traffic before the backend goes.
-	ingressName := fmt.Sprintf("experiment-%s-canary", exp.Name)
+	ingressName := ingressNameFor(exp)
 	if err := r.Delete(ctx, &networkingv1.Ingress{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      ingressName,
@@ -962,7 +982,7 @@ func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experi
 		return err
 	}
 
-	serviceName := fmt.Sprintf("experiment-%s-svc", exp.Name)
+	serviceName := serviceNameFor(exp)
 	if err := r.Delete(ctx, &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      serviceName,
@@ -973,7 +993,47 @@ func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experi
 		return err
 	}
 
+	if err := r.deleteLegacyObjects(ctx, exp); err != nil {
+		log.Error(err, "Failed to delete objects with legacy names")
+		return err
+	}
+
 	log.V(1).Info("Cleaned up resources for experiment", "experiment", exp.Name)
+	return nil
+}
+
+// deleteLegacyObjects removes the ConfigMap, canary Ingress and Service that
+// earlier releases created under the doubled prefix. It deletes an object only
+// when this experiment controls it, so an unrelated object with a matching name
+// is left alone. The objects are owned, so they are read from the cache, and a
+// pass with nothing to remove makes no API calls.
+func (r *ExperimentReconciler) deleteLegacyObjects(ctx context.Context, exp *experimentalv1.Experiment) error {
+	log := logf.FromContext(ctx)
+	legacy := []struct {
+		kind string
+		obj  client.Object
+	}{
+		{"ConfigMap", &corev1.ConfigMap{}},
+		{"Ingress", &networkingv1.Ingress{}},
+		{"Service", &corev1.Service{}},
+	}
+	names := []string{configMapNameFor(exp), ingressNameFor(exp), serviceNameFor(exp)}
+	for i, item := range legacy {
+		key := types.NamespacedName{Name: legacyNamePrefix + names[i], Namespace: exp.Namespace}
+		if err := r.Get(ctx, key, item.obj); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return err
+		}
+		if !metav1.IsControlledBy(item.obj, exp) {
+			continue
+		}
+		if err := r.Delete(ctx, item.obj); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+		log.Info("Deleted "+item.kind+" with the legacy name", "name", key.Name)
+	}
 	return nil
 }
 
@@ -1018,8 +1078,8 @@ func (r *ExperimentReconciler) reconcileTraffic(ctx context.Context, exp *experi
 func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *experimentalv1.Experiment) error {
 	log := logf.FromContext(ctx)
 
-	serviceName := fmt.Sprintf("experiment-%s-svc", exp.Name)
-	ingressName := fmt.Sprintf("experiment-%s-canary", exp.Name)
+	serviceName := serviceNameFor(exp)
+	ingressName := ingressNameFor(exp)
 	host := "localhost"
 	if exp.Spec.Host != nil {
 		host = *exp.Spec.Host

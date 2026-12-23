@@ -329,43 +329,47 @@ endef
 
 HELM ?= helm
 CHART_DIR ?= charts/expo-experiments
-CHART_INPUTS ?= examples/experiments/dual-mode-example.yaml examples/experiments/dual-mode-warnings.yaml examples/apply/*.yaml
+CHART_INPUTS ?= examples/experiments/dual-mode-example.yaml examples/experiments/dual-mode-warnings.yaml $(wildcard examples/apply/*.yaml)
 CHART_GLOBALS ?= examples/config/globals.yaml
+CHART_REPO_DIR ?= examples/experiment-repo
+CHART_REPO_INPUTS ?= $(wildcard $(CHART_REPO_DIR)/experiments/*/*.yaml)
+CHART_REPO_GLOBALS ?= $(CHART_REPO_DIR)/config/globals.yaml
+# Each case is <globals file>,<experiment file>: the sample repository has its own globals.
+CHART_CASES = $(foreach f,$(CHART_INPUTS),$(CHART_GLOBALS),$(f)) $(foreach f,$(CHART_REPO_INPUTS),$(CHART_REPO_GLOBALS),$(f))
+CHART_GOLDEN_DIR ?= charts/expo-experiments/testdata
+CHART_RENDER_DIR ?= _build/chart
 
 .PHONY: chart-check
 chart-check: build-cli ## Lint the Helm chart, render it for every example file, and lint those files with expo.
 	$(HELM) lint $(CHART_DIR) --strict
-	@for f in $(CHART_INPUTS); do \
-		$(HELM) template check $(CHART_DIR) -f $(CHART_GLOBALS) -f $$f > /dev/null || { echo "helm template failed: $$f"; exit 1; }; \
+	@for c in $(CHART_CASES); do \
+		g=$${c%%,*}; f=$${c#*,}; \
+		$(HELM) template check $(CHART_DIR) -f $$g -f $$f > /dev/null || { echo "helm template failed: $$f"; exit 1; }; \
 	done
-	@for f in examples/experiments/dual-mode-example.yaml examples/experiments/dual-mode-warnings.yaml; do \
-		./_build/expo lint $$f > /dev/null || { echo "expo lint failed: $$f"; exit 1; }; \
-	done
-
-CHART_GOLDEN_DIR ?= charts/expo-experiments/testdata
-CHART_RENDER_DIR ?= _build/chart
+	./_build/expo lint $(CHART_INPUTS) $(CHART_REPO_INPUTS) > /dev/null
 
 .PHONY: chart-golden
 chart-golden: ## Fail if the chart output for an example differs from its saved golden file.
 	@mkdir -p $(CHART_RENDER_DIR)
-	@for f in $(CHART_INPUTS); do \
-		b=$$(basename $$f .yaml); \
-		$(HELM) template check $(CHART_DIR) -f $(CHART_GLOBALS) -f $$f > "$(CHART_RENDER_DIR)/$$b.yaml" || { echo "helm template failed: $$f"; exit 1; }; \
-		diff -u "$(CHART_GOLDEN_DIR)/$$b.yaml" "$(CHART_RENDER_DIR)/$$b.yaml" || { echo "golden mismatch: $$b (run make chart-golden-update if the change is intended)"; exit 1; }; \
+	@for c in $(CHART_CASES); do \
+		g=$${c%%,*}; f=$${c#*,}; b=$$(echo $${f#examples/} | tr / _); \
+		$(HELM) template check $(CHART_DIR) -f $$g -f $$f > "$(CHART_RENDER_DIR)/$$b" || { echo "helm template failed: $$f"; exit 1; }; \
+		diff -u "$(CHART_GOLDEN_DIR)/$$b" "$(CHART_RENDER_DIR)/$$b" || { echo "golden mismatch: $$f (run make chart-golden-update if the change is intended)"; exit 1; }; \
 	done
 
 .PHONY: chart-golden-update
 chart-golden-update: ## Regenerate the golden files from the current chart output.
 	@mkdir -p $(CHART_GOLDEN_DIR)
-	@for f in $(CHART_INPUTS); do \
-		b=$$(basename $$f .yaml); \
-		$(HELM) template check $(CHART_DIR) -f $(CHART_GLOBALS) -f $$f > "$(CHART_GOLDEN_DIR)/$$b.yaml" || { echo "helm template failed: $$f"; exit 1; }; \
+	@for c in $(CHART_CASES); do \
+		g=$${c%%,*}; f=$${c#*,}; b=$$(echo $${f#examples/} | tr / _); \
+		$(HELM) template check $(CHART_DIR) -f $$g -f $$f > "$(CHART_GOLDEN_DIR)/$$b" || { echo "helm template failed: $$f"; exit 1; }; \
 	done
 
 .PHONY: chart-schema
 chart-schema: ## Validate the rendered objects against Kubernetes schemas (needs kubeconform).
 	@mkdir -p $(CHART_RENDER_DIR)
-	@for f in $(CHART_INPUTS); do \
-		$(HELM) template check $(CHART_DIR) -f $(CHART_GLOBALS) -f $$f > "$(CHART_RENDER_DIR)/schema.yaml" && \
+	@for c in $(CHART_CASES); do \
+		g=$${c%%,*}; f=$${c#*,}; \
+		$(HELM) template check $(CHART_DIR) -f $$g -f $$f > "$(CHART_RENDER_DIR)/schema.yaml" && \
 		kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.30.0 "$(CHART_RENDER_DIR)/schema.yaml" || { echo "schema check failed: $$f"; exit 1; }; \
 	done

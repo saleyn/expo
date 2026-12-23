@@ -148,10 +148,10 @@ func TestMapToExperimentDefaultsAndOverrides(t *testing.T) {
 		}
 	})
 
-	t.Run("empty global mode defaults to synced", func(t *testing.T) {
+	t.Run("empty global mode defaults to dynamic", func(t *testing.T) {
 		exp, _ := mapToExperiment(map[string]any{testKeyName: "c"}, "")
-		if exp.Labels["_mode"] != modeSynced || exp.Name != "experiment-syn-c" {
-			t.Errorf("mode = %q name = %q, want synced experiment-syn-c", exp.Labels["_mode"], exp.Name)
+		if exp.Labels["_mode"] != modeDynamic || exp.Name != "experiment-dyn-c" {
+			t.Errorf("mode = %q name = %q, want dynamic experiment-dyn-c", exp.Labels["_mode"], exp.Name)
 		}
 	})
 
@@ -223,9 +223,10 @@ experiments:
 }
 
 func TestLintFileDirectArrayAndUnlabelledExperiment(t *testing.T) {
+	// Neither name nor branch, so no name can be derived and the entry is
+	// labelled by its position.
 	path := writeTempYAML(t, `
-- branch: feature/x
-  mode: dynamic
+- mode: dynamic
 `)
 	issues, docs, err := lintFile(path)
 	if err != nil {
@@ -278,5 +279,84 @@ func TestLintFileErrors(t *testing.T) {
 	path := writeTempYAML(t, "key: [unclosed\n")
 	if _, _, err := lintFile(path); err == nil {
 		t.Error("malformed YAML should return an error")
+	}
+}
+
+func TestLintFileDerivesNameFromBranch(t *testing.T) {
+	path := writeTempYAML(t, `
+experiments:
+  - branch: feature/checkout-v2
+`)
+	issues, docs, err := lintFile(path)
+	if err != nil {
+		t.Fatalf("lintFile: %v", err)
+	}
+	if docs != 1 || len(errorIssues(issues)) != 0 {
+		t.Fatalf("an entry with only a branch should be valid, got docs=%d issues=%v", docs, issues)
+	}
+}
+
+func TestLintFileShortSingleExperiment(t *testing.T) {
+	path := writeTempYAML(t, `
+branch: feature/checkout-v2
+traffic: split
+`)
+	issues, docs, err := lintFile(path)
+	if err != nil {
+		t.Fatalf("lintFile: %v", err)
+	}
+	if docs != 1 {
+		t.Fatalf("a short file holds one experiment, got docs=%d", docs)
+	}
+	if !hasIssueContaining(issues, "experiment-dyn-checkout-v2: spec.host is required") {
+		t.Fatalf("expected a host error labelled with the dynamic name, got %v", issues)
+	}
+}
+
+func TestLintFileRejectsUnknownKeys(t *testing.T) {
+	path := writeTempYAML(t, `
+globals:
+  registry: ghcr.io/acme/app
+  containerPort: 8080
+experiments:
+  - branch: feature/checkout-v2
+    replica: 2
+  - branch: feature/ok
+`)
+	issues, docs, err := lintFile(path)
+	if err != nil {
+		t.Fatalf("lintFile: %v", err)
+	}
+	if docs != 2 {
+		t.Fatalf("expected 2 experiments, got docs=%d", docs)
+	}
+	if !hasIssueContaining(issues, `experiment-dyn-checkout-v2: unknown key "replica"`) {
+		t.Fatalf("expected an unknown key error, got %v", issues)
+	}
+	if len(issues) != 1 {
+		t.Fatalf("chart-only globals keys must not be reported, got %v", issues)
+	}
+}
+
+func TestLintFileRejectsMisspelledTopLevelKeys(t *testing.T) {
+	cases := []struct {
+		name, yaml, want string
+	}{
+		{"stray key beside experiments", "experiments:\n  - branch: feature/x\nglobal:\n  ttl: 3d\n",
+			`unknown top-level key "global"`},
+		{"experiments not a list", "experiments: feature/x\n", "experiments must be a non-empty list"},
+		{"misspelled experiments", "globals:\n  ttl: 3d\nexperiment:\n  - branch: feature/x\n",
+			`experiment 1: unknown key "experiment"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			issues, _, err := lintFile(writeTempYAML(t, tc.yaml))
+			if err != nil {
+				t.Fatalf("lintFile: %v", err)
+			}
+			if !hasIssueContaining(issues, tc.want) {
+				t.Fatalf("expected %q, got %v", tc.want, issues)
+			}
+		})
 	}
 }

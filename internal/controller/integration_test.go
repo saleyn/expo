@@ -108,7 +108,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			By("Verifying ConfigMap is created")
 			configMap := &corev1.ConfigMap{}
 			configMapName := types.NamespacedName{
-				Name:      "experiment-test-with-config-config",
+				Name:      "test-with-config-config",
 				Namespace: namespace,
 			}
 			Eventually(func() error {
@@ -532,7 +532,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			ingress := &networkingv1.Ingress{}
 			Eventually(func() error {
 				return k8sClient.Get(ctx, types.NamespacedName{
-					Name:      "experiment-test-traffic-split-canary",
+					Name:      "test-traffic-split-canary",
 					Namespace: namespace,
 				}, ingress)
 			}, 15*time.Second, 1*time.Second).Should(Succeed())

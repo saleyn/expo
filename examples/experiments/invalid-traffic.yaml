@@ -9,7 +9,9 @@ spec:
   replicas: 2
   # ERROR: Invalid traffic mode
   # Valid modes are: "none", "split", "all"
-  # This will fail validation with error:
-  # "Invalid traffic mode 'canary': must be 'none', 'split', or 'all'"
+  # expo lint reports:
+  #   spec.traffic must be none, split, or all, got "canary"
+  # The admission webhook reports:
+  #   Invalid traffic mode 'canary': must be 'none', 'split', or 'all'
   traffic: canary
   ttl: "7d"

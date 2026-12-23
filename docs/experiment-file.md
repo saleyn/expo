@@ -46,8 +46,9 @@ experiments:
 A file may hold only `globals` and `experiments`. Any other top-level key is an
 error, and so is `apiVersion` or `kind`: expo fills those in.
 
-Unknown keys are errors everywhere, so a misspelled key fails instead of being
-ignored.
+Unknown keys are errors in `expo apply` and `expo lint`, so a misspelled key
+fails instead of being ignored. The chart ignores unknown keys, so lint a file
+before Argo CD or Helm renders it.
 
 ## Globals
 
@@ -193,15 +194,16 @@ entry keys as the table above, with these differences:
   `containerPort`, which apply to synced entries.
 - `containerPort` defaults to `8080` for synced entries. It sets the container
   and Service target port.
-- `expo lint` reads only `name`, `branch`, `mode`, `clusters`, `workloadType`,
-  `traffic`, `trafficPercent`, `replicas`, `host` and `ttl`. The chart also reads
-  `image`, `config`, `baselineSelector`, `match`, `enabled` and `targetClusters`.
+- `expo lint` and the chart read every key in the table above. Lint accepts
+  the same keys as `expo apply`, plus the chart-only globals keys.
+- `mode` defaults to `dynamic` in `expo lint`, `expo apply` and the chart.
 
 ## Validation
 
 `expo apply` and `expo lint` check the file before any change reaches the
 cluster. In one run, `expo apply` validates every entry and applies nothing if
-any entry is invalid. The chart checks the same rules as `expo lint`.
+any entry is invalid. The chart fails the render on the rules marked "chart"
+in the table below.
 
 | Rule | Where it is enforced |
 |---|---|
@@ -212,8 +214,8 @@ any entry is invalid. The chart checks the same rules as `expo lint`.
 | `mode` not `synced` or `dynamic` | `expo apply`, `expo lint`, chart |
 | `mode: synced` | refused by `expo apply`. Render it with the chart. |
 | `clusters` and `targetClusters` together | `expo apply` |
-| `traffic: split` without `host` | admission webhook, chart |
-| `traffic: all` without `baselineSelector` | admission webhook, chart |
+| `traffic: split` without `host` | `expo lint`, admission webhook, chart |
+| `traffic: all` without `baselineSelector` | `expo lint`, admission webhook, chart |
 | Invalid `traffic` or `workloadType` | admission webhook |
 | `ttl` not a duration | `expo lint` |
 | `ttl` on a synced entry | `expo lint` warning. The chart ignores it. |

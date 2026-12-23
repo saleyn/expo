@@ -135,11 +135,28 @@ The same values file with settings that `expo lint` accepts but warns about.
 
 ## GitOps layout
 
-One experiment in a repository that Argo CD syncs, from the example
-experiment repository.
+The example experiment repository, `examples/experiment-repo`, keeps one short
+experiment file per experiment, in a folder per team, with shared defaults in
+`config/globals.yaml`. An Argo CD ApplicationSet renders each file with the
+`expo-experiments` chart. See its
+[README](https://github.com/saleyn/expo/blob/main/examples/experiment-repo/README.md).
+
+The shared defaults:
+
+```yaml
+--8<-- "examples/experiment-repo/config/globals.yaml"
+```
+
+One experiment, a 10% canary whose name comes from its branch:
 
 ```yaml
 --8<-- "examples/experiment-repo/experiments/checkout/payment-gateway-v2.yaml"
+```
+
+The ApplicationSet, which creates one Argo CD Application per experiment file:
+
+```yaml
+--8<-- "examples/experiment-repo/argocd/applicationset.yaml"
 ```
 
 ## Rejected by validation

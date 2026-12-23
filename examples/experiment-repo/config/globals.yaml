@@ -1,0 +1,17 @@
+# Shared defaults for every experiment file under experiments/.
+#
+# expo apply and expo lint find this file by walking up from each experiment
+# file. Argo CD passes it to the expo-experiments chart before the experiment
+# file (see argocd/applicationset.yaml). A key set in an experiment file
+# replaces the same key here; maps such as config are replaced as a whole.
+globals:
+  mode: dynamic                 # Expo reconciles these; set mode: synced per file for Git-owned ones
+  namespace: production
+  workloadType: Deployment
+  replicas: 1
+  traffic: none
+  disableOnMerge: true          # Disable a dynamic experiment when its branch merges
+  config:
+    LOG_LEVEL: info
+  registry: ghcr.io/my-org/my-app   # chart only: image for synced entries
+  containerPort: 8080               # chart only

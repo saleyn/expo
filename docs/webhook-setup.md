@@ -185,7 +185,7 @@ git push origin feature/checkout-v2
 
 ```bash
 # 1. Create canary experiment
-expo create feature/payment-v2 --traffic split --percent 5
+expo create feature/payment-v2 --traffic split --percent 5 --host payments.example.com
 
 # 2. Test and monitor
 # ... run monitoring ...

@@ -435,4 +435,4 @@ kubectl delete -f config/crd/bases/expo.aleynikov.org_experiments.yaml
 
 - [CLI Reference](cli.md) - Using the expo command
 - [Webhook Setup](webhook-setup.md) - Git webhook configuration
-- [Architecture](../openspec/changes/add-experiment-controller-core/design.md) - Design decisions
+- [Architecture](https://github.com/saleyn/expo/blob/main/openspec/changes/archive/2026-12-21-add-experiment-controller-core/design.md) - Design decisions

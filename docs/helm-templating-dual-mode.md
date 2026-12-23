@@ -70,7 +70,7 @@ metadata:
   name: experiment-syn-{{ .name }}-canary
   annotations:
     nginx.ingress.kubernetes.io/canary: "true"
-    nginx.ingress.kubernetes.io/canary-weight: "{{ .trafficPercent | default 10 }}"
+    nginx.ingress.kubernetes.io/canary-weight: "{{ .trafficPercent | default 1 }}"
 spec:
   rules:
   - host: {{ .host }}
@@ -103,7 +103,7 @@ spec:
   replicas: {{ .replicas | default 1 }}
   traffic: {{ .traffic | default "none" }}
   {{- if eq .traffic "split" }}
-  trafficPercent: {{ .trafficPercent | default 10 }}
+  trafficPercent: {{ .trafficPercent | default 1 }}
   host: {{ .host }}
   {{- end }}
   {{- if .ttl }}

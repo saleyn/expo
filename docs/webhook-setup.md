@@ -334,5 +334,5 @@ kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager | 
 
 - [CLI Reference](cli.md) - Manual experiment management
 - [API Reference](api.md) - Experiment specification
-- [Examples](../examples/experiments/README.md) - Configuration examples
+- [Examples](https://github.com/saleyn/expo/blob/main/examples/experiments/README.md) - Configuration examples
 - [Troubleshooting](troubleshooting.md) - Common issues

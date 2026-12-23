@@ -21,8 +21,11 @@ spec:
   replicas: 2
   image: ghcr.io/mycompany/api:feature-db-optimization
 
-  # Shared pool mode
+  # Shared pool mode. baselineSelector is required: it names the production
+  # pods whose template the experiment copies and whose Services it joins.
   traffic: all
+  baselineSelector:
+    app: api
 
   ttl: "10d"
   config:

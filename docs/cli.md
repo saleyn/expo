@@ -7,7 +7,7 @@ The `expo` command-line tool provides an easy way to manage experiments without 
 Download a prebuilt binary from the latest release (no Go needed). Binaries are
 published for Linux and macOS (amd64 and arm64), and for Windows (amd64 and arm64,
 as `.exe` files). On Windows, see the PowerShell example in the
-[README](../README.md#install-the-exp-cli):
+[README](https://github.com/saleyn/expo#install-the-exp-cli):
 ```bash
 curl -fsSL -o expo https://github.com/saleyn/expo/releases/latest/download/expo-linux-amd64
 chmod +x expo
@@ -57,6 +57,9 @@ expo create feature/payment-retry -r 3
 # Canary experiment with 10% traffic split
 expo create feature/auth-upgrade --traffic split --percent 10 --host api.example.com
 
+# Experiment that joins the production pool of pods labelled app=checkout
+expo create feature/cache-v2 --traffic all --baseline app=checkout
+
 # Experiment with TTL and custom namespace
 expo create feature/db-opt --ttl 7d -n production
 
@@ -70,8 +73,9 @@ expo create feature/cache-service -w StatefulSet -r 2 --traffic all
 - `-w, --workload string` - Workload type: Deployment or StatefulSet (default: "Deployment")
 - `-r, --replicas int32` - Number of pod replicas (default: 1)
 - `--traffic string` - Traffic mode: none, split, or all (default: "none")
-- `--percent int32` - Traffic percentage for split mode (0-100, default: 10)
+- `--percent int32` - Traffic percentage for split mode (0-100, default: 1)
 - `--host string` - Hostname for canary ingress (required for split mode)
+- `--baseline key=value,...` - Labels of the production pods to copy the pod template from (required for all mode)
 - `--ttl string` - Time-to-live for auto-cleanup (e.g., "7d", "48h")
 - `--enabled` - Start experiment enabled (default: true)
 
@@ -81,7 +85,7 @@ expo create feature/cache-service -w StatefulSet -r 2 --traffic all
 |------|----------|-------------|
 | `none` | Safe testing | Zero user traffic, no production impact |
 | `split` | Canary rollout | Weighted routing via NGINX Ingress |
-| `all` | Load balancing | Experiment joins production pool |
+| `all` | Shared pool | Experiment pods join the production Service pool; with N production pods and M replicas the experiment gets about M/(N+M) of the traffic (requires `--baseline`) |
 
 **Branch to Experiment Name Conversion:**
 
@@ -208,7 +212,9 @@ expo set-traffic feature-x --mode all
 
 - `-n, --namespace string` - Kubernetes namespace (default: "default")
 - `--mode string` - Traffic mode: none, split, or all (default: "split")
-- `--percent int32` - Traffic percentage for split mode (0-100, default: 10)
+- `--percent int32` - Traffic percentage for split mode (0-100). Without it, an
+  experiment already in split mode keeps its weight, and one switching into split
+  mode starts at 1%
 
 ### Disable Experiment
 
@@ -298,7 +304,7 @@ expo create feature/db-opt -r 1 --traffic all
 expo get db-opt
 
 # 3. If stable, increase replicas
-kubectl patch experiment db-opt -p '{"spec":{"replicas":3}}'
+kubectl patch experiment db-opt --type merge -p '{"spec":{"replicas":3}}'
 
 # 4. After verification, merge
 ```
@@ -401,6 +407,6 @@ output: json          # Default to JSON output
 ## See Also
 
 - [API Reference](api.md) - CRD specification
-- [Examples](../examples/experiments/README.md) - YAML examples
+- [Examples](https://github.com/saleyn/expo/blob/main/examples/experiments/README.md) - YAML examples
 - [Best Practices](best-practices.md) - Design patterns
 - [Troubleshooting](troubleshooting.md) - Common issues

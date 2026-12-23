@@ -150,8 +150,16 @@ var _ = Describe("Traffic distribution through ingress-nginx", Ordered, func() {
 	BeforeAll(func() {
 		By("installing ingress-nginx")
 		kubectl("apply", "-f", ingressNginxManifest)
-		kubectl("wait", "-n", ingressNginxNS, "--for=condition=complete", "job", "--all", "--timeout=300s")
 		kubectl("rollout", "status", "-n", ingressNginxNS, "deployment/ingress-nginx-controller", "--timeout=300s")
+		// The admission jobs set ttlSecondsAfterFinished: 0, so they are deleted as
+		// soon as they finish and cannot be waited on by name. The patch job's result
+		// is the webhook's CA bundle, which the API server needs before it accepts
+		// Ingress changes (failurePolicy: Fail), so wait for that instead.
+		Eventually(func() string {
+			out, _ := utils.Run(exec.Command("kubectl", "get", "validatingwebhookconfiguration",
+				"ingress-nginx-admission", "-o", "jsonpath={.webhooks[0].clientConfig.caBundle}"))
+			return strings.TrimSpace(out)
+		}, 300*time.Second, 2*time.Second).ShouldNot(BeEmpty(), "ingress-nginx admission CA bundle")
 		// Expo's canary Ingress names no class, so nginx must be the default
 		// class when the experiments below create theirs. The test clusters run
 		// without Traefik, so no other class competes.

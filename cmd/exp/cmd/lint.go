@@ -509,6 +509,17 @@ func validateSpecValues(exp *experimentalv1.Experiment) []string {
 		}
 	}
 
+	// spec.match: only split mode turns it into canary Ingress rules.
+	if exp.Spec.Match != nil && exp.Spec.Traffic != experimentalv1.TrafficModeSplit {
+		traffic := exp.Spec.Traffic
+		if traffic == "" {
+			traffic = experimentalv1.TrafficModeNone
+		}
+		issues = append(issues, fmt.Sprintf(
+			"%sspec.match is ignored when spec.traffic is %q; only split mode uses it",
+			warningPrefix, traffic))
+	}
+
 	// spec.replicas: minimum 0 when set.
 	if exp.Spec.Replicas != nil && *exp.Spec.Replicas < 0 {
 		issues = append(issues, fmt.Sprintf("spec.replicas must be >= 0, got %d", *exp.Spec.Replicas))

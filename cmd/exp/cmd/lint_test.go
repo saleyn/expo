@@ -94,6 +94,25 @@ func TestValidateExperiment(t *testing.T) {
 			wantErr: `spec.trafficPercent is ignored when spec.traffic is "none"`,
 		},
 		{
+			name: "split with a header and cookie match passes",
+			mutate: func(e *experimentalv1.Experiment) {
+				e.Spec.Traffic = experimentalv1.TrafficModeSplit
+				e.Spec.Host = new("api.example.com")
+				e.Spec.Match = &experimentalv1.TrafficMatch{
+					Header: &experimentalv1.HeaderMatch{Name: "X-Experiment", Value: "checkout-v2"},
+					Cookie: new("exp-checkout"),
+				}
+			},
+			wantErr: "",
+		},
+		{
+			name: "match outside split mode is a warning",
+			mutate: func(e *experimentalv1.Experiment) {
+				e.Spec.Match = &experimentalv1.TrafficMatch{Cookie: new("exp-checkout")}
+			},
+			wantErr: warningPrefix + `spec.match is ignored when spec.traffic is "none"`,
+		},
+		{
 			name:    "all without baselineSelector",
 			mutate:  func(e *experimentalv1.Experiment) { e.Spec.Traffic = experimentalv1.TrafficModeAll },
 			wantErr: "spec.baselineSelector is required",

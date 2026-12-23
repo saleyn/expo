@@ -34,6 +34,21 @@ Features:
 - Live traffic percentage adjustment
 - One canary per hostname (conflict detection)
 
+### [pinned-canary-experiment.yaml](pinned-canary-experiment.yaml)
+**Canary with requests pinned to the experiment**
+
+Best for:
+- QA testers who must always reach the experiment
+- Pinning one user or session during a gradual rollout
+
+Features:
+- `traffic: split` with `spec.match`
+- A header rule (`X-Experiment: checkout-v2`) and a cookie rule
+  (`exp-checkout=always`) send matching requests to the experiment regardless of
+  `trafficPercent`
+- Rules apply only at the edge Ingress for `spec.host`; the client, gateway or
+  application must set the header or cookie
+
 ### [shared-pool-experiment.yaml](shared-pool-experiment.yaml)
 **New code integrated with production pool**
 

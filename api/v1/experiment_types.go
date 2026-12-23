@@ -137,6 +137,44 @@ type ExperimentSpec struct {
 	// DisableOnMerge controls whether experiment auto-disables when branch is merged
 	// +optional
 	DisableOnMerge *bool `json:"disableOnMerge,omitempty"`
+
+	// Match routes requests to the experiment in split mode before the
+	// trafficPercent weight applies. Requests that match neither rule still
+	// follow trafficPercent. The rules are checked only at the edge Ingress.
+	// +optional
+	Match *TrafficMatch `json:"match,omitempty"`
+}
+
+// TrafficMatch holds the request properties that pin traffic to a split
+// experiment. ingress-nginx checks the header rule first, then the cookie
+// rule, then the weight.
+type TrafficMatch struct {
+	// Header routes requests whose header has exactly Value to the experiment
+	// +optional
+	Header *HeaderMatch `json:"header,omitempty"`
+
+	// Cookie routes requests that carry this cookie with the value "always"
+	// to the experiment. The cookie must be set by the client, the gateway,
+	// or the application.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_.-]+$`
+	// +kubebuilder:validation:MaxLength=64
+	Cookie *string `json:"cookie,omitempty"`
+}
+
+// HeaderMatch names a request header and the exact value that selects the
+// experiment. The value is required: ingress-nginx treats a header without a
+// value as "always" or "never", not as "any value".
+type HeaderMatch struct {
+	// Name is the HTTP header name, such as X-Experiment
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9-]+$`
+	// +kubebuilder:validation:MaxLength=128
+	Name string `json:"name"`
+
+	// Value is the exact header value that routes to the experiment
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	Value string `json:"value"`
 }
 
 // ExperimentStatus defines the observed state of Experiment

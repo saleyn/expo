@@ -41,6 +41,17 @@ routing and automatic cleanup.
   mode. When unset, split mode uses 1%, so an experiment that names no weight
   exposes as few users as possible. Other modes ignore it, and `expo lint` warns
   when it is set outside split mode
+- **match** (object, split mode only): Routes requests to the experiment before
+  the `trafficPercent` weight applies. Requests that match neither rule still
+  follow the weight. The two combine; they do not add up as one percentage. See
+  [how the rules combine](#mode-split-manual-canary)
+  - **header** (object): `name` and `value` (both required). A request whose
+    header `name` equals `value` goes to the experiment. The value must be
+    non-empty; ingress-nginx treats a header without a value as "always" or
+    "never", so Expo does not allow that form. One header rule per experiment.
+  - **cookie** (string): A cookie name. A request that carries the cookie with
+    the value `always` goes to the experiment. Expo does not set the cookie: the
+    client, the gateway or the application must set it.
 
 #### Cluster & Environment
 - **baselineSelector** (map): Label selector to identify production pods. The
@@ -312,6 +323,70 @@ clusters.
 - Only one experiment can use `split` per hostname
 - `trafficPercent` sets the weight (range 0-100); when unset, the weight is 1%
 - Adjust live by patching `trafficPercent`
+- **Match rules for pinning.** Set `spec.match` to send requests that carry a
+  given header value, or a given cookie, to the experiment regardless of the
+  weight. Example:
+
+  ```yaml
+  spec:
+    traffic: split
+    trafficPercent: 5
+    host: api.example.com
+    match:
+      header:
+        name: X-Experiment
+        value: checkout-v2
+      cookie: exp-checkout
+  ```
+
+  Header rules are checked first, then the cookie, then the weight. A test
+  client can send `X-Experiment: checkout-v2`, or the cookie `exp-checkout=always`,
+  to reach the experiment every time. Matching uses only what the edge Ingress
+  sees, so the rules apply to requests that enter through `host` and nowhere
+  else. IP-address and query-parameter routing are not supported.
+- **How match and trafficPercent combine.** The match rules are checked first.
+  A request that matches a rule always goes to the experiment. `trafficPercent`
+  is then applied only to the requests that matched no rule. So the experiment's
+  overall share is:
+
+  `share = matched + trafficPercent × (1 − matched)`
+
+  where `matched` is the fraction of requests that match a rule. Example: if 0.5%
+  of requests are QA testers who send the header, and `trafficPercent` is 5, the
+  experiment gets 0.5% + 5% × 99.5% ≈ 5.5% of requests. The weight is not
+  reduced by the pinned requests, and the pinned requests are not counted
+  against the weight. Setting `trafficPercent: 0` gives a pinned-only experiment:
+  only requests that match a rule reach it.
+- **Limitation: no percentage inside a match.** `trafficPercent` never applies
+  to matched requests. A request that matches a rule always reaches the
+  experiment, so `match` plus `trafficPercent: 5` means "all matched requests,
+  plus 5% of the rest". It cannot mean "5% of the matched requests". The
+  ingress-nginx canary annotations allow one weight and one set of match rules,
+  and the weight is checked only after the rules. Use `trafficPercent: 0` with
+  `match` when you need the pinned-only form.
+- **Options for a percentage of matched requests (not implemented):**
+  1. Move split mode to the Gateway API. A rule that matches the header lists
+     two weighted backends, for example the experiment at 5 and production at 95,
+     and the default rule carries the plain weight for everyone else. This needs
+     a Gateway API implementation in the cluster, such as Envoy Gateway, NGINX
+     Gateway Fabric, Istio or Traefik, and a different setup for the e2e tests.
+  2. Keep the current mode and add a separate option, for example `matchPercent`,
+     that is implemented only on the Gateway API path. Users pick the behavior
+     per experiment, and the ingress-nginx behavior stays as documented above.
+  3. Do not add it, and document the current semantics only.
+
+  Deterministic per-user routing is a separate question. Neither ingress-nginx
+  nor Gateway API weights are sticky: each request is chosen independently. A
+  user-stable split needs a consistent hash on a stable key, such as a user or
+  session header, which Envoy-based gateways support and ingress-nginx does not.
+- **The split happens at the edge only.** The canary Ingress weights requests
+  that enter through `host`. Calls the experiment makes to other services, and
+  calls other services make to the experiment, are not weighted: they go to
+  production unless the other side is also serving the experiment. A contract
+  change (for example, a new response schema) therefore reaches a downstream
+  caller only for the share of requests that happened to hit the experiment at
+  the edge. Test such changes with the downstream service in the same experiment
+  or with `traffic: all`.
 - Use for: Gradual traffic exposure, manual monitoring before full rollout
 
 ```bash

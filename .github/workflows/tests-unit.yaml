@@ -1,8 +1,34 @@
-name: Tests
+name: Unit Tests
 
 on:
   push:
+    paths:
+      - 'api/**'
+      - 'internal/**'
+      - 'cmd/**'
+      - 'config/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Dockerfile'
+      - 'Makefile'
+      - 'test/**'
+      - 'VERSION'
+      - '.github/workflows/tests-unit.yaml'
   pull_request:
+    branches:
+      - main
+    paths:
+      - 'api/**'
+      - 'internal/**'
+      - 'cmd/**'
+      - 'config/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Dockerfile'
+      - 'Makefile'
+      - 'test/**'
+      - 'VERSION'
+      - '.github/workflows/tests-unit.yaml'
 
 permissions: {}
 

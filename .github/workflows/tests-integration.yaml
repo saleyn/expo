@@ -1,4 +1,4 @@
-name: CI - k3d Integration Tests
+name: Integration Tests
 
 on:
   push:
@@ -15,7 +15,7 @@ on:
       - 'Makefile'
       - 'test/**'
       - 'VERSION'
-      - '.github/workflows/ci-k3d-tests.yaml'
+      - '.github/workflows/tests-integration.yaml'
   pull_request:
     branches:
       - main
@@ -29,7 +29,7 @@ on:
       - 'Dockerfile'
       - 'Makefile'
       - 'test/**'
-      - '.github/workflows/ci-k3d-tests.yaml'
+      - '.github/workflows/tests-integration.yaml'
 
 jobs:
   unit-tests:

@@ -115,6 +115,12 @@ expo list -n production
 # Show expiration times in UTC
 expo list --utc
 
+# Oldest-expiring first, then by name
+expo list --sort expires,name
+
+# Phase in reverse order, then by TTL
+expo list -s phase:desc,ttl
+
 # Output as JSON
 expo list -o json
 ```
@@ -138,6 +144,20 @@ show `-`.
 - `-n, --namespace string` - Kubernetes namespace (default: "default")
 - `-o, --output string` - Output format: table or json (default: "table")
 - `--utc` - Show expiration times in UTC instead of local time
+- `-s, --sort string` - Sort by comma-separated columns, each optionally `:asc` or `:desc` (see below)
+
+**Sorting:** columns are `name`, `phase`, `enabled`, `traffic`, `pods`, `ttl`,
+`expires` and `age`, matching the table headers (case-insensitive). Columns are
+compared in the order given, and name, ascending, breaks any remaining tie.
+Without `--sort`, rows are sorted by name.
+
+- `:asc` is the default; `:desc` reverses that column only.
+- `pods` compares ready pods, then total pods, as numbers.
+- `age` ascending shows the youngest first; `ttl` ascending shortest first;
+  `expires` ascending soonest first.
+- An experiment with no value for the column (for example no TTL) sorts last,
+  whatever the direction.
+- `--sort` applies to `-o json` output too.
 
 ### Get Experiment
 

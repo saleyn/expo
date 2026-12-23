@@ -20,8 +20,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"slices"
-	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -36,6 +34,7 @@ type ListOptions struct {
 	Namespace string
 	Output    string
 	UTC       bool
+	Sort      string
 }
 
 // NewListCmd creates the list command
@@ -57,6 +56,7 @@ Example:
   expo list
   expo list -n production
   expo list --utc
+  expo list --sort name,phase:desc
   expo list -o json`,
 		Aliases: []string{"ls"},
 		Args:    cobra.NoArgs,
@@ -72,6 +72,8 @@ Example:
 	cmd.Flags().StringVarP(&opts.Namespace, "namespace", "n", opts.Namespace, "Kubernetes namespace")
 	cmd.Flags().StringVarP(&opts.Output, "output", "o", opts.Output, "Output format (table or json)")
 	cmd.Flags().BoolVar(&opts.UTC, "utc", false, "Show expiration times in UTC instead of local time")
+	cmd.Flags().StringVarP(&opts.Sort, "sort", "s", "",
+		"Sort by comma-separated columns, each optionally :asc or :desc (for example name,phase:desc)")
 
 	return cmd
 }
@@ -85,8 +87,13 @@ func runList(ctx context.Context, c client.Client, opts *ListOptions, out io.Wri
 	if err := c.List(ctx, list, client.InNamespace(opts.Namespace)); err != nil {
 		return fmt.Errorf("failed to list experiments in %s: %w", opts.Namespace, err)
 	}
+	keys, err := parseSortSpec(opts.Sort)
+	if err != nil {
+		return err
+	}
 	items := list.Items
-	sortByName(items)
+	now := time.Now()
+	sortItems(items, keys, now)
 
 	if opts.Output == outputJSON {
 		return writeJSON(out, items)
@@ -95,7 +102,7 @@ func runList(ctx context.Context, c client.Client, opts *ListOptions, out io.Wri
 	if opts.UTC {
 		loc = time.UTC
 	}
-	return writeListTable(out, items, time.Now(), loc)
+	return writeListTable(out, items, now, loc)
 }
 
 // expiryLayout shows the zone abbreviation, so local times and UTC are told apart.
@@ -123,14 +130,11 @@ func writeListTable(out io.Writer, items []experimentalv1.Experiment, now time.T
 // formatExpiry returns the time the experiment's TTL ends, in loc, or "-" when it has no TTL
 // or the TTL does not parse. The calculation matches the controller's: creation time plus TTL.
 func formatExpiry(exp *experimentalv1.Experiment, loc *time.Location) string {
-	if exp.Spec.TTL == nil {
+	expires, ok := expiresAt(exp)
+	if !ok {
 		return "-"
 	}
-	ttl, err := experimentalv1.ParseTTL(*exp.Spec.TTL)
-	if err != nil {
-		return "-"
-	}
-	return exp.CreationTimestamp.Time.Add(ttl).In(loc).Format(expiryLayout)
+	return expires.In(loc).Format(expiryLayout)
 }
 
 func trafficDescription(exp *experimentalv1.Experiment) string {
@@ -138,12 +142,6 @@ func trafficDescription(exp *experimentalv1.Experiment) string {
 		return fmt.Sprintf("split(%d%%)", *exp.Spec.TrafficPercent)
 	}
 	return orDash(string(exp.Spec.Traffic))
-}
-
-func sortByName(items []experimentalv1.Experiment) {
-	slices.SortFunc(items, func(a, b experimentalv1.Experiment) int {
-		return strings.Compare(a.Name, b.Name)
-	})
 }
 
 func orDash(s string) string {

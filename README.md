@@ -1,5 +1,5 @@
 ![Expo - Kubernetes Experiment
-Controller](assets/expo-banner.jpg)
+Controller](docs/assets/expo-banner.jpg)
 
 [![lint](https://img.shields.io/github/actions/workflow/status/saleyn/expo/lint.yaml?branch=main&label=lint)](https://github.com/saleyn/expo/actions/workflows/lint.yaml)
 [![unit tests](https://img.shields.io/github/actions/workflow/status/saleyn/expo/tests-unit.yaml?branch=main&label=unit%20tests)](https://github.com/saleyn/expo/actions/workflows/tests-unit.yaml)
@@ -51,7 +51,7 @@ Expo does not ship a Helm chart; the templates are part of your own chart.
 - **Observability** - Real-time status, pod readiness, and the share of
   traffic each experiment serves
 
-![Expo - Diagram](assets/expo-diagram.jpg)
+![Expo - Diagram](docs/assets/expo-diagram.jpg)
 
 ## Quick Start
 

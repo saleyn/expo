@@ -1,5 +1,7 @@
 # Expo
 
+![Expo - Kubernetes Experiment Controller](assets/expo-banner.jpg)
+
 **Expo** is a Kubernetes controller that lets teams safely test risky feature
 branches in production. It runs the branch as an `Experiment` resource next to
 the production workload, and routes traffic to it at a level you choose. The

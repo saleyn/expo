@@ -67,6 +67,14 @@ type ExperimentReconciler struct {
 	applied appliedTracker
 }
 
+// imageForBranch returns the image of an experiment that sets no spec.image:
+// the project image tagged with the branch. A Git branch can contain "/", which
+// is not valid in an image tag, so each "/" becomes "-", the same rule the Helm
+// chart uses.
+func imageForBranch(branch string) string {
+	return "ghcr.io/saleyn/experiment-k8s-controller:" + strings.ReplaceAll(branch, "/", "-")
+}
+
 // reader returns the client for reads of objects the cache does not hold, such as
 // the cluster-info ConfigMap. It uses APIReader when set and otherwise Client.
 func (r *ExperimentReconciler) reader() client.Reader {
@@ -701,7 +709,7 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 
 	image := exp.Spec.Image
 	if image == nil {
-		defaultImage := fmt.Sprintf("ghcr.io/saleyn/experiment-k8s-controller:%s", exp.Spec.Branch)
+		defaultImage := imageForBranch(exp.Spec.Branch)
 		image = &defaultImage
 	}
 
@@ -803,7 +811,7 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 
 	image := exp.Spec.Image
 	if image == nil {
-		defaultImage := fmt.Sprintf("ghcr.io/saleyn/experiment-k8s-controller:%s", exp.Spec.Branch)
+		defaultImage := imageForBranch(exp.Spec.Branch)
 		image = &defaultImage
 	}
 

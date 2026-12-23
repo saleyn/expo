@@ -1,0 +1,14 @@
+# The values file has the same shape as the file that expo apply and expo lint
+# read: optional globals, then either an experiments list or a single experiment
+# at the top level.
+#
+# globals.mode chooses the default for every entry: synced (rendered for a GitOps
+# tool) or dynamic (an Experiment resource). When unset, the default is dynamic,
+# as in expo apply. An entry's own mode overrides it.
+globals:
+  registry: ""          # image prefix for synced entries without an explicit image
+  namespace: ""         # namespace for entries that do not set one
+  defaultReplicas: 1
+  containerPort: 8080
+
+experiments: []

@@ -1,0 +1,139 @@
+---
+# Source: expo-experiments/templates/synced.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: experiment-syn-checkout-v2-synced-svc
+  namespace: default
+  labels:
+    app.kubernetes.io/managed-by: gitops
+    experiment: "true"
+    experiment-name: experiment-syn-checkout-v2-synced
+spec:
+  selector:
+    experiment-name: experiment-syn-checkout-v2-synced
+  ports:
+  - port: 80
+    targetPort: 8080
+---
+# Source: expo-experiments/templates/synced.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: experiment-syn-auth-upgrade-svc
+  namespace: default
+  labels:
+    app.kubernetes.io/managed-by: gitops
+    experiment: "true"
+    experiment-name: experiment-syn-auth-upgrade
+spec:
+  selector:
+    experiment-name: experiment-syn-auth-upgrade
+  ports:
+  - port: 80
+    targetPort: 8080
+---
+# Source: expo-experiments/templates/synced.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: experiment-syn-checkout-v2-synced
+  namespace: default
+  labels:
+    app.kubernetes.io/managed-by: gitops
+    experiment: "true"
+    experiment-name: experiment-syn-checkout-v2-synced
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      experiment-name: experiment-syn-checkout-v2-synced
+  template:
+    metadata:
+      labels:
+        experiment: "true"
+        experiment-name: experiment-syn-checkout-v2-synced
+    spec:
+      containers:
+      - name: experiment
+        image: ghcr.io/saleyn/experiment-k8s-controller:feature-checkout-v2
+        ports:
+        - containerPort: 8080
+        env:
+        - name: LOG_LEVEL
+          value: "info"
+---
+# Source: expo-experiments/templates/synced.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: experiment-syn-auth-upgrade
+  namespace: default
+  labels:
+    app.kubernetes.io/managed-by: gitops
+    experiment: "true"
+    experiment-name: experiment-syn-auth-upgrade
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      experiment-name: experiment-syn-auth-upgrade
+  template:
+    metadata:
+      labels:
+        experiment: "true"
+        experiment-name: experiment-syn-auth-upgrade
+    spec:
+      containers:
+      - name: experiment
+        image: ghcr.io/saleyn/experiment-k8s-controller:feature-auth-upgrade
+        ports:
+        - containerPort: 8080
+        env:
+        - name: LOG_LEVEL
+          value: "info"
+---
+# Source: expo-experiments/templates/synced.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: experiment-syn-checkout-v2-synced-canary
+  namespace: default
+  labels:
+    app.kubernetes.io/managed-by: gitops
+    experiment: "true"
+    experiment-name: experiment-syn-checkout-v2-synced
+  annotations:
+    nginx.ingress.kubernetes.io/canary: "true"
+    nginx.ingress.kubernetes.io/canary-weight: "10"
+spec:
+  rules:
+  - host: "api.staging.example.com"
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: experiment-syn-checkout-v2-synced-svc
+            port:
+              number: 80
+---
+# Source: expo-experiments/templates/dynamic.yaml
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-payment-retry-dynamic
+  namespace: default
+spec:
+  branch: feature/payment-retry
+  config:
+    FEATURE_FLAG: "true"
+    LOG_LEVEL: debug
+  enabled: true
+  host: api-dynamic.staging.example.com
+  replicas: 2
+  traffic: split
+  trafficPercent: 10
+  ttl: 7d
+  workloadType: Deployment

@@ -326,3 +326,46 @@ endef
 define gomodver
 $(shell go list -m -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' $(1) 2>/dev/null)
 endef
+
+HELM ?= helm
+CHART_DIR ?= charts/expo-experiments
+CHART_INPUTS ?= examples/experiments/dual-mode-example.yaml examples/experiments/dual-mode-warnings.yaml examples/apply/*.yaml
+CHART_GLOBALS ?= examples/config/globals.yaml
+
+.PHONY: chart-check
+chart-check: build-cli ## Lint the Helm chart, render it for every example file, and lint those files with expo.
+	$(HELM) lint $(CHART_DIR) --strict
+	@for f in $(CHART_INPUTS); do \
+		$(HELM) template check $(CHART_DIR) -f $(CHART_GLOBALS) -f $$f > /dev/null || { echo "helm template failed: $$f"; exit 1; }; \
+	done
+	@for f in examples/experiments/dual-mode-example.yaml examples/experiments/dual-mode-warnings.yaml; do \
+		./_build/expo lint $$f > /dev/null || { echo "expo lint failed: $$f"; exit 1; }; \
+	done
+
+CHART_GOLDEN_DIR ?= charts/expo-experiments/testdata
+CHART_RENDER_DIR ?= _build/chart
+
+.PHONY: chart-golden
+chart-golden: ## Fail if the chart output for an example differs from its saved golden file.
+	@mkdir -p $(CHART_RENDER_DIR)
+	@for f in $(CHART_INPUTS); do \
+		b=$$(basename $$f .yaml); \
+		$(HELM) template check $(CHART_DIR) -f $(CHART_GLOBALS) -f $$f > "$(CHART_RENDER_DIR)/$$b.yaml" || { echo "helm template failed: $$f"; exit 1; }; \
+		diff -u "$(CHART_GOLDEN_DIR)/$$b.yaml" "$(CHART_RENDER_DIR)/$$b.yaml" || { echo "golden mismatch: $$b (run make chart-golden-update if the change is intended)"; exit 1; }; \
+	done
+
+.PHONY: chart-golden-update
+chart-golden-update: ## Regenerate the golden files from the current chart output.
+	@mkdir -p $(CHART_GOLDEN_DIR)
+	@for f in $(CHART_INPUTS); do \
+		b=$$(basename $$f .yaml); \
+		$(HELM) template check $(CHART_DIR) -f $(CHART_GLOBALS) -f $$f > "$(CHART_GOLDEN_DIR)/$$b.yaml" || { echo "helm template failed: $$f"; exit 1; }; \
+	done
+
+.PHONY: chart-schema
+chart-schema: ## Validate the rendered objects against Kubernetes schemas (needs kubeconform).
+	@mkdir -p $(CHART_RENDER_DIR)
+	@for f in $(CHART_INPUTS); do \
+		$(HELM) template check $(CHART_DIR) -f $(CHART_GLOBALS) -f $$f > "$(CHART_RENDER_DIR)/schema.yaml" && \
+		kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.30.0 "$(CHART_RENDER_DIR)/schema.yaml" || { echo "schema check failed: $$f"; exit 1; }; \
+	done

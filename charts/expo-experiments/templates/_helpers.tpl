@@ -1,0 +1,54 @@
+{{/*
+expo.shortName returns the short name of an entry. It is the name key, or the
+branch-derived name the CLI uses: feature/ is dropped and / becomes -. The chart
+adds experiment-syn- or experiment-dyn- from the mode, so a prefixed name is an
+error, as it is in expo lint and expo apply.
+*/}}
+{{- define "expo.shortName" -}}
+{{- $name := .name | default (regexReplaceAll "/" (trimPrefix "feature/" (.branch | default "")) "-") -}}
+{{- if not $name -}}
+{{- fail "every experiment needs a name or a branch" -}}
+{{- end -}}
+{{- if or (hasPrefix "experiment-dyn-" $name) (hasPrefix "experiment-syn-" $name) -}}
+{{- fail (printf "name %q must not include the experiment-dyn- or experiment-syn- prefix; the chart adds it from mode" $name) -}}
+{{- end -}}
+{{- $name -}}
+{{- end -}}
+
+{{/*
+expo.mode returns the mode of an entry: its own mode, else globals.mode, else
+dynamic, the same default as expo apply. Anything but synced or dynamic is an error.
+*/}}
+{{- define "expo.mode" -}}
+{{- $mode := .entry.mode | default .globals.mode | default "dynamic" -}}
+{{- if not (or (eq $mode "synced") (eq $mode "dynamic")) -}}
+{{- fail (printf "mode must be synced or dynamic, got %q" $mode) -}}
+{{- end -}}
+{{- $mode -}}
+{{- end -}}
+
+{{/*
+expo.enabled returns "true" or "false". enabled defaults to true.
+*/}}
+{{- define "expo.enabled" -}}
+{{- if hasKey . "enabled" -}}
+{{- ternary "true" "false" (eq (toString .enabled) "true") -}}
+{{- else -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+expo.image returns the container image: the entry's image, or the registry
+with the branch as the tag, as the docs describe.
+*/}}
+{{- define "expo.image" -}}
+{{- if .entry.image -}}
+{{- .entry.image -}}
+{{- else -}}
+{{- if not .globals.registry -}}
+{{- fail (printf "experiment %q needs an image or globals.registry" .name) -}}
+{{- end -}}
+{{- printf "%s:%s" .globals.registry (regexReplaceAll "/" .entry.branch "-") -}}
+{{- end -}}
+{{- end -}}

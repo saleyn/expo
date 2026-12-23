@@ -1,0 +1,30 @@
+---
+# Source: expo-experiments/templates/dynamic.yaml
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-checkout-debug
+  namespace: default
+spec:
+  branch: feature/checkout-debug
+  config:
+    LOG_LEVEL: debug
+  enabled: true
+  replicas: 2
+  traffic: none
+  workloadType: Deployment
+---
+# Source: expo-experiments/templates/dynamic.yaml
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-checkout-quiet
+  namespace: default
+spec:
+  branch: feature/checkout-quiet
+  config:
+    LOG_LEVEL: warn
+  enabled: true
+  replicas: 3
+  traffic: none
+  workloadType: Deployment

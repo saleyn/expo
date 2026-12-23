@@ -19,8 +19,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -61,6 +63,10 @@ type ExperimentReconciler struct {
 	// APIReader reads baseline pods straight from the API server, so the
 	// controller keeps no cluster-wide Pod cache. Falls back to Client when nil.
 	APIReader client.Reader
+
+	// applied records the last apply of each owned object, so unchanged objects
+	// are not applied again on every pass.
+	applied appliedTracker
 }
 
 // reader returns the client for reads of objects the cache does not hold, such as
@@ -103,6 +109,7 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err := r.Get(ctx, req.NamespacedName, exp); err != nil {
 		if apierrors.IsNotFound(err) {
 			log.V(1).Info("Experiment deleted", "experiment", req.NamespacedName)
+			r.applied.forget(req.NamespacedName)
 			return ctrl.Result{}, nil
 		}
 		log.Error(err, "Failed to get Experiment", "experiment", req.NamespacedName)
@@ -425,36 +432,39 @@ func shouldDisableDueToTTL(exp *experimentalv1.Experiment) bool {
 	return time.Now().After(expirationTime)
 }
 
-// parseDuration parses a duration string (e.g., "7d", "48h")
+// parseDuration parses a TTL such as "7d", "48h", "30m" or "60s". A number
+// (decimals allowed) followed by d, h, m or s is multiplied out here; anything
+// else, such as "1h30m" or "500ms", goes to time.ParseDuration. It matches what
+// the CLI's lint accepts.
 func parseDuration(s string) (time.Duration, error) {
-	// Handle common formats: 7d, 48h, 30m, 60s
-	if len(s) == 0 {
+	if s == "" {
 		return 0, fmt.Errorf("empty duration string")
 	}
 
-	var multiplier time.Duration
-	unit := s[len(s)-1:]
-
-	switch unit {
-	case "d":
-		multiplier = 24 * time.Hour
-	case "h":
-		multiplier = time.Hour
-	case "m":
-		multiplier = time.Minute
-	case "s":
-		multiplier = time.Second
+	var unit time.Duration
+	switch s[len(s)-1] {
+	case 'd':
+		unit = 24 * time.Hour
+	case 'h':
+		unit = time.Hour
+	case 'm':
+		unit = time.Minute
+	case 's':
+		unit = time.Second
 	default:
 		return time.ParseDuration(s)
 	}
 
-	numStr := s[:len(s)-1]
-	num, err := time.ParseDuration(numStr + "s")
+	n, err := strconv.ParseFloat(s[:len(s)-1], 64)
 	if err != nil {
-		return 0, err
+		// Compound forms such as "1h30m" end in a unit but are not one number.
+		return time.ParseDuration(s)
 	}
-
-	return num * multiplier / time.Second, nil
+	total := n * float64(unit)
+	if math.IsNaN(total) || math.Abs(total) > math.MaxInt64 {
+		return 0, fmt.Errorf("duration %q is out of range", s)
+	}
+	return time.Duration(total), nil
 }
 
 // getClusterName returns the name of the current cluster
@@ -514,7 +524,41 @@ func (r *ExperimentReconciler) applyOwned(ctx context.Context, exp *experimental
 	// Neither belongs in the applied configuration.
 	unstructured.RemoveNestedField(u.Object, "status")
 	unstructured.RemoveNestedField(u.Object, "metadata", "creationTimestamp")
-	return r.Apply(ctx, client.ApplyConfigurationFromUnstructured(u), client.FieldOwner(fieldOwner), client.ForceOwnership)
+
+	key := appliedKey(client.ObjectKeyFromObject(exp), gvks[0], obj.GetName())
+	hash, err := hashApplied(u.Object)
+	if err != nil {
+		return fmt.Errorf("failed to hash object for apply: %w", err)
+	}
+	if r.unchangedSinceApply(ctx, key, hash, obj) {
+		return nil
+	}
+
+	if err := r.Apply(ctx, client.ApplyConfigurationFromUnstructured(u), client.FieldOwner(fieldOwner), client.ForceOwnership); err != nil {
+		return err
+	}
+	// The apply decodes the server's response into u, so u now holds the
+	// object's resourceVersion after the apply.
+	r.applied.set(key, appliedState{hash: hash, resourceVersion: u.GetResourceVersion()})
+	return nil
+}
+
+// unchangedSinceApply reports whether obj's desired state matches the last
+// apply and nothing has written the object since. The read comes from the
+// cache, so a skipped apply costs no API call.
+func (r *ExperimentReconciler) unchangedSinceApply(ctx context.Context, key, hash string, obj client.Object) bool {
+	state, ok := r.applied.get(key)
+	if !ok || state.hash != hash {
+		return false
+	}
+	current, ok := obj.DeepCopyObject().(client.Object)
+	if !ok {
+		return false
+	}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(obj), current); err != nil {
+		return false
+	}
+	return current.GetResourceVersion() == state.resourceVersion
 }
 
 // setCondition updates or adds a condition to the status. LastTransitionTime
@@ -631,8 +675,10 @@ func (r *ExperimentReconciler) reconcileWorkload(ctx context.Context, exp *exper
 	}
 }
 
-// listBaselinePods returns the pods in the experiment's namespace that match
-// its baselineSelector. It returns nil when no selector is set.
+// listBaselinePods returns a baseline pod from the experiment's namespace that
+// matches its baselineSelector. It returns nil when no selector is set.
+// The reconcile needs only one pod (to validate the selector and to copy its
+// template), so the list is limited to one item instead of the whole baseline.
 func (r *ExperimentReconciler) listBaselinePods(ctx context.Context, exp *experimentalv1.Experiment) ([]corev1.Pod, error) {
 	if len(exp.Spec.BaselineSelector) == 0 {
 		return nil, nil
@@ -643,7 +689,7 @@ func (r *ExperimentReconciler) listBaselinePods(ctx context.Context, exp *experi
 		reader = r.Client
 	}
 	podList := &corev1.PodList{}
-	if err := reader.List(ctx, podList, client.InNamespace(exp.Namespace), client.MatchingLabels(exp.Spec.BaselineSelector)); err != nil {
+	if err := reader.List(ctx, podList, client.InNamespace(exp.Namespace), client.MatchingLabels(exp.Spec.BaselineSelector), client.Limit(1)); err != nil {
 		return nil, fmt.Errorf("failed to query baseline pods: %w", err)
 	}
 	return podList.Items, nil
@@ -882,6 +928,7 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 // cleanupResources removes all resources associated with the experiment
 func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experimentalv1.Experiment) error {
 	log := logf.FromContext(ctx)
+	r.applied.forget(client.ObjectKeyFromObject(exp))
 
 	// Delete Deployment if workloadType is Deployment
 	if exp.Spec.WorkloadType == experimentalv1.WorkloadTypeDeployment {
@@ -1117,7 +1164,7 @@ func (r *ExperimentReconciler) validateBaselineSelector(ctx context.Context, exp
 		return nil, fmt.Errorf("no pods found matching baseline selector: %v", exp.Spec.BaselineSelector)
 	}
 
-	log.V(1).Info("Baseline selector validation passed", "experiment", exp.Name, "podCount", len(pods))
+	log.V(1).Info("Baseline selector validation passed", "experiment", exp.Name, "pod", pods[0].Name)
 	return pods, nil
 }
 

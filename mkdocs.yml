@@ -54,6 +54,7 @@ nav:
     - CLI reference: cli.md
   - Reference:
     - API: api.md
+    - Experiment file: experiment-file.md
     - Helm values schema: helm-values-schema.md
     - Configuration overrides: config-overrides.md
   - Examples: examples.md

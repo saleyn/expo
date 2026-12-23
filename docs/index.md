@@ -39,10 +39,11 @@ isolation:
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: checkout-v2
+  name: experiment-dyn-checkout-v2
   namespace: production
 spec:
   branch: feature/checkout-v2
+  workloadType: Deployment
   traffic: none
   ttl: 7d
 ```
@@ -58,6 +59,22 @@ phase, traffic and expiry:
 ```bash
 expo create feature/checkout-v2 --ttl 7d
 expo list
+```
+
+To keep an experiment in a file, write the short format and apply it. Expo fills
+in the `apiVersion`, `kind` and name:
+
+```yaml
+# experiment.yaml
+branch: feature/checkout-v2
+traffic: split
+trafficPercent: 5
+host: api.example.com
+ttl: 7d
+```
+
+```bash
+expo apply -f experiment.yaml
 ```
 
 ## Where to go next

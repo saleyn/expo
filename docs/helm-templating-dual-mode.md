@@ -2,6 +2,37 @@
 
 This guide shows how to structure Helm templates to support both synced and dynamic experiment modes.
 
+## The Ready-Made Chart
+
+The repository ships this design as a chart in `charts/expo-experiments/`. It
+reads the same file that `expo apply` and `expo lint` read, so one file works
+with all three:
+
+```bash
+# Render the manifests a GitOps tool applies (synced entries) and the
+# Experiment resources (dynamic entries).
+helm template expo charts/expo-experiments -f examples/experiments/dual-mode-example.yaml
+
+# Or apply the single-experiment form the same way
+helm template expo charts/expo-experiments -f examples/apply/canary.yaml
+```
+
+Synced entries render as `experiment-syn-<name>` Deployments, Services and,
+for split traffic, a canary Ingress. Dynamic entries render as
+`experiment-dyn-<name>` Experiment resources. The chart checks the same rules as
+`expo lint`: a name must not carry a prefix, split needs a host, all needs a
+`baselineSelector`, and mode must be `synced` or `dynamic`. `make chart-check`
+lints the chart, renders every example, and lints the dual-mode examples with
+`expo`.
+`make chart-golden` compares the rendered output of each example with the saved
+file in `charts/expo-experiments/testdata/`. `make chart-golden-update` regenerates
+those files after an intended change. `make chart-schema` validates the rendered
+objects against Kubernetes 1.30 schemas with kubeconform. Experiment resources
+have no built-in schema, so kubeconform skips them.
+
+The sketches below explain the template design. The chart is the working
+version.
+
 ## Template Structure
 
 Teams should fork their experiment template based on the `mode` field:
@@ -191,23 +222,24 @@ Validate both rendering paths:
 
 ```bash
 # Test synced mode rendering
-helm template my-app . --values experiments/globals.yaml --values experiments/checkout-v2.yaml | \
+helm template my-app . --values config/globals.yaml --values experiments/checkout-v2.yaml | \
   grep -A 5 "kind: Deployment" | head -20
 
 # Test dynamic mode rendering
-helm template my-app . --values experiments/globals.yaml --values experiments/payment-dynamic.yaml | \
+helm template my-app . --values config/globals.yaml --values experiments/payment-dynamic.yaml | \
   grep -A 5 "kind: Experiment" | head -20
 
 # Validate the full output is valid YAML
-helm template my-app . --values experiments/globals.yaml --values experiments/*.yaml | \
+helm template my-app . --values config/globals.yaml --values experiments/*.yaml | \
   kubectl apply --dry-run=client -f -
 ```
 
 ## Complete Example: experiments/ Directory
 
 ```
+config/
+└── globals.yaml                 # Shared defaults (mode, registry, etc.)
 experiments/
-├── globals.yaml                 # Global defaults (mode: synced, registry, etc.)
 ├── checkout-v2.yaml            # Single experiment (inherits globals.mode)
 ├── payments.yaml               # Multiple experiments
 ├── auth-upgrade.yaml           # Another experiment
@@ -215,32 +247,36 @@ experiments/
     └── experiment.yaml         # The template shown above
 ```
 
-Where `globals.yaml` sets the default mode per cluster/environment:
+Where `config/globals.yaml` sets the default mode per cluster/environment:
 
 ```yaml
-# experiments/globals.yaml
-mode: synced                     # Teams without GitOps would set to "dynamic"
-registry: ghcr.io/my-org/my-app
-defaultReplicas: 1
-containerPort: 8080
-traffic: none
-trafficPercent: 10
-workloadType: Deployment
-clusters:
-  - staging-eu
-  - staging-us
+# config/globals.yaml
+globals:
+  mode: synced                   # Teams without GitOps would set to "dynamic"
+  registry: ghcr.io/my-org/my-app
+  defaultReplicas: 1
+  containerPort: 8080
+  traffic: none
+  trafficPercent: 10
+  workloadType: Deployment
+  clusters:
+    - staging-eu
+    - staging-us
 ```
+
+An experiment file can override any of these values in its own `globals` block.
+Entry keys override both.
 
 ## Validation and Deployment
 
 1. **Validate** with `expo lint`:
    ```bash
-   expo lint experiments/globals.yaml experiments/*.yaml
+   expo lint experiments/*.yaml
    ```
 
 2. **Template** and check:
    ```bash
-   helm template my-app . --values experiments/globals.yaml --values experiments/*.yaml > /tmp/rendered.yaml
+   helm template my-app . --values config/globals.yaml --values experiments/*.yaml > /tmp/rendered.yaml
    ```
 
 3. **Apply** via GitOps tool or directly:
@@ -255,7 +291,7 @@ clusters:
 
 ## Troubleshooting
 
-**Synced mode isn't rendering**: Check that `mode: synced` is either in the experiment YAML or inherited from `globals.yaml`.
+**Synced mode isn't rendering**: Check that `mode: synced` is either in the experiment YAML or inherited from the `globals` block in `config/globals.yaml`.
 
 **Dynamic mode experiments aren't reconciling**: Verify Expo controller is running and check `kubectl get experiments`.
 

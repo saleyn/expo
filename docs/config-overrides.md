@@ -19,9 +19,10 @@ Simple approach: define all config directly in the Experiment spec.
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: checkout-v2
+  name: experiment-dyn-checkout-v2
 spec:
   branch: feature/checkout-v2
+  workloadType: Deployment
   config:
     CHECKOUT_VERSION: "2"
     PAYMENT_PROVIDER: "stripe_v3"
@@ -58,9 +59,10 @@ kubectl create configmap app-config -n production \
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: checkout-v2
+  name: experiment-dyn-checkout-v2
 spec:
   branch: feature/checkout-v2
+  workloadType: Deployment
   config:
     CHECKOUT_VERSION: "2"
     LOG_LEVEL: debug
@@ -93,9 +95,10 @@ Use overrides when you want to test a feature variant in production:
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: db-optimization
+  name: experiment-dyn-db-optimization
 spec:
   branch: feature/db-opt
+  workloadType: Deployment
   config:
     # Only override values that change
     DB_QUERY_CACHE_ENABLED: "true"
@@ -116,9 +119,10 @@ Use direct config when you need complete isolation:
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: new-auth-provider
+  name: experiment-dyn-new-auth-provider
 spec:
   branch: feature/oauth2
+  workloadType: Deployment
   config:
     # Complete, isolated configuration
     AUTH_PROVIDER: oauth2
@@ -248,8 +252,10 @@ Add validation to Experiment resource:
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: checkout-v2
+  name: experiment-dyn-checkout-v2
 spec:
+  branch: feature/checkout-v2
+  workloadType: Deployment
   config:
     LOG_LEVEL: debug
     PAYMENT_PROVIDER: stripe_v3

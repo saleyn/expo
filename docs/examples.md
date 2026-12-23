@@ -8,6 +8,61 @@ and namespace. Validate a file before applying it:
 expo lint examples/experiments/canary-experiment.yaml
 ```
 
+## Short experiment files (`expo apply`)
+
+`expo apply -f <file>` takes the short format: the spec fields at the top level,
+with no `apiVersion`, `kind`, or `experiment-dyn-` prefix. Expo fills those in.
+Each file below can be checked with `expo apply -f <file> --dry-run`.
+
+### Canary, from a short file
+
+```yaml
+--8<-- "examples/apply/canary.yaml"
+```
+
+### Isolated, with config
+
+```yaml
+--8<-- "examples/apply/isolated.yaml"
+```
+
+### Shared pool
+
+```yaml
+--8<-- "examples/apply/shared-pool.yaml"
+```
+
+### Explicit name and namespace
+
+```yaml
+--8<-- "examples/apply/named-and-namespaced.yaml"
+```
+
+## Shared globals and overrides
+
+`examples/config/globals.yaml` holds defaults for the examples. `expo apply` and
+`expo lint` find it automatically for files under `examples/`. Helm reads it with
+`-f`. The override file sets `replicas` and `config` for its entries, and each
+entry can override them again:
+
+```yaml
+--8<-- "examples/config/globals.yaml"
+```
+
+```yaml
+--8<-- "examples/apply/globals-override.yaml"
+```
+
+## Several experiments in one file
+
+A short file can list several experiments under `experiments:`, with shared
+defaults in `globals:`. `expo apply` creates all of them, or none if one entry is
+invalid.
+
+```yaml
+--8<-- "examples/apply/payments-sprint.yaml"
+```
+
 ## Isolated experiment
 
 `traffic: none`: the experiment runs with no user traffic. Use it to test a

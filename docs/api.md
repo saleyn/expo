@@ -24,8 +24,11 @@ routing and automatic cleanup.
 ### Optional Fields
 
 #### Deployment Configuration
-- **image** (string): Container image URI. If omitted, derived from registry +
-  branch name as `ghcr.io/org/app:branch-name`
+- **image** (string): Container image URI. If omitted, the controller uses
+  `ghcr.io/saleyn/experiment-k8s-controller:<branch>`, where each `/` in the
+  branch becomes `-`: `feature/checkout-v2` gives `...:feature-checkout-v2`. The
+  Helm chart uses `globals.registry` with the same `/`-to-`-` rule. See
+  [Experiment File Reference](experiment-file.md#image)
 - **replicas** (integer, default: 1): Number of pod replicas
 - **config** (map): Configuration as key-value pairs, mounted to pods as
   ConfigMap
@@ -209,7 +212,7 @@ Message              no pods found matching baseline selector: map[app:nonexiste
 Name                 TrafficRouted
 Status               False
 Reason               CanaryConflict
-Message              Host api.example.com already in use by experiment feature-checkout-v1
+Message              Host api.example.com already in use by experiment experiment-dyn-checkout-v1
 ```
 
 ## Examples
@@ -220,15 +223,16 @@ Message              Host api.example.com already in use by experiment feature-c
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: feature-checkout-v2
+  name: experiment-dyn-checkout-v2
   namespace: production
 spec:
   branch: feature/checkout-v2
   workloadType: Deployment
 ```
 
-**Result:** 1 replica of `feature-checkout-v2` branch, no user traffic,
-auto-cleanup in 7 days (default TTL).
+**Result:** 1 replica of the `feature/checkout-v2` branch, no user traffic.
+There is no expiry: `ttl` is optional and not set here, so the experiment
+stays until you disable it or delete it.
 
 ### Experiment with Configuration
 
@@ -236,7 +240,7 @@ auto-cleanup in 7 days (default TTL).
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: feature-payment-retry
+  name: experiment-dyn-payment-retry
 spec:
   branch: feature/payment-retry
   workloadType: Deployment
@@ -255,7 +259,7 @@ spec:
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: feature-checkout-canary
+  name: experiment-dyn-checkout-canary
 spec:
   branch: feature/checkout-v2
   workloadType: Deployment
@@ -275,7 +279,7 @@ spec:
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: db-schema-migration
+  name: experiment-dyn-db-schema-migration
 spec:
   branch: feature/db-migration
   workloadType: StatefulSet
@@ -293,7 +297,7 @@ spec:
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: perf-test
+  name: experiment-dyn-perf-test
 spec:
   branch: feature/perf-optimization
   workloadType: Deployment
@@ -391,13 +395,13 @@ clusters.
 
 ```bash
 # Start canary
-kubectl patch experiment feature-checkout-v2 --type merge -p '{"spec":{"traffic":"split","trafficPercent":5}}'
+kubectl patch experiment experiment-dyn-checkout-v2 --type merge -p '{"spec":{"traffic":"split","trafficPercent":5}}'
 
 # Increase traffic
-kubectl patch experiment feature-checkout-v2 --type merge -p '{"spec":{"trafficPercent":25}}'
+kubectl patch experiment experiment-dyn-checkout-v2 --type merge -p '{"spec":{"trafficPercent":25}}'
 
 # Stop canary
-kubectl patch experiment feature-checkout-v2 --type merge -p '{"spec":{"traffic":"none"}}'
+kubectl patch experiment experiment-dyn-checkout-v2 --type merge -p '{"spec":{"traffic":"none"}}'
 ```
 
 ### Mode: `all` (Shared Pool)

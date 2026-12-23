@@ -272,9 +272,10 @@ kubectl set data configmap/cluster-info -n expo-system cluster-name=eu-central-1
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: checkout-v2
+  name: experiment-dyn-checkout-v2
 spec:
   branch: feature/checkout-v2
+  workloadType: Deployment
   targetClusters:
   - us-west-1
   - eu-central-1

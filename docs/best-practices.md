@@ -109,7 +109,7 @@ expo create feature/checkout-v2 --traffic split --percent 5
 # After TTL expires or branch is merged, experiment auto-disables
 
 # Option B: Manual cleanup
-expo disable checkout-v2 --force
+expo disable experiment-dyn-checkout-v2 --force
 ```
 
 ## Experiment Configuration Best Practices
@@ -205,13 +205,13 @@ Tag experiment pods for easy filtering:
 
 ```bash
 # View experiment logs
-kubectl logs -l experiment=feature-checkout-v2
+kubectl logs -l experiment-name=experiment-dyn-checkout-v2
 
 # Tail in real-time
-kubectl logs -l experiment=feature-checkout-v2 -f
+kubectl logs -l experiment-name=experiment-dyn-checkout-v2 -f
 
 # With context (pod, container, timestamp)
-kubectl logs -l experiment=feature-checkout-v2 --timestamps=true
+kubectl logs -l experiment-name=experiment-dyn-checkout-v2 --timestamps=true
 ```
 
 ### Dashboards
@@ -504,6 +504,7 @@ metadata:
     app.kubernetes.io/managed-by: expo
 spec:
   branch: feature/checkout-refactor
+  workloadType: Deployment
   replicas: 2
   traffic: split
   trafficPercent: 20
@@ -528,9 +529,10 @@ spec:
 You can run both modes in the same cluster, each managing different experiment types:
 
 ```yaml
-# experiments/globals.yaml - default to synced
-mode: synced
-registry: ghcr.io/my-org/my-app
+# experiments/checkout.yaml - mode and registry come from config/globals.yaml
+globals:
+  mode: synced
+  registry: ghcr.io/my-org/my-app
 
 experiments:
   # Long-running: GitOps manages it
@@ -591,6 +593,8 @@ kind: Experiment
 metadata:
   name: experiment-dyn-checkout-v2
 spec:
+  branch: feature/checkout-v2
+  workloadType: Deployment
   traffic: split
   trafficPercent: 10
   ttl: "7d"

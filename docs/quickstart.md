@@ -53,12 +53,12 @@ kubectl get pod -l experiment=my-feature-branch
 
 ### Safe Testing
 ```bash
-# Create with no user traffic
+# Create with no user traffic (always creates a custom resource, i.e. dynamic)
 expo create feature/checkout-v2 --traffic none
 
 # Run tests
 # After validation, disable
-expo disable checkout-v2 --force
+expo disable experiment-dyn-checkout-v2 --force
 ```
 
 ### Canary Deployment
@@ -71,7 +71,7 @@ expo create feature/payment-v2 \
 
 # Monitor for issues
 # Increase traffic
-expo set-traffic payment-v2 --percent 50
+expo set-traffic experiment-dyn-payment-v2 --percent 50
 
 # After validation, merge to main
 ```

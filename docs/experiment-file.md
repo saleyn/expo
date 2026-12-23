@@ -1,0 +1,230 @@
+# Experiment File Reference
+
+One YAML file describes one or more experiments. The same keys work in three
+places:
+
+- `expo apply -f <file>` creates or updates dynamic Experiment resources.
+- `expo lint <file>` checks a file before it is applied or merged.
+- `helm template charts/expo-experiments -f <file>` renders synced entries as
+  Kubernetes objects and dynamic entries as Experiment resources.
+
+## File Shapes
+
+A file takes one of two shapes.
+
+**One experiment.** The keys sit at the top level.
+
+```yaml
+branch: feature/checkout-v2
+traffic: split
+trafficPercent: 5
+host: api.example.com
+ttl: 7d
+```
+
+**Several experiments.** A top-level `experiments` list holds them, and an
+optional `globals` block sets defaults for every entry.
+
+```yaml
+globals:
+  mode: dynamic
+  namespace: staging
+
+experiments:
+  - name: payment-retry
+    branch: feature/payment-retry
+    traffic: split
+    trafficPercent: 5
+    host: payments.example.com
+    clusters: [staging-eu]
+    ttl: 7d
+  - name: payment-idempotency
+    branch: feature/payment-idempotency
+    ttl: 7d
+```
+
+A file may hold only `globals` and `experiments`. Any other top-level key is an
+error, and so is `apiVersion` or `kind`: expo fills those in.
+
+Unknown keys are errors everywhere, so a misspelled key fails instead of being
+ignored.
+
+## Globals
+
+A `globals` block sets defaults for every experiment in the file. It can hold any
+Experiment spec key, plus `mode` and `namespace`. It cannot hold `name` or
+`branch`, because those identify one experiment.
+
+Defaults come from three layers, lowest first:
+
+1. `config/globals.yaml`, a shared file for the whole repository.
+2. The `globals` block of the experiment file.
+3. The entry's own keys, in a list file, or the top-level keys of a
+   one-experiment file.
+
+A key in a higher layer replaces the same key from a lower layer. Maps such as
+`config` and `baselineSelector` are replaced as a whole, not merged key by key.
+
+```yaml
+# config/globals.yaml
+globals:
+  workloadType: Deployment
+  replicas: 1
+  config:
+    LOG_LEVEL: info
+  registry: ghcr.io/saleyn/experiment-k8s-controller   # chart only
+  defaultReplicas: 1                                    # chart only
+  containerPort: 8080                                   # chart only
+```
+
+`expo apply` and `expo lint` look for `config/globals.yaml` by walking up from
+the experiment file's directory and use the nearest one. Pass `--globals <path>`
+to use another file. Helm cannot search directories, so pass the file with
+`-f` before the experiment file:
+
+```bash
+helm template expo charts/expo-experiments -f config/globals.yaml -f experiments/checkout.yaml
+```
+
+The chart-only keys (`registry`, `defaultReplicas`, `containerPort`) are read by
+the chart only. `expo apply` and `expo lint` ignore them, so one shared file
+works with all three tools. A misspelled key is still an error in `expo apply`.
+
+## Top-Level Keys
+
+These keys belong to the file, not to the Experiment spec.
+
+| Key | Type | Default | Applies to | Description |
+|---|---|---|---|---|
+| `name` | string | derived from `branch` | both modes | Short name without a prefix. expo adds `experiment-dyn-` or `experiment-syn-` from `mode`. |
+| `namespace` | string | `-n` flag, else `default` | both modes | Namespace for the experiment. A list file can set it in `globals`. |
+| `mode` | `dynamic` or `synced` | `dynamic` | both modes | Chooses the prefix and the renderer. `expo apply` accepts only `dynamic`. A list file can set it in `globals`. |
+| `clusters` | list of strings | none | dynamic (and synced in the chart) | Short name for `spec.targetClusters`. Do not set it together with `targetClusters`. |
+
+### Name Derivation
+
+When `name` is missing, the short name comes from `branch`: the `feature/`
+prefix is removed and every remaining `/` becomes `-`.
+
+| `branch` | Short name | Dynamic resource | Synced objects |
+|---|---|---|---|
+| `feature/checkout-v2` | `checkout-v2` | `experiment-dyn-checkout-v2` | `experiment-syn-checkout-v2` |
+| `bugfix/auth-token-leak` | `bugfix-auth-token-leak` | `experiment-dyn-bugfix-auth-token-leak` | `experiment-syn-bugfix-auth-token-leak` |
+
+A `name` that already starts with `experiment-dyn-` or `experiment-syn-` is an
+error. Write `checkout-beta`, not `experiment-dyn-checkout-beta`.
+
+## Experiment Spec Keys
+
+Every key below is a field of the Experiment spec. In one-experiment files they
+sit at the top level, and in list files they sit under each entry. Key names
+match the CRD exactly.
+
+| Key | Type | Default | Required | Rules |
+|---|---|---|---|---|
+| `branch` | string | none | yes | Non-empty. Source of the default name and image. |
+| `workloadType` | `Deployment` or `StatefulSet` | `Deployment` | no | `expo apply` sets the default. |
+| `image` | string | see [Image](#image) | no | Full image reference. |
+| `replicas` | integer, 0 or more | `1` | no | Number of pods. |
+| `traffic` | `none`, `split` or `all` | `none` | no | See [Traffic Modes](#traffic-modes). |
+| `trafficPercent` | integer, 0 to 100 | `1` in split mode | no | Canary weight for split mode. Other modes ignore it. |
+| `host` | string | none | required for `split` | Hostname that the canary Ingress serves. |
+| `baselineSelector` | map of label to value | none | required for `all` | Labels that select the production pods to join. |
+| `match` | object | none | no | Header or cookie rule, split mode only. See [Match Rules](#match-rules). |
+| `config` | map of string to string | none | no | Environment variables for the container. |
+| `enabled` | boolean | `true` | no | `false` disables the experiment without deleting it. |
+| `ttl` | duration string | none (no expiry) | no | Dynamic mode only. Example: `7d`, `48h`, `1h30m`. |
+| `disableOnMerge` | boolean | unset | no | When `true`, the admission webhook disables the experiment when a merge event arrives for its branch. |
+| `gitProvider` | `github`, `gitlab` or `gitea` | unset | no | Git host that sends the merge event. |
+| `gitWebhookSecret` | string | unset | no | Webhook secret reference. Keep the secret value out of the file; store it in a Kubernetes Secret. |
+| `targetClusters` | list of strings | none | no | Full name for `clusters`. |
+
+### Traffic Modes
+
+- **`none`**: the experiment runs in isolation. No user traffic reaches it.
+- **`split`**: a canary Ingress sends `trafficPercent` of requests for `host` to
+  the experiment. `match` can route matching requests to it instead.
+- **`all`**: the experiment pods join the production Service pool. They are
+  selected by `baselineSelector`.
+
+`trafficPercent` applies only to split mode, and `match` applies only to split
+mode too. Lint warns when `match` is set outside split mode.
+
+### Match Rules
+
+`match` routes requests by header or cookie. It has one or both of these keys:
+
+```yaml
+match:
+  header:
+    name: X-Experiment      # letters, digits and - only; up to 128 characters
+    value: checkout-v2      # required; up to 256 characters
+  cookie: experiment        # letters, digits, _, . and -; up to 64 characters
+```
+
+- A header or cookie rule is checked before `trafficPercent`. A matched request
+  always goes to the experiment, regardless of `trafficPercent`.
+- Only one header rule is allowed.
+- The cookie rule names a cookie. ingress-nginx routes a request to the canary when that cookie's value is `always`.
+- `trafficPercent` applies to the requests that do not match. See
+  [Api reference](api.md) for the limitation.
+
+### Image
+
+When `image` is set, it is used as written.
+
+When `image` is omitted:
+
+- **Dynamic experiments:** the controller uses
+  `ghcr.io/saleyn/experiment-k8s-controller:<branch>`, where each `/` in the
+  branch becomes `-`. `feature/checkout-v2` gives
+  `ghcr.io/saleyn/experiment-k8s-controller:feature-checkout-v2`.
+- **Synced entries:** the chart uses `<globals.registry>:<branch>`, with each `/`
+  in the branch replaced by `-`. The chart fails if neither `image` nor
+  `globals.registry` is set.
+
+## Helm Values Keys
+
+Helm values files are read by `expo lint` and by the chart. They use the same
+entry keys as the table above, with these differences:
+
+- `mode` on an entry, or in `globals`, can be `synced` or `dynamic`.
+- The `globals` block can also set `registry`, `defaultReplicas` and
+  `containerPort`, which apply to synced entries.
+- `containerPort` defaults to `8080` for synced entries. It sets the container
+  and Service target port.
+- `expo lint` reads only `name`, `branch`, `mode`, `clusters`, `workloadType`,
+  `traffic`, `trafficPercent`, `replicas`, `host` and `ttl`. The chart also reads
+  `image`, `config`, `baselineSelector`, `match`, `enabled` and `targetClusters`.
+
+## Validation
+
+`expo apply` and `expo lint` check the file before any change reaches the
+cluster. In one run, `expo apply` validates every entry and applies nothing if
+any entry is invalid. The chart checks the same rules as `expo lint`.
+
+| Rule | Where it is enforced |
+|---|---|
+| Unknown key | `expo apply`, `expo lint` |
+| `apiVersion` or `kind` present | `expo apply` |
+| `branch` missing | `expo apply`, chart |
+| Name carries a prefix | `expo apply`, `expo lint`, chart |
+| `mode` not `synced` or `dynamic` | `expo apply`, `expo lint`, chart |
+| `mode: synced` | refused by `expo apply`. Render it with the chart. |
+| `clusters` and `targetClusters` together | `expo apply` |
+| `traffic: split` without `host` | admission webhook, chart |
+| `traffic: all` without `baselineSelector` | admission webhook, chart |
+| Invalid `traffic` or `workloadType` | admission webhook |
+| `ttl` not a duration | `expo lint` |
+| `ttl` on a synced entry | `expo lint` warning. The chart ignores it. |
+| `match` outside split | `expo lint` warning |
+| `trafficPercent` set to a non-default value on a synced entry | `expo lint` warning |
+
+## Examples
+
+- [`examples/apply/canary.yaml`](https://github.com/saleyn/expo/blob/main/examples/apply/canary.yaml):
+  one experiment, 5% canary.
+- [`examples/apply/payments-sprint.yaml`](https://github.com/saleyn/expo/blob/main/examples/apply/payments-sprint.yaml):
+  a list file with `globals`.
+- [`examples/experiments/dual-mode-example.yaml`](https://github.com/saleyn/expo/blob/main/examples/experiments/dual-mode-example.yaml):
+  a Helm values file with synced and dynamic entries.

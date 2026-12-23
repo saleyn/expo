@@ -751,9 +751,10 @@ kubectl get pod,deployment,experiment -A | grep experiment-<name>
 2. **If you need both modes (hybrid):**
    Use different experiment names:
    ```yaml
-   # experiments/globals.yaml
+   # experiments/checkout.yaml
    # Default mode for experiments without explicit mode
-   mode: synced
+   globals:
+     mode: synced
 
    experiments:
      # Synced: Git manages this

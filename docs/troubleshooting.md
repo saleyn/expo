@@ -153,8 +153,8 @@ kubectl get endpoints -n <namespace> <service-name>
 ```
 
 **Solution:**
-- Verify experiment has matching labels for production selector
-- Restart production service to pick up new endpoints
+- Make sure `spec.baselineSelector` matches the production pods; experiment pods take their labels from the first matching pod
+- Check `status.trafficServing`: `0%` means no replicas are running or no baseline pods were found
 - Check if Pod Disruption Budgets are limiting pods
 
 ## Cleanup and TTL Issues
@@ -414,7 +414,7 @@ kubectl patch experiment <name> -n <namespace> --type='json' \
 
 **Solution 2: Clear targetClusters to target all clusters**
 ```bash
-kubectl patch experiment <name> -n <namespace> \
+kubectl patch experiment <name> -n <namespace> --type merge \
   -p='{"spec":{"targetClusters":[]}}'
 ```
 
@@ -425,7 +425,7 @@ kubectl get configmap -n expo-system cluster-info \
   -o jsonpath='{.data.cluster-name}' || echo "staging-us"
 
 # Update experiment to match
-kubectl patch experiment <name> -n <namespace> \
+kubectl patch experiment <name> -n <namespace> --type merge \
   -p='{"spec":{"targetClusters":["<correct-cluster-name>"]}}'
 ```
 
@@ -452,15 +452,16 @@ kubectl get pods -n <namespace> -o jsonpath='{.items[0].metadata.labels}' | jq .
 **Solution 2: Update baselineSelector to match production pods**
 ```bash
 # Example: If production pods have label app=api
-kubectl patch experiment <name> -n <namespace> \
+kubectl patch experiment <name> -n <namespace> --type merge \
   -p='{"spec":{"baselineSelector":{"app":"api"}}}'
 ```
 
 **Solution 3: Remove baselineSelector if not needed**
 ```bash
-# baselineSelector is optional; if you don't need template copying, omit it
-kubectl patch experiment <name> -n <namespace> \
-  -p='{"spec":{"baselineSelector":{}}}'
+# baselineSelector is optional; if you don't need template copying, remove it
+# (null removes the field; an empty map would leave the existing labels in place)
+kubectl patch experiment <name> -n <namespace> --type merge \
+  -p='{"spec":{"baselineSelector":null}}'
 ```
 
 **Debug: Find correct selector**
@@ -469,7 +470,7 @@ kubectl patch experiment <name> -n <namespace> \
 kubectl get deployment <prod-deployment> -o yaml | grep -A5 "selector:"
 
 # Use those labels in baselineSelector
-kubectl patch experiment <name> -n <namespace> \
+kubectl patch experiment <name> -n <namespace> --type merge \
   -p='{"spec":{"baselineSelector":<those-labels>}}'
 ```
 
@@ -519,14 +520,14 @@ kubectl get experiments -A -o yaml | \
 
 # Either:
 # 1. Use a different hostname
-kubectl patch experiment <name> -n <namespace> \
+kubectl patch experiment <name> -n <namespace> --type merge \
   -p='{"spec":{"host":"api-new.example.com"}}'
 
 # 2. Wait for other experiment to complete/disable
 kubectl get experiment <other-name> -n <namespace>
 
 # 3. Disable the conflicting experiment
-kubectl patch experiment <other-name> -n <namespace> \
+kubectl patch experiment <other-name> -n <namespace> --type merge \
   -p='{"spec":{"enabled":false}}'
 ```
 

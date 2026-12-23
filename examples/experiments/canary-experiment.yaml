@@ -48,7 +48,7 @@ spec:
 #   (with NGINX canary annotations)
 #
 # To adjust traffic live:
-#   kubectl patch experiment experiment-dyn-payment-retry-canary \
+#   kubectl patch experiment experiment-dyn-payment-retry-canary --type merge \
 #     -p '{"spec":{"trafficPercent":20}}'
 #
 # Gradual rollout process:

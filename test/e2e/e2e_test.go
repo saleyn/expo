@@ -4,17 +4,16 @@
 /*
 Copyright (c) 2026 Serge Aleynikov.
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License. You may obtain a copy of the
+License at
 
     http://www.apache.org/licenses/LICENSE-2.0
 
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
 */
 
 package e2e
@@ -36,12 +35,14 @@ import (
 // namespace where the project is deployed in
 const namespace = "expo-system"
 
-// e2eClusterName is the cluster name the e2e controller accepts in targetClusters.
-// Experiments naming any other cluster must be rejected with ClusterTargetingError.
+// e2eClusterName is the cluster name the e2e controller accepts in
+// targetClusters. Experiments naming any other cluster must be rejected with
+// ClusterTargetingError.
 const e2eClusterName = "expo-e2e"
 
-// enableValidClusterNames adds --valid-cluster-names to the deployed controller, if it is
-// not already set, and waits for the rollout. The flag is set in the Deployment's args.
+// enableValidClusterNames adds --valid-cluster-names to the deployed
+// controller, if it is not already set, and waits for the rollout. The flag is
+// set in the Deployment's args.
 func enableValidClusterNames(name string) {
 	flag := "--valid-cluster-names=" + name
 
@@ -79,7 +80,8 @@ const serviceAccountName = "expo-controller-manager"
 // metricsServiceName is the name of the metrics service of the project
 const metricsServiceName = "controller-manager-metrics-service"
 
-// metricsRoleBindingName is the name of the RBAC that will be created to allow get the metrics data
+// metricsRoleBindingName is the name of the RBAC that will be created to allow
+// get the metrics data
 const metricsRoleBindingName = "expo-metrics-binding"
 
 var _ = Describe("Manager", Ordered, func() {
@@ -94,8 +96,8 @@ var _ = Describe("Manager", Ordered, func() {
 		By("using the controller deployed by the k3d setup")
 	})
 
-	// After all tests have been executed, clean up by undeploying the controller, uninstalling CRDs,
-	// and deleting the namespace.
+	// After all tests have been executed, clean up by undeploying the controller,
+	// uninstalling CRDs, and deleting the namespace.
 	AfterAll(func() {
 		By("cleaning up the curl pod for metrics")
 		cmd := exec.Command("kubectl", "delete", "pod", "curl-metrics", "-n", namespace)
@@ -107,8 +109,8 @@ var _ = Describe("Manager", Ordered, func() {
 
 	})
 
-	// After each test, check for failures and collect logs, events,
-	// and pod descriptions for debugging.
+	// After each test, check for failures and collect logs, events, and pod
+	// descriptions for debugging.
 	AfterEach(func() {
 		specReport := CurrentSpecReport()
 		if specReport.Failed() {
@@ -170,8 +172,9 @@ var _ = Describe("Manager", Ordered, func() {
 				podOutput, err := utils.Run(cmd)
 				g.Expect(err).NotTo(HaveOccurred(), "Failed to retrieve controller-manager pod information")
 				podNames := utils.GetNonEmptyLines(podOutput)
-				// The manager runs with leader election and may have more than one replica (or a
-				// terminating pod is still listed during a rollout), so require at least one pod.
+				// The manager runs with leader election and may have more than one
+				// replica (or a terminating pod is still listed during a rollout), so
+				// require at least one pod.
 				g.Expect(podNames).NotTo(BeEmpty(), "expected at least 1 controller pod running")
 				controllerPodName = podNames[0]
 				g.Expect(controllerPodName).To(ContainSubstring("controller-manager"))
@@ -285,21 +288,21 @@ var _ = Describe("Manager", Ordered, func() {
 
 		// +kubebuilder:scaffold:e2e-webhooks-checks
 
-		// TODO: Customize the e2e test suite with scenarios specific to your project.
-		// Consider applying sample/CR(s) and check their status and/or verifying
-		// the reconciliation by using the metrics, i.e.:
-		// metricsOutput, err := getMetricsOutput()
-		// Expect(err).NotTo(HaveOccurred(), "Failed to retrieve logs from curl pod")
-		// Expect(metricsOutput).To(ContainSubstring(
-		//    fmt.Sprintf(`controller_runtime_reconcile_total{controller="%s",result="success"} 1`,
-		//    strings.ToLower(<Kind>),
+		// TODO: Customize the e2e test suite with scenarios specific to your
+		// project. Consider applying sample/CR(s) and check their status and/or
+		// verifying the reconciliation by using the metrics, i.e.: metricsOutput,
+		// err := getMetricsOutput() Expect(err).NotTo(HaveOccurred(), "Failed to
+		// retrieve logs from curl pod") Expect(metricsOutput).To(ContainSubstring(
+		//    fmt.Sprintf(`controller_runtime_reconcile_total{controller="%s",result="success"}
+		//    1`, strings.ToLower(<Kind>),
 		// ))
 	})
 })
 
-// serviceAccountToken returns a token for the specified service account in the given namespace.
-// It uses the Kubernetes TokenRequest API to generate a token by directly sending a request
-// and parsing the resulting token from the API response.
+// serviceAccountToken returns a token for the specified service account in the
+// given namespace. It uses the Kubernetes TokenRequest API to generate a token
+// by directly sending a request and parsing the resulting token from the API
+// response.
 func serviceAccountToken() (string, error) {
 	const tokenRequestRawString = `{
 		"apiVersion": "authentication.k8s.io/v1",
@@ -338,15 +341,16 @@ func serviceAccountToken() (string, error) {
 	return out, err
 }
 
-// getMetricsOutput retrieves and returns the logs from the curl pod used to access the metrics endpoint.
+// getMetricsOutput retrieves and returns the logs from the curl pod used to
+// access the metrics endpoint.
 func getMetricsOutput() (string, error) {
 	By("getting the curl-metrics logs")
 	cmd := exec.Command("kubectl", "logs", "curl-metrics", "-n", namespace)
 	return utils.Run(cmd)
 }
 
-// tokenRequest is a simplified representation of the Kubernetes TokenRequest API response,
-// containing only the token field that we need to extract.
+// tokenRequest is a simplified representation of the Kubernetes TokenRequest
+// API response, containing only the token field that we need to extract.
 type tokenRequest struct {
 	Status struct {
 		Token string `json:"token"`

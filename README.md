@@ -17,24 +17,27 @@ ship it to production and find out what happens. Neither shows how the change
 behaves under real load. Expo adds a third option: an `Experiment` resource runs
 the feature branch as its own Deployment or StatefulSet next to the production
 workload, and routes traffic to it at a level the team chooses, from isolated
-(`none`) to a manual canary (`split`) to the full production pool (`all`).
+(`none`) to a manual canary (`split`) to joining the production pool as extra
+pods (`all`), where its share follows from the pod counts.
 Because the experiment is a Kubernetes object, its status, pod readiness and
 traffic share are visible with `kubectl`, and it is disabled or expires on its
 own, through a TTL or when its branch is deleted or merged. The experiment's
 exposure, lifecycle and cleanup live in one declarative object, instead of in ad
 hoc commands and forgotten resources.
 
-Read the
-[article](https://aleynikov.org/2026/12/19/experimentation-pods) "How to
-Test Risky Feature Branches in Production Without Breaking Everything," Expo
-makes the experimentation-pod pattern a native Kubernetes capability.
+Expo makes the experimentation-pod pattern a native Kubernetes capability. The
+article ["How to Test Risky Feature Branches in Production Without Breaking
+Everything"](https://aleynikov.org/2026/12/19/experimentation-pods/) describes
+the pattern.
 
 Expo supports **dual-mode deployments**, so each experiment has a clear owner.
 In **synced** mode (`mode: synced`), Git and a GitOps tool such as Argo CD own
 the workload, Helm renders it as a plain Deployment, and Expo only validates it.
 In **dynamic** mode (`mode: dynamic`), the experiment is an `Experiment`
 resource that Expo reconciles and manages end to end. Both modes can be used
-side by side from one Helm values file.
+side by side from one Helm values file, with chart templates that branch on
+`mode` as shown in the [Dual-Mode Guide](docs/helm-templating-dual-mode.md).
+Expo does not ship a Helm chart; the templates are part of your own chart.
 
 ## Features
 
@@ -45,7 +48,8 @@ side by side from one Helm values file.
   (production pool)
 - **Configuration** - Per-experiment ConfigMaps with production merging
 - **Auto-Cleanup** - TTL-based expiration and git webhook integration
-- **Observability** - Real-time status, pod readiness, and traffic metrics
+- **Observability** - Real-time status, pod readiness, and the share of
+  traffic each experiment serves
 
 ![Expo - Diagram](assets/expo-diagram.jpg)
 
@@ -62,7 +66,7 @@ kubectl apply -f https://github.com/saleyn/expo/releases/latest/download/install
 
 The manifest runs the `ghcr.io/saleyn/expo` image for that release in the
 `expo-system` namespace. To pin a version, use the release's own file, for example
-`https://github.com/saleyn/expo/releases/download/0.1.1/install.yaml`.
+`https://github.com/saleyn/expo/releases/download/0.1.2/install.yaml`.
 
 Wait for the controller to start:
 
@@ -145,7 +149,8 @@ kubectl describe experiment feature-checkout-v2
 
 ### Prerequisites
 - go version v1.26.0+
-- docker version 17.03+
+- podman, or docker version 17.03+ (the Makefile uses podman when it is
+  installed; set `CONTAINER_TOOL=docker` to override)
 - kubectl version v1.20+
 - Access to a Kubernetes v1.20+ cluster
 
@@ -154,7 +159,7 @@ kubectl describe experiment feature-checkout-v2
 make build
 ```
 
-### Build and Push Docker Image
+### Build and Push the Container Image
 ```sh
 make docker-build docker-push IMG=<some-registry>/expo:tag
 ```
@@ -194,20 +199,20 @@ kubectl logs -l experiment=true -f
 
 ### Adjust Traffic (Canary Mode)
 ```bash
-kubectl patch experiment feature-checkout-v2 \
-  -p ‘{"spec":{"traffic":"split","trafficPercent":10}}’
+kubectl patch experiment feature-checkout-v2 --type merge \
+  -p '{"spec":{"traffic":"split","trafficPercent":10}}'
 ```
 
 ### Increase Traffic
 ```bash
-kubectl patch experiment feature-checkout-v2 \
-  -p ‘{"spec":{"trafficPercent":25}}’
+kubectl patch experiment feature-checkout-v2 --type merge \
+  -p '{"spec":{"trafficPercent":25}}'
 ```
 
 ### Disable Experiment
 ```bash
-kubectl patch experiment feature-checkout-v2 \
-  -p ‘{"spec":{"enabled":false}}’
+kubectl patch experiment feature-checkout-v2 --type merge \
+  -p '{"spec":{"enabled":false}}'
 ```
 
 ### Lint Experiment Manifests
@@ -262,7 +267,7 @@ experiments:
 Validate synced-mode experiments:
 ```bash
 expo lint examples/experiments/dual-mode-example.yaml
-# Warns (exit 0) if a synced experiment sets ttl, or a trafficPercent other than the default 10
+# Warns (exit 0) if a synced experiment sets ttl, or a trafficPercent other than the default 1
 ```
 
 Mode is checked only in the Helm-values form (`globals.mode` and
@@ -326,21 +331,16 @@ Practices](docs/best-practices.md#dual-mode-experiments-synced-vs-dynamic).
 - **[Example Experiments](examples/experiments/README.md)** - YAML patterns
 - **[Testing Guide](test/README.md)** - Run tests with k3d and podman
 - **[Design
-  Document](openspec/changes/add-experiment-controller-core/design.md)** -
+  Document](openspec/changes/archive/2026-12-21-add-experiment-controller-core/design.md)** -
   Architecture
-- **[Specifications](openspec/changes/add-experiment-controller-core/specs/)** -
-  Requirements
+- **[Specifications](openspec/specs/)** - Requirements
 
 ## Contributing
 
-We welcome contributions! Areas we need help with:
-- Traffic routing implementation (Service/Ingress)
-- TTL and cleanup logic
-- Git webhook integration
-- Testing suite
-- CLI tool development
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+Contributions are welcome. Open an issue to discuss a change, or send a pull
+request on [GitHub](https://github.com/saleyn/expo). Before sending one, run
+`make lint` and `make test-unit`, and `make test-k3d` for changes to the
+controller or its manifests (see the [Testing Guide](test/README.md)).
 
 ## Expo vs. Helm + Argo CD
 
@@ -393,8 +393,9 @@ experiment by its `mode`. The conflict to avoid is a dynamic experiment whose
 `Experiment` CR is also synced by Argo CD: a live `kubectl patch` of its
 `trafficPercent` then drifts from Git, and with self-heal enabled Argo CD
 reverts it on its next cycle. Keep dynamic experiments out of Argo CD's sync
-scope (or exclude them from self-heal); dynamic resources are labeled
-`app.kubernetes.io/managed-by: expo` for that purpose. Synced experiments never
+scope (or exclude them from self-heal); dynamic `Experiment` CRs and every
+object Expo creates for them are labeled `app.kubernetes.io/managed-by: expo`
+for that purpose. Synced experiments never
 create `Experiment` CRs, so this drift cannot happen to them — but their dial
 changes go through Git, not `kubectl patch`.
 

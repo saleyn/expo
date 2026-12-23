@@ -1,0 +1,40 @@
+site_name: Expo
+site_description: Kubernetes controller for testing feature branches with experiment pods
+site_url: https://saleyn.github.io/expo/
+repo_url: https://github.com/saleyn/expo
+repo_name: saleyn/expo
+docs_dir: docs
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.highlight
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Quick start: quickstart.md
+      - Deployment: deployment.md
+      - CLI reference: cli.md
+  - Reference:
+      - API: api.md
+      - Helm values schema: helm-values-schema.md
+      - Configuration overrides: config-overrides.md
+  - Guides:
+      - Dual-mode templating: helm-templating-dual-mode.md
+      - Webhook setup: webhook-setup.md
+      - Best practices: best-practices.md
+      - Troubleshooting: troubleshooting.md

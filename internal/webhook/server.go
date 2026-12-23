@@ -1,17 +1,16 @@
 /*
 Copyright (c) 2026 Serge Aleynikov.
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License. You may obtain a copy of the
+License at
 
     http://www.apache.org/licenses/LICENSE-2.0
 
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
 */
 
 package webhook
@@ -152,8 +151,8 @@ func (s *Server) SetupRoutes() {
 	s.mux.HandleFunc("/health", s.handleHealth)
 }
 
-// Serve runs the git webhook server on addr until ctx is cancelled. It is meant to be
-// added to the controller manager, so it stops when the manager does.
+// Serve runs the git webhook server on addr until ctx is cancelled. It is meant
+// to be added to the controller manager, so it stops when the manager does.
 func (s *Server) Serve(ctx context.Context, addr string) error {
 	s.SetupRoutes()
 	srv := &http.Server{
@@ -171,7 +170,8 @@ func (s *Server) Serve(ctx context.Context, addr string) error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(shutdownCtx); err != nil {
-			// A client that keeps its connection open must not hold up the manager's shutdown.
+			// A client that keeps its connection open must not hold up the manager's
+			// shutdown.
 			log.Log.Info("Git webhook server did not shut down gracefully, closing connections", "error", err.Error())
 			return srv.Close()
 		}
@@ -457,8 +457,8 @@ func VerifySignature(payload []byte, signature string, secret string) bool {
 	return hmac.Equal([]byte(signature), []byte(expectedSig))
 }
 
-// verifyGiteaSignature checks Gitea's X-Gitea-Signature header: a bare lowercase hex
-// HMAC-SHA256 of the raw body.
+// verifyGiteaSignature checks Gitea's X-Gitea-Signature header: a bare
+// lowercase hex HMAC-SHA256 of the raw body.
 func verifyGiteaSignature(payload []byte, signature string, secret string) bool {
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write(payload)
@@ -466,14 +466,14 @@ func verifyGiteaSignature(payload []byte, signature string, secret string) bool 
 	return hmac.Equal([]byte(signature), []byte(expected))
 }
 
-// verifyGitLabToken checks GitLab's X-Gitlab-Token header, which carries the secret
-// itself rather than a signature.
+// verifyGitLabToken checks GitLab's X-Gitlab-Token header, which carries the
+// secret itself rather than a signature.
 func verifyGitLabToken(token string, secret string) bool {
 	return token != "" && hmac.Equal([]byte(token), []byte(secret))
 }
 
-// BranchFromRef converts git ref to branch name
-// e.g., "refs/heads/feature/checkout-v2" -> "feature/checkout-v2"
+// BranchFromRef converts git ref to branch name e.g.,
+// "refs/heads/feature/checkout-v2" -> "feature/checkout-v2"
 func BranchFromRef(ref string) string {
 	if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
 		return branch

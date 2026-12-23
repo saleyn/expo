@@ -8,7 +8,7 @@ on:
   # the build-cli job before any tag is created.
   workflow_run:
     workflows:
-      - "CI - k3d Integration Tests"
+      - "Integration Tests"
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -65,7 +65,7 @@ jobs:
           # Every required workflow must succeed for this commit. Its newest push run counts.
           # Runs still in progress (or not yet started) are waited for; a failed or cancelled
           # run ends the wait at once. Gives up after 45 minutes.
-          REQUIRED=("CI - k3d Integration Tests" "Lint" "Tests")
+          REQUIRED=("Integration Tests" "Lint" "Unit Tests")
           DEADLINE=$((SECONDS + 2700))
           PASSED=false
 

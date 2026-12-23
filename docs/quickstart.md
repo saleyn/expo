@@ -88,4 +88,4 @@ expo create feature/db-opt \
 - Read [CLI Reference](cli.md) for all commands
 - Review [Best Practices](best-practices.md) for safe usage
 - Check [Webhook Setup](webhook-setup.md) for auto-cleanup
-- See [Examples](../examples/experiments/README.md) for YAML patterns
+- See [Examples](https://github.com/saleyn/expo/blob/main/examples/experiments/README.md) for YAML patterns

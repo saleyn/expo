@@ -28,7 +28,7 @@ import (
 func TestValidateModeRules(t *testing.T) {
 	ttl := "5d"
 	tp20 := int32(20)
-	tp10 := int32(10)
+	tp10 := experimentalv1.DefaultTrafficPercent
 
 	tests := []struct {
 		name     string
@@ -108,8 +108,9 @@ func TestMapToExperimentDefaultsAndOverrides(t *testing.T) {
 		if exp.Spec.Traffic != "none" {
 			t.Errorf("traffic = %q, want none", exp.Spec.Traffic)
 		}
-		if *exp.Spec.TrafficPercent != 10 || *exp.Spec.Replicas != 1 {
-			t.Errorf("trafficPercent/replicas defaults wrong: %d/%d", *exp.Spec.TrafficPercent, *exp.Spec.Replicas)
+		if exp.Spec.TrafficPercent != nil || *exp.Spec.Replicas != 1 {
+			t.Errorf("trafficPercent/replicas defaults wrong: %v/%d (trafficPercent stays unset outside split mode)",
+				exp.Spec.TrafficPercent, *exp.Spec.Replicas)
 		}
 		if exp.Spec.Host != nil || exp.Spec.TTL != nil {
 			t.Error("host and ttl should stay unset when absent")

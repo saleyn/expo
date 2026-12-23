@@ -33,6 +33,8 @@ spec:
 
   # Shared production pool
   traffic: all  # Join production traffic pool
+  baselineSelector:  # Required in all mode: the production pods to join
+    app: database-client
 
   # Longer TTL for extended performance validation
   ttl: 10d

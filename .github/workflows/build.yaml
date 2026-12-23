@@ -1,6 +1,6 @@
 name: Build Image
 
-# Reusable build of the controller image, called by ci-k3d-tests.yaml. It builds linux/amd64
+# Reusable build of the controller image, called by tests-integration.yaml. It builds linux/amd64
 # and linux/arm64 once per commit and uploads them as one OCI archive (the expo-image-oci
 # artifact). The k3d tests load the amd64 image from it, and publish-image.yaml pushes the
 # same archive to GitHub Container Registry, so nothing is built twice.
@@ -22,9 +22,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -41,8 +38,11 @@ jobs:
           build-args: |
             VERSION=${{ steps.version.outputs.version }}
           outputs: type=oci,dest=${{ runner.temp }}/expo-oci.tar
+          # Every run reads the cache. Only runs on main write it: exporting the full
+          # cache takes about two minutes, and a pull request's cache entries are
+          # never reused by another branch's run.
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
 
       - name: Upload image artifact
         uses: actions/upload-artifact@v4

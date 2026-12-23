@@ -25,9 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
@@ -347,12 +345,15 @@ func mapToExperiment(m map[string]any, globalMode string) experimentalv1.Experim
 	}
 	exp.Spec.Traffic = experimentalv1.TrafficMode(traffic)
 
-	// Apply trafficPercent: experiment override > global default > 10
-	tp := int32(10)
+	// Apply trafficPercent: experiment override > global default; split mode
+	// falls back to DefaultTrafficPercent, other modes leave it unset.
 	if tpVal, ok := m["trafficPercent"].(float64); ok {
-		tp = int32(tpVal)
+		tp := int32(tpVal)
+		exp.Spec.TrafficPercent = &tp
+	} else if exp.Spec.Traffic == experimentalv1.TrafficModeSplit {
+		tp := experimentalv1.DefaultTrafficPercent
+		exp.Spec.TrafficPercent = &tp
 	}
-	exp.Spec.TrafficPercent = &tp
 
 	// Apply replicas: experiment override > global default > 1
 	replicas := int32(1)
@@ -438,7 +439,7 @@ func validateModeRules(exp *experimentalv1.Experiment, mode string) []string {
 			issues = append(issues, warningPrefix+"spec.ttl is ignored in synced mode (Git owns expiry, not Expo)")
 		}
 		// Warn if trafficPercent is set to a non-default value (indicates intent for dynamic control)
-		if exp.Spec.TrafficPercent != nil && *exp.Spec.TrafficPercent != 10 {
+		if exp.Spec.TrafficPercent != nil && *exp.Spec.TrafficPercent != experimentalv1.DefaultTrafficPercent {
 			issues = append(issues,
 				warningPrefix+"spec.trafficPercent is static in synced mode; to adjust traffic dial live, use mode: dynamic")
 		}
@@ -492,10 +493,19 @@ func validateSpecValues(exp *experimentalv1.Experiment) []string {
 		issues = append(issues, fmt.Sprintf("spec.traffic must be none, split, or all, got %q", exp.Spec.Traffic))
 	}
 
-	// spec.trafficPercent: 0-100 when set.
+	// spec.trafficPercent: 0-100 when set. Only split mode uses it.
 	if exp.Spec.TrafficPercent != nil {
 		if p := *exp.Spec.TrafficPercent; p < 0 || p > 100 {
 			issues = append(issues, fmt.Sprintf("spec.trafficPercent must be between 0 and 100, got %d", p))
+		}
+		if exp.Spec.Traffic != experimentalv1.TrafficModeSplit {
+			traffic := exp.Spec.Traffic
+			if traffic == "" {
+				traffic = experimentalv1.TrafficModeNone
+			}
+			issues = append(issues, fmt.Sprintf(
+				"%sspec.trafficPercent is ignored when spec.traffic is %q; only split mode uses it",
+				warningPrefix, traffic))
 		}
 	}
 
@@ -507,6 +517,10 @@ func validateSpecValues(exp *experimentalv1.Experiment) []string {
 	// Semantic rule: split mode needs a host for the canary Ingress.
 	if exp.Spec.Traffic == experimentalv1.TrafficModeSplit && (exp.Spec.Host == nil || *exp.Spec.Host == "") {
 		issues = append(issues, "spec.host is required when spec.traffic is \"split\"")
+	}
+	// Semantic rule: all mode joins the production pool chosen by baselineSelector.
+	if exp.Spec.Traffic == experimentalv1.TrafficModeAll && len(exp.Spec.BaselineSelector) == 0 {
+		issues = append(issues, "spec.baselineSelector is required when spec.traffic is \"all\"")
 	}
 
 	// spec.ttl: must be a parseable duration when set.
@@ -552,26 +566,11 @@ func isValidLabelKey(s string) bool {
 	return (s[0] >= 'a' && s[0] <= 'z') || (s[0] >= '0' && s[0] <= '9')
 }
 
-// validateTTLFormat mirrors the controller's duration parsing: it accepts the
-// day suffix "d" in addition to Go's native h/m/s units.
+// validateTTLFormat accepts exactly what the controller accepts: it calls the
+// same parser, so compound values such as "1h30m" pass here too.
 func validateTTLFormat(s string) error {
-	if s == "" {
-		return fmt.Errorf("empty duration string")
-	}
-
-	unit := s[len(s)-1:]
-	switch unit {
-	case "d", "h", "m", "s":
-	default:
-		if _, err := time.ParseDuration(s); err != nil {
-			return fmt.Errorf("unrecognized duration %q (use e.g. 7d, 48h, 30m, 60s)", s)
-		}
-		return nil
-	}
-
-	num := strings.TrimSuffix(s, unit)
-	if _, err := strconv.ParseFloat(num, 64); err != nil {
-		return fmt.Errorf("unrecognized duration %q (use e.g. 7d, 48h, 30m, 60s)", s)
+	if _, err := experimentalv1.ParseTTL(s); err != nil {
+		return fmt.Errorf("unrecognized duration %q (use e.g. 7d, 48h, 1h30m, 60s): %w", s, err)
 	}
 	return nil
 }

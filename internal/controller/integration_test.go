@@ -1,17 +1,16 @@
 /*
 Copyright (c) 2026 Serge Aleynikov.
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License. You may obtain a copy of the
+License at
 
     http://www.apache.org/licenses/LICENSE-2.0
 
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
 */
 
 package controller
@@ -28,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 
 	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
@@ -348,15 +348,20 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			}, 10*time.Second, 1*time.Second).Should(Succeed())
 
 			By("Disabling Experiment")
-			// Refetch to get latest version
-			Expect(k8sClient.Get(ctx, types.NamespacedName{
-				Name:      exp.Name,
-				Namespace: namespace,
-			}, exp)).Should(Succeed())
-
-			enabled := false
-			exp.Spec.Enabled = &enabled
-			Expect(k8sClient.Update(ctx, exp)).Should(Succeed())
+			// The controller writes status concurrently, which bumps the
+			// resourceVersion, so re-read and retry on conflict.
+			Expect(retry.RetryOnConflict(retry.DefaultRetry, func() error {
+				current := &experimentalv1.Experiment{}
+				if err := k8sClient.Get(ctx, types.NamespacedName{
+					Name:      exp.Name,
+					Namespace: namespace,
+				}, current); err != nil {
+					return err
+				}
+				enabled := false
+				current.Spec.Enabled = &enabled
+				return k8sClient.Update(ctx, current)
+			})).Should(Succeed())
 
 			By("Verifying Deployment is deleted")
 			Eventually(func() bool {
@@ -558,16 +563,21 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 		})
 
 		It("should load-balance traffic in all mode (7.2)", func() {
+			By("Creating a baseline production pod for the experiment to join")
+			baselineLabels := map[string]string{testLabelKey: "traffic-all-prod"}
+			Expect(k8sClient.Create(ctx, newBaselinePod("traffic-all-prod-0", baselineLabels))).Should(Succeed())
+
 			exp := &experimentalv1.Experiment{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test-traffic-all",
 					Namespace: namespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:       testBranch,
-					WorkloadType: experimentalv1.WorkloadTypeDeployment,
-					Traffic:      experimentalv1.TrafficModeAll,
-					Replicas:     new(int32(2)),
+					Branch:           testBranch,
+					WorkloadType:     experimentalv1.WorkloadTypeDeployment,
+					Traffic:          experimentalv1.TrafficModeAll,
+					Replicas:         new(int32(2)),
+					BaselineSelector: baselineLabels,
 				},
 			}
 
@@ -597,14 +607,15 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			}, 10*time.Second, 1*time.Second).Should(Equal(experimentalv1.PhaseRunning))
 
 			By("Verifying TrafficServing for all mode (proportional)")
-			updated := &experimentalv1.Experiment{}
-			_ = k8sClient.Get(ctx, types.NamespacedName{
-				Name:      exp.Name,
-				Namespace: namespace,
-			}, updated)
-			// In all mode, traffic is proportional to replicas
-			// We expect a non-empty traffic serving status
-			Expect(updated.Status.TrafficServing).NotTo(BeEmpty())
+			// Two experiment replicas next to one baseline pod: two thirds of the pool.
+			Eventually(func() string {
+				updated := &experimentalv1.Experiment{}
+				_ = k8sClient.Get(ctx, types.NamespacedName{
+					Name:      exp.Name,
+					Namespace: namespace,
+				}, updated)
+				return updated.Status.TrafficServing
+			}, 10*time.Second, 1*time.Second).Should(Equal("67%"))
 		})
 	})
 

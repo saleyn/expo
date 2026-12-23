@@ -92,7 +92,7 @@ Features:
 
 5. **Monitor and Adjust**
    - Check status: `kubectl describe experiment <name>`
-   - Adjust traffic: `kubectl patch experiment <name> -p '{"spec":{"trafficPercent":25}}'`
+   - Adjust traffic: `kubectl patch experiment <name> --type merge -p '{"spec":{"trafficPercent":25}}'`
    - Review logs: `kubectl logs -l experiment=<name>`
 
 ### Advanced Patterns
@@ -136,6 +136,7 @@ targetClusters: ["eu-central-1"]
 ```yaml
 # Run for extended period
 traffic: all
+baselineSelector: {app: api}  # required in all mode
 replicas: 1
 ttl: "30d"  # Long TTL
 
@@ -180,6 +181,7 @@ ttl: "14d"
 # Production-like (full load testing)
 replicas: match-production
 traffic: all
+baselineSelector: {app: api}
 ttl: "21d"
 ```
 

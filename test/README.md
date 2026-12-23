@@ -148,6 +148,22 @@ make k3d-logs                     # View logs
 ✓ Should handle none mode (isolated)
 ```
 
+#### Traffic Distribution (k3d, `test/e2e/traffic_test.go`)
+
+These specs send real HTTP requests and count which pods answer. They install
+ingress-nginx from the vendored manifest in `test/e2e/testdata/`, run a
+production Deployment, Service and Ingress on `agnhost netexec` (whose
+`/hostname` endpoint returns the pod name), and send 1000 requests per
+measurement through a `kubectl port-forward` to the ingress controller.
+```
+✓ Split mode at 20% sends 15-25% of requests to the experiment
+✓ A live patch to 50% moves the share to 43-57%
+✓ All mode with 2 experiment pods next to 1 production pod sends 60-73%
+✓ Deleting either experiment returns all requests to production
+```
+The test clusters run without Traefik, so ingress-nginx is the only
+IngressClass. All images come from registry.k8s.io.
+
 #### ConfigMap Management (k3d)
 ```
 ✓ Should create ConfigMap from spec.config

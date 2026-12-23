@@ -1,17 +1,16 @@
 /*
 Copyright (c) 2026 Serge Aleynikov.
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License. You may obtain a copy of the
+License at
 
     http://www.apache.org/licenses/LICENSE-2.0
 
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
 */
 
 package webhook
@@ -28,8 +27,9 @@ import (
 	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
 
-// Admission webhook validation functions support all git providers (GitHub, GitLab, Gitea, etc.)
-// since they validate Experiment CRs at the Kubernetes API level, independent of git provider.
+// Admission webhook validation functions support all git providers (GitHub,
+// GitLab, Gitea, etc.) since they validate Experiment CRs at the Kubernetes API
+// level, independent of git provider.
 
 // AdmissionValidator validates Experiment resources at admission time
 type AdmissionValidator struct {
@@ -79,11 +79,17 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 		))
 	}
 
-	// 3. Validate traffic mode prerequisites
-	if (exp.Spec.Traffic == experimentalv1.TrafficModeSplit || exp.Spec.Traffic == experimentalv1.TrafficModeAll) &&
-		(exp.Spec.Host == nil || *exp.Spec.Host == "") {
+	// 3. Validate traffic mode prerequisites. Split mode routes by host through a
+	// canary Ingress; all mode joins the production pool chosen by baselineSelector.
+	if exp.Spec.Traffic == experimentalv1.TrafficModeSplit && (exp.Spec.Host == nil || *exp.Spec.Host == "") {
 		allErrors = append(allErrors, fmt.Sprintf(
 			"host field is required when traffic mode is '%s'",
+			exp.Spec.Traffic,
+		))
+	}
+	if exp.Spec.Traffic == experimentalv1.TrafficModeAll && len(exp.Spec.BaselineSelector) == 0 {
+		allErrors = append(allErrors, fmt.Sprintf(
+			"baselineSelector is required when traffic mode is '%s'",
 			exp.Spec.Traffic,
 		))
 	}

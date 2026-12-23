@@ -2,43 +2,63 @@
 
 ## Overview
 
-The `Experiment` custom resource allows teams to run experimental/feature branch code alongside production workloads in Kubernetes, with controlled traffic routing and automatic cleanup.
+The `Experiment` custom resource allows teams to run experimental/feature branch
+code alongside production workloads in Kubernetes, with controlled traffic
+routing and automatic cleanup.
 
 ## Experiment Resource
 
-**API Group:** `expo.aleynikov.org`  
-**Version:** `v1`  
+**API Group:** `expo.aleynikov.org`
+**Version:** `v1`
 **Kind:** `Experiment`
 
 ## Spec Fields
 
 ### Required Fields
 
-- **branch** (string): Git branch name or image tag identifier (e.g., `feature/checkout-v2`)
-- **workloadType** (string): Type of workload to create: `Deployment` or `StatefulSet`
+- **branch** (string): Git branch name or image tag identifier (e.g.,
+  `feature/checkout-v2`)
+- **workloadType** (string): Type of workload to create: `Deployment` or
+  `StatefulSet`
 
 ### Optional Fields
 
 #### Deployment Configuration
-- **image** (string): Container image URI. If omitted, derived from registry + branch name as `ghcr.io/org/app:branch-name`
+- **image** (string): Container image URI. If omitted, derived from registry +
+  branch name as `ghcr.io/org/app:branch-name`
 - **replicas** (integer, default: 1): Number of pod replicas
-- **config** (map): Configuration as key-value pairs, mounted to pods as ConfigMap
+- **config** (map): Configuration as key-value pairs, mounted to pods as
+  ConfigMap
 
 #### Traffic Control
 - **traffic** (string, default: `none`): Traffic routing mode
   - `none`: Experiment pods isolated (no user traffic)
-  - `split`: Manual canary via weighted Ingress (requires `trafficPercent` and `host`)
-  - `all`: Experiment pods join production Service pool
-- **trafficPercent** (integer, default: 10, range: 0-100): Percentage of traffic for split mode
+  - `split`: Manual canary via weighted Ingress (requires `trafficPercent` and
+    `host`)
+  - `all`: Experiment pods join production Service pool (requires
+    `baselineSelector`)
+- **trafficPercent** (integer, range: 0-100): Percentage of traffic for split
+  mode. When unset, split mode uses 1%, so an experiment that names no weight
+  exposes as few users as possible. Other modes ignore it, and `expo lint` warns
+  when it is set outside split mode
 
 #### Cluster & Environment
-- **baselineSelector** (map): Label selector to identify production pods for template copying
-- **targetClusters** ([]string): Clusters where experiment runs (empty = all clusters)
+- **baselineSelector** (map): Label selector to identify production pods. The
+  first matching pod's spec becomes the experiment's pod template: node-specific
+  fields (`nodeName`, `priority`, ephemeral containers, the injected
+  `kube-api-access-*` token volume) are dropped, and `image`, when set, replaces
+  the image of the first container. In `all` mode the experiment pods also carry
+  the baseline pod's labels, so the production Service selects them. Pods
+  labelled `experiment` are never treated as baseline pods
+- **targetClusters** ([]string): Clusters where experiment runs (empty = all
+  clusters)
 - **host** (string): Hostname for split mode canary Ingress
 
 #### Lifecycle Management
-- **enabled** (boolean, default: true): Whether experiment is active. Set to false to disable and cleanup
-- **ttl** (string): Time-to-live (e.g., `7d`, `48h`). After TTL expires, experiment auto-disables
+- **enabled** (boolean, default: true): Whether experiment is active. Set to
+  false to disable and cleanup
+- **ttl** (string): Time-to-live (e.g., `7d`, `48h`). After TTL expires,
+  experiment auto-disables
 
 #### Git Webhook Integration
 - **gitWebhookSecret** (string): Secret for validating git webhook signatures
@@ -54,14 +74,18 @@ The `Experiment` custom resource allows teams to run experimental/feature branch
   - `Failed`: Reconciliation failed
 
 - **podsReady** (string): Human-readable pod readiness (e.g., `2/2`)
-- **trafficServing** (string): Actual traffic percentage being served (e.g., `10%`)
-- **conditions** ([]Condition): Detailed status conditions (see Status Conditions section below)
+- **trafficServing** (string): Actual traffic percentage being served (e.g.,
+  `10%`)
+- **conditions** ([]Condition): Detailed status conditions (see Status
+  Conditions section below)
 - **message** (string): Human-readable error or status message
-- **observedGeneration** (integer): Reflects the generation of the most recently observed Experiment
+- **observedGeneration** (integer): Reflects the generation of the most recently
+  observed Experiment
 
 ## Status Conditions
 
-Conditions provide detailed diagnostic information about experiment state and health. Each condition has:
+Conditions provide detailed diagnostic information about experiment state and
+health. Each condition has:
 - **Type**: The condition name
 - **Status**: `True`, `False`, or `Unknown`
 - **Reason**: Machine-readable reason for the condition
@@ -70,7 +94,8 @@ Conditions provide detailed diagnostic information about experiment state and he
 
 ### ControllerActive
 
-Indicates whether the experiment controller is actively reconciling this experiment.
+Indicates whether the experiment controller is actively reconciling this
+experiment.
 
 | Field | Value |
 |-------|-------|
@@ -80,7 +105,8 @@ Indicates whether the experiment controller is actively reconciling this experim
 
 ### SpecValid
 
-Indicates whether the experiment specification is valid and passes all validation rules.
+Indicates whether the experiment specification is valid and passes all
+validation rules.
 
 | Field | Value |
 |-------|-------|
@@ -91,7 +117,8 @@ Indicates whether the experiment specification is valid and passes all validatio
 
 ### ResourcesCreated
 
-Indicates whether the Kubernetes resources (ConfigMap, Deployment/StatefulSet) have been successfully created.
+Indicates whether the Kubernetes resources (ConfigMap, Deployment/StatefulSet)
+have been successfully created.
 
 | Field | Value |
 |-------|-------|
@@ -103,7 +130,8 @@ Indicates whether the Kubernetes resources (ConfigMap, Deployment/StatefulSet) h
 
 ### TrafficRouted
 
-Indicates whether traffic routing is properly configured according to the experiment's traffic mode.
+Indicates whether traffic routing is properly configured according to the
+experiment's traffic mode.
 
 | Field | Value |
 |-------|-------|
@@ -188,7 +216,8 @@ spec:
   workloadType: Deployment
 ```
 
-**Result:** 1 replica of `feature-checkout-v2` branch, no user traffic, auto-cleanup in 7 days (default TTL).
+**Result:** 1 replica of `feature-checkout-v2` branch, no user traffic,
+auto-cleanup in 7 days (default TTL).
 
 ### Experiment with Configuration
 
@@ -226,7 +255,8 @@ spec:
   ttl: "7d"
 ```
 
-**Result:** 5% of traffic to experimental code, 95% to production. Adjust `trafficPercent` to change split live.
+**Result:** 5% of traffic to experimental code, 95% to production. Adjust
+`trafficPercent` to change split live.
 
 ### StatefulSet Experiment
 
@@ -243,7 +273,8 @@ spec:
     app: database
 ```
 
-**Result:** Stateful pods with ordinal naming (`db-schema-migration-0`, `db-schema-migration-1`), template copied from production.
+**Result:** Stateful pods with ordinal naming (`db-schema-migration-0`,
+`db-schema-migration-1`), template copied from production.
 
 ### Cluster-Targeted Experiment
 
@@ -262,7 +293,8 @@ spec:
   ttl: "2h"
 ```
 
-**Result:** Runs only on staging-eu and staging-us, not on production or other clusters.
+**Result:** Runs only on staging-eu and staging-us, not on production or other
+clusters.
 
 ## Traffic Modes in Detail
 
@@ -278,28 +310,95 @@ spec:
 - Creates experiment Service and canary Ingress with weighted routing
 - Requires `host` field (hostname for routing)
 - Only one experiment can use `split` per hostname
-- Requires `trafficPercent` (default 10, range 0-100)
+- `trafficPercent` sets the weight (range 0-100); when unset, the weight is 1%
 - Adjust live by patching `trafficPercent`
 - Use for: Gradual traffic exposure, manual monitoring before full rollout
 
 ```bash
 # Start canary
-kubectl patch experiment feature-checkout-v2 -p '{"spec":{"traffic":"split","trafficPercent":5}}'
+kubectl patch experiment feature-checkout-v2 --type merge -p '{"spec":{"traffic":"split","trafficPercent":5}}'
 
 # Increase traffic
-kubectl patch experiment feature-checkout-v2 -p '{"spec":{"trafficPercent":25}}'
+kubectl patch experiment feature-checkout-v2 --type merge -p '{"spec":{"trafficPercent":25}}'
 
 # Stop canary
-kubectl patch experiment feature-checkout-v2 -p '{"spec":{"traffic":"none"}}'
+kubectl patch experiment feature-checkout-v2 --type merge -p '{"spec":{"traffic":"none"}}'
 ```
 
 ### Mode: `all` (Shared Pool)
 
-- Experiment pods added to production Service endpoint pool
-- Requests load-balance across production + experiment pods
-- Roughly `M/(N+M)` traffic to experiment (M=experiment replicas, N=production replicas)
-- Use for: Parallel testing under full production load, side-by-side comparison
-- **Warning:** Stateful workloads require identical state; use with caution
+The experiment's pods join the production pods behind the same Services and take
+their share of normal production traffic. "All" refers to the traffic source:
+the experiment serves the same production traffic as every other pod in the
+pool. It does **not** send all traffic to the experiment. There is no Ingress
+and no weight to set; the share follows from the pod counts.
+
+**How the controller sets it up**
+
+1. `baselineSelector` names the production pods to join, for example `app:
+   checkout`. It is required in this mode: the admission webhook, `expo lint`
+   and `expo create --traffic all` reject an experiment without it, and the
+   controller marks such an experiment `Failed` with `SpecValid=False` (reason
+   `TrafficModeError`).
+2. The first matching production pod becomes the template for the experiment's
+   pods, without the fields that belong to that one pod (`nodeName`, `priority`,
+   ephemeral containers, the injected `kube-api-access-*` token volume). If
+   `image` is set, it replaces the image of the first container; otherwise the
+   experiment runs the production image. Pods labelled `experiment` are never
+   used as the template.
+3. The experiment's pods get the labels in `baselineSelector`, so every Service
+   that selects production pods by those labels also selects them. They keep
+   their own `experiment`, `experiment-name` and `app.kubernetes.io/managed-by:
+   expo` labels. The experiment's Deployment selects its pods by
+   `experiment-name` only, so the production Deployment never adopts them, and
+   scaling either one leaves the other alone.
+
+**How much traffic the experiment gets**
+
+Each pod in the pool gets about the same share, so with `N` production pods and
+`M` experiment replicas the experiment serves about `M / (N + M)` of the
+requests. `status.trafficServing` reports this share, rounded to a whole
+percent.
+
+| Production pods (N) | Experiment replicas (M) | Experiment share | `trafficServing` |
+|---|---|---|---|
+| 100 | 1 | 1/101 = 0.99% | `1%` |
+| 100 | 5 | 5/105 = 4.8% | `5%` |
+| 4 | 2 | 2/6 = 33.3% | `33%` |
+| 1 | 2 | 2/3 = 66.7% | `67%` |
+| 3 | 3 | 3/6 = 50% | `50%` |
+
+So yes: next to 100 production pods, one experiment pod gets about 1% of the
+traffic, the same as any single production pod. To change the share, change
+`replicas` (or scale production). Adding replicas raises the share, never to
+100%: production keeps serving alongside the experiment.
+
+The table assumes the pool is balanced per request, as ingress-nginx does for
+the Services behind its Ingresses. Traffic that reaches the Service directly is
+balanced by kube-proxy per connection, so long-lived connections (HTTP
+keep-alive, gRPC, WebSockets) can give one pod more or less than its share.
+`trafficServing` is computed from the pod counts the controller sees; it is not
+a measurement.
+
+**Example**
+
+```yaml
+spec:
+  branch: feature/cache-v2
+  image: ghcr.io/mycompany/checkout:feature-cache-v2
+  traffic: all
+  replicas: 1
+  baselineSelector:
+    app: checkout   # the label the production Service selects on
+```
+
+- Use for: testing under real production load, side-by-side comparison with
+  production pods on the same requests
+- **Warning:** nothing filters or limits the requests an experiment pod gets in
+  this mode. A broken pod serves real users until its readiness probe (copied
+  from production) fails. For risky changes start with `split` at a low weight.
+  Stateful workloads need the experiment to share production's state; use with
+  caution
 
 ## Lifecycle
 
@@ -331,11 +430,15 @@ kubectl patch experiment feature-checkout-v2 -p '{"spec":{"traffic":"none"}}'
 
 ## Best Practices
 
-1. **Start with traffic: none** - Validate logs and metrics before exposing to users
-2. **Use realistic replicas** - Mirror production replica count for accurate testing
+1. **Start with traffic: none** - Validate logs and metrics before exposing to
+   users
+2. **Use realistic replicas** - Mirror production replica count for accurate
+   testing
 3. **Set appropriate TTL** - Prevent forgotten experiments accumulating
-4. **Use baselineSelector** - Copy production pod template for infrastructure parity
-5. **Isolate writes** - Use feature flags or staging databases to prevent data corruption
+4. **Use baselineSelector** - Copy production pod template for infrastructure
+   parity
+5. **Isolate writes** - Use feature flags or staging databases to prevent data
+   corruption
 6. **Document branch naming** - Use `feature/`, `bugfix/` prefixes for clarity
 7. **Monitor status** - Watch `phase`, `message`, and conditions for issues
 

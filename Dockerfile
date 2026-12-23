@@ -1,7 +1,10 @@
 # Build the manager binary
 # Override BASE_IMAGE to build from another registry, e.g. docker.io/library/golang:1.26
 ARG BASE_IMAGE=golang:1.26
-FROM ${BASE_IMAGE} AS builder
+# The builder runs on the build host's platform and cross-compiles for TARGETOS/TARGETARCH
+# (see the go build line below). Without --platform, a linux/arm64 build would run the whole
+# Go toolchain under QEMU emulation.
+FROM --platform=$BUILDPLATFORM ${BASE_IMAGE} AS builder
 ARG TARGETOS
 ARG TARGETARCH
 # Set by --build-arg VERSION=<version>; the manager reports it at startup and in expo_build_info.

@@ -66,12 +66,10 @@ var _ = BeforeSuite(func() {
 	// +kubebuilder:scaffold:scheme
 
 	By("bootstrapping test environment")
-	crdDir := "testdata/crds"
-	if _, err := os.Stat(crdDir); err != nil {
-		crdDir = filepath.Join("..", "..", configVolumeName, "crd", "bases")
-	}
+	// The CRDs `make manifests` generates, so the tests always run against the
+	// current API. configVolumeName is "config", the directory's name.
 	testEnv = &envtest.Environment{
-		CRDDirectoryPaths:     []string{crdDir},
+		CRDDirectoryPaths:     []string{filepath.Join("..", "..", configVolumeName, "crd", "bases")},
 		ErrorIfCRDPathMissing: true,
 	}
 
@@ -92,12 +90,14 @@ var _ = BeforeSuite(func() {
 	By("starting the controller manager")
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		Scheme: scheme.Scheme,
+		Cache:  CacheOptions(),
 	})
 	Expect(err).NotTo(HaveOccurred())
 
 	err = (&ExperimentReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:    mgr.GetClient(),
+		Scheme:    mgr.GetScheme(),
+		APIReader: mgr.GetAPIReader(),
 	}).SetupWithManager(mgr)
 	Expect(err).NotTo(HaveOccurred())
 

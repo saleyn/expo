@@ -34,6 +34,11 @@ const (
 	TrafficModeAll TrafficMode = "all"
 )
 
+// DefaultTrafficPercent is the canary weight a split experiment gets when
+// spec.trafficPercent is not set. It is deliberately small: an experiment that
+// names no weight exposes as few users as possible until someone raises it.
+const DefaultTrafficPercent int32 = 1
+
 // WorkloadType defines the type of workload to create for the experiment
 // +kubebuilder:validation:Enum=Deployment;StatefulSet
 type WorkloadType string
@@ -88,11 +93,12 @@ type ExperimentSpec struct {
 	// +kubebuilder:default=none
 	Traffic TrafficMode `json:"traffic,omitempty"`
 
-	// TrafficPercent is the percentage of traffic for split mode (0-100)
+	// TrafficPercent is the percentage of traffic for split mode (0-100).
+	// When unset, split mode uses DefaultTrafficPercent (1). Other modes
+	// ignore it, so it has no API-server default: an unset field stays unset.
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=100
 	// +optional
-	// +kubebuilder:default=10
 	TrafficPercent *int32 `json:"trafficPercent,omitempty"`
 
 	// BaselineSelector selects production pods for template copying

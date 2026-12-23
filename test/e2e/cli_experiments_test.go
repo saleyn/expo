@@ -4,17 +4,16 @@
 /*
 Copyright (c) 2026 Serge Aleynikov.
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License. You may obtain a copy of the
+License at
 
     http://www.apache.org/licenses/LICENSE-2.0
 
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
 */
 
 package e2e
@@ -40,7 +39,8 @@ const (
 	cliTestHost       = "cli-test.example.com"
 )
 
-// runExpCLI runs the expo command tree against the cluster in KUBECONFIG and returns its output.
+// runExpCLI runs the expo command tree against the cluster in KUBECONFIG and
+// returns its output.
 func runExpCLI(args ...string) (string, error) {
 	root := expcmd.NewRootCmd()
 	var out bytes.Buffer
@@ -52,7 +52,8 @@ func runExpCLI(args ...string) (string, error) {
 	return out.String(), err
 }
 
-// kubectlGet reads one field of the test experiment with a kubectl jsonpath expression.
+// kubectlGet reads one field of the test experiment with a kubectl jsonpath
+// expression.
 func kubectlGet(jsonpath string) string {
 	cmd := exec.Command("kubectl", "get", "experiment", cliTestExperiment,
 		"-n", cliTestNamespace, "-o", "jsonpath="+jsonpath)

@@ -1,17 +1,16 @@
 /*
 Copyright (c) 2026 Serge Aleynikov.
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License. You may obtain a copy of the
+License at
 
     http://www.apache.org/licenses/LICENSE-2.0
 
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
 */
 
 package webhook
@@ -102,6 +101,7 @@ func TestAdmissionValidator_ValidateTrafficMode(t *testing.T) {
 		name      string
 		traffic   experimentalv1.TrafficMode
 		host      *string
+		baseline  map[string]string
 		allowed   bool
 		msgSubstr string
 	}{
@@ -130,6 +130,18 @@ func TestAdmissionValidator_ValidateTrafficMode(t *testing.T) {
 			host:      nil,
 			allowed:   false,
 			msgSubstr: "host field is required",
+		}, {
+			name:      "all mode with baselineSelector and no host",
+			traffic:   experimentalv1.TrafficModeAll,
+			baseline:  map[string]string{"app": "checkout"},
+			allowed:   true,
+			msgSubstr: testValidationPassed,
+		},
+		{
+			name:      "all mode without baselineSelector",
+			traffic:   experimentalv1.TrafficModeAll,
+			allowed:   false,
+			msgSubstr: "baselineSelector is required",
 		},
 	}
 
@@ -143,10 +155,11 @@ func TestAdmissionValidator_ValidateTrafficMode(t *testing.T) {
 					Namespace: testNamespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:       testBranch,
-					WorkloadType: experimentalv1.WorkloadTypeDeployment,
-					Traffic:      tt.traffic,
-					Host:         tt.host,
+					Branch:           testBranch,
+					WorkloadType:     experimentalv1.WorkloadTypeDeployment,
+					Traffic:          tt.traffic,
+					Host:             tt.host,
+					BaselineSelector: tt.baseline,
 				},
 			}
 

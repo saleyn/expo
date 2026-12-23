@@ -22,19 +22,26 @@ markdown_extensions:
   - tables
   - toc:
       permalink: true
+  # Includes the YAML files in examples/ into the pages, so they render on the site.
+  # Paths are relative to the repository root, where mkdocs runs.
+  - pymdownx.snippets:
+      base_path: ['.']
+      check_paths: true
+  - pymdownx.superfences
 
 nav:
   - Home: index.md
   - Getting started:
-      - Quick start: quickstart.md
-      - Deployment: deployment.md
-      - CLI reference: cli.md
+    - Quick start: quickstart.md
+    - Deployment: deployment.md
+    - CLI reference: cli.md
   - Reference:
-      - API: api.md
-      - Helm values schema: helm-values-schema.md
-      - Configuration overrides: config-overrides.md
+    - API: api.md
+    - Helm values schema: helm-values-schema.md
+    - Configuration overrides: config-overrides.md
+  - Examples: examples.md
   - Guides:
-      - Dual-mode templating: helm-templating-dual-mode.md
-      - Webhook setup: webhook-setup.md
-      - Best practices: best-practices.md
-      - Troubleshooting: troubleshooting.md
+    - Dual-mode templating: helm-templating-dual-mode.md
+    - Webhook setup: webhook-setup.md
+    - Best practices: best-practices.md
+    - Troubleshooting: troubleshooting.md

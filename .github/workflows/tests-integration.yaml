@@ -421,6 +421,15 @@ jobs:
         run: |
           sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d image import /tmp/images/expo.tar -c expo-gateway
 
+      - name: Build and import the tag propagation test app
+        # The tag propagation specs run test/images/propagator, under the image name
+        # they expect; test/run-k3d-tests.sh builds it the same way.
+        run: |
+          CGO_ENABLED=0 go build -o /tmp/images/propagator ./test/images/propagator
+          sudo podman build -f test/images/propagator/Dockerfile -t localhost/expo-propagator:e2e /tmp/images
+          sudo podman save -o /tmp/images/propagator.tar localhost/expo-propagator:e2e
+          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d image import /tmp/images/propagator.tar -c expo-gateway
+
       - name: Import cached test images
         uses: ./.github/actions/cluster-images
         with:
@@ -448,11 +457,13 @@ jobs:
         run: |
           make deploy IMG=localhost:5000/expo:${{ github.sha }}
           # The Deployment controller updates the object during rollout, so a replace can
-          # lose a race with a conflict. Each try re-reads the object.
+          # lose a race with a conflict. Each try re-reads the object. The tag
+          # propagation specs also need --group-edge-isolation.
           replaced=false
           for _ in 1 2 3 4 5; do
             if kubectl get deployment expo-controller-manager -n expo-system -o yaml |
               sed "s/--traffic-backend=nginx/--traffic-backend=gateway/" |
+              sed -E 's/^( *)- --traffic-backend=(.*)$/&\n\1- --group-edge-isolation/' |
               kubectl replace -f -; then
               replaced=true
               break

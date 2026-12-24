@@ -439,7 +439,8 @@ jobs:
         # Envoy Gateway also installs the Gateway API CRDs, which the controller needs
         # at startup on the gateway backend.
         run: |
-          helm install eg oci://docker.io/envoyproxy/gateway-helm --version 1.10.1 \
+          . .github/ci-versions.env
+          helm install eg oci://docker.io/envoyproxy/gateway-helm --version "$ENVOY_GATEWAY_VERSION" \
             --namespace envoy-gateway-system --create-namespace --wait --timeout 10m
           kubectl wait --for=condition=Available deployment/envoy-gateway -n envoy-gateway-system --timeout=300s
 

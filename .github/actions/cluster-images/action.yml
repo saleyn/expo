@@ -14,7 +14,7 @@ runs:
       uses: actions/cache@v4
       with:
         path: ${{ runner.temp }}/images
-        key: images-${{ hashFiles(inputs.list) }}-v1
+        key: images-${{ hashFiles(inputs.list, '.github/ci-versions.env') }}-v1
 
     - name: Pull and import images
       shell: bash

@@ -431,3 +431,7 @@ helm-history: ## Show Helm release history.
 .PHONY: helm-rollback
 helm-rollback: ## Rollback to previous Helm release.
 	$(HELM) rollback $(HELM_RELEASE) --namespace $(HELM_NAMESPACE)
+
+.PHONY: update-ci-versions
+update-ci-versions: ## Update the pinned CI tool versions (k3d, Helm 3, kubeconform, Envoy Gateway) to the latest releases.
+	python3 hack/update-ci-versions.py

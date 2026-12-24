@@ -19,7 +19,8 @@ CLUSTER_NAME="${1:-expo-test}"
 IMG="${2:-localhost/expo:k3d}"
 CLEANUP="${3:-true}"
 TRAFFIC_BACKEND="${TRAFFIC_BACKEND:-nginx}"
-ENVOY_GATEWAY_VERSION="${ENVOY_GATEWAY_VERSION:-1.10.1}"
+# Pinned versions, shared with the CI workflows.
+. "$(dirname "$0")/../.github/ci-versions.env"
 
 PODMAN_SOCKET="/run/podman/podman.sock"
 DOCKER_HOST_VALUE="unix://${PODMAN_SOCKET}"

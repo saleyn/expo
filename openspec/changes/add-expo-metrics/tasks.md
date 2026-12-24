@@ -23,7 +23,7 @@
 
 ## 5. Documentation
 
-- [x] 5.1 Add a metrics reference under `docs/` (e.g. `docs/metrics.md`) listing every `expo_` metric with type, labels, and meaning, noting the upstream controller-runtime/client-go metrics operators should use for reconcile/API/webhook health, and give example PromQL (failed-experiment count, TTL-disable rate, signature-rejection alert); verify the page is linked from `mkdocs.yml` and `mkdocs build` succeeds
+- [x] 5.1 Add a metrics reference under `docs/` (e.g. `docs/metrics.md`) listing every `expo_` metric with type, labels, and meaning, noting the upstream controller-runtime/client-go metrics operators should use for reconcile/API/webhook health, and give example PromQL (failed-experiment count, TTL-disable rate, signature-rejection alert); verify the page is linked from `mkdocs.yaml` and `mkdocs build` succeeds
 - [x] 5.2 Update `docs/architecture.md` to describe observability as a part of the system: that the controller exposes `expo_` metrics (fleet state via a scrape-time cache collector, lifecycle/webhook counters) on the existing metrics endpoint, scraped by the existing `ServiceMonitor`, with no API-server load; add or annotate the metrics endpoint in the components diagram and link the new metrics reference; verify `mkdocs build` succeeds and the architecture page renders the metrics flow
 
 ## 6. Integration verification

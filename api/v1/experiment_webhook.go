@@ -104,6 +104,28 @@ func SetTrafficBackend(backend string) { trafficBackend = backend }
 // GetTrafficBackend returns the backend set by SetTrafficBackend.
 func GetTrafficBackend() string { return trafficBackend }
 
+// groupEdgeIsolation is the manager's --group-edge-isolation setting.
+var groupEdgeIsolation bool
+
+// SetGroupEdgeIsolation records whether the manager runs with
+// --group-edge-isolation, for admission checks.
+func SetGroupEdgeIsolation(enabled bool) { groupEdgeIsolation = enabled }
+
+// GetGroupEdgeIsolation returns the setting recorded by SetGroupEdgeIsolation.
+func GetGroupEdgeIsolation() bool { return groupEdgeIsolation }
+
+// GroupNeedsEdgeIsolation returns a message when a split spec sets
+// experimentGroup and enabled is false, and "" otherwise. Without the flag no
+// edge strips an inbound tag, so a client could place itself in the group.
+func GroupNeedsEdgeIsolation(spec *ExperimentSpec, enabled bool) string {
+	if enabled || spec.Traffic != TrafficModeSplit ||
+		spec.ExperimentGroup == nil || *spec.ExperimentGroup == "" {
+		return ""
+	}
+	return "spec.experimentGroup needs the manager flag --group-edge-isolation, " +
+		"which makes the edge strip inbound tags"
+}
+
 // BackendSpecificField is a split-mode field that only some traffic backends
 // honor. Accepting it under another backend would make the same experiment file
 // behave differently, so admission rejects it there and lint reports it.
@@ -119,10 +141,17 @@ type BackendSpecificField struct {
 }
 
 // BackendSpecificFields lists the split-mode fields that not every backend
-// honors. It is empty: every current field behaves the same on nginx and
-// gateway. A field added later for one backend only, such as a percentage
-// within a match rule, is listed here.
-var BackendSpecificFields []BackendSpecificField
+// honors. experimentGroup is honored only by gateway, where it shares a
+// membership tag across services; nginx cannot route on that tag.
+var BackendSpecificFields = []BackendSpecificField{
+	{
+		Path:     "spec.experimentGroup",
+		Backends: []string{TrafficBackendGateway},
+		IsSet: func(spec *ExperimentSpec) bool {
+			return spec.ExperimentGroup != nil && *spec.ExperimentGroup != ""
+		},
+	},
+}
 
 // UnsupportedSplitFields returns one message per backend-specific field that a
 // split experiment sets and backend does not honor. With an empty backend, a

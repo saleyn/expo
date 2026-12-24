@@ -48,7 +48,7 @@ var (
 	experimentInfoDesc = prometheus.NewDesc(
 		"expo_experiment_info",
 		"Experiment inventory. Always 1; the labels hold the Experiment's facts.",
-		[]string{labelValueExperiment, labelNamespace, "branch", "workload", "traffic", "phase"}, nil)
+		[]string{labelValueExperiment, labelNamespace, "branch", "workload", "traffic", "phase", "group"}, nil)
 
 	experimentConditionDesc = prometheus.NewDesc(
 		"expo_experiment_condition",
@@ -103,8 +103,14 @@ func collectExperiment(ch chan<- prometheus.Metric, exp *experimentalv1.Experime
 	name, ns := exp.Name, exp.Namespace
 	traffic := string(exp.Spec.Traffic)
 
+	// group is empty for an experiment without an experimentGroup. It maps each
+	// experiment to the membership tag its service shares with the group.
+	group := ""
+	if exp.Spec.ExperimentGroup != nil {
+		group = *exp.Spec.ExperimentGroup
+	}
 	ch <- prometheus.MustNewConstMetric(experimentInfoDesc, prometheus.GaugeValue, 1,
-		name, ns, exp.Spec.Branch, string(exp.Spec.WorkloadType), traffic, string(exp.Status.Phase))
+		name, ns, exp.Spec.Branch, string(exp.Spec.WorkloadType), traffic, string(exp.Status.Phase), group)
 
 	for _, cond := range exp.Status.Conditions {
 		ch <- prometheus.MustNewConstMetric(experimentConditionDesc, prometheus.GaugeValue, 1,

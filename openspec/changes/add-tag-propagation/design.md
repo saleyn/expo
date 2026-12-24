@@ -37,6 +37,18 @@ Routing never matches the composite `baggage` header: data planes cannot reliabl
 
 **7. Reversibility inherits from the gateway backend.** The per-hop header-match rules and the edge strip/set filters are added to existing production routes the same reversible, annotated way the gateway backend already edits routes, and `CleanupSplit` removes them. No new ownership model.
 
+### Decision: Tag propagation is opt-in, with an edge role annotation
+
+Enabled by the manager flag `--group-edge-isolation` (default off). The platform
+owner writes the edge strip on every rule of the edge route; the controller only
+verifies it. The external
+route is marked `expo.aleynikov.org/tag-role: edge` by the platform owner, and
+the per-hop variant rules go on a separate route marked `tag-role: internal`.
+With the flag on, a grouped experiment on a route without the edge annotation
+fails with a configuration error. With the flag off, admission rejects
+`experimentGroup`. The annotation sits on the Gateway-owned route, not in the
+Experiment, so the app team cannot opt its own route into the trust boundary.
+
 ## Risks / Trade-offs
 
 - **Coherence is only as strong as the weakest hop** → fallback is always safe (production), and the coverage metric (decision 6) surfaces gaps; documented as a prerequisite, not a silent guarantee.

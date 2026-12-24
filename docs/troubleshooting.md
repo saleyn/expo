@@ -133,6 +133,40 @@ kubectl logs -n ingress-nginx -l app.kubernetes.io/name=nginx-ingress
 - Verify host name matches: `kubectl get ingress -o yaml | grep host`
 - Increase traffic percentage: `expo set-traffic <name> --percent 50`
 
+### Split not applied on the gateway backend
+
+**Symptom:** `TrafficRouted` is `False` with reason `TrafficConfigError`, and the
+production `HTTPRoute` has no experiment backend.
+
+```bash
+# The message names the problem
+kubectl get experiment <name> -o jsonpath='{.status.conditions[?(@.type=="TrafficRouted")].message}'
+
+# The routes that list the host
+kubectl get httproute -o custom-columns=NAME:.metadata.name,HOSTS:.spec.hostnames,ROLE:.metadata.annotations.expo\.aleynikov\.org/tag-role
+```
+
+**Solution:**
+- Keep exactly one `HTTPRoute` per host, not counting routes marked
+  `expo.aleynikov.org/tag-role: internal`.
+- If the message names Gateway API limits, reduce the route's rules or weights.
+- With `experimentGroup`, follow the message table in the
+  [tag propagation guide](tag-propagation.md#troubleshooting): it covers the
+  manager flag, the route roles, the edge strip and the internal route.
+
+### Tagged requests reach production
+
+**Symptom:** Requests selected at the edge reach the experiment of the first
+service, but production of the next one.
+
+**Cause:** A hop between them did not forward `baggage`, or did not set
+`x-expo-group` from it. The internal route matches the header only.
+
+**Solution:** Make each service copy `baggage` and set `x-expo-group` on its
+outgoing calls, or let the mesh do it. Check the
+[propagation coverage](metrics.md#propagation-coverage-emitted-by-the-app-or-the-mesh)
+to find the hop that drops the tag.
+
 ### "all" mode not load balancing
 
 **Symptom:** Only production pods get traffic, experiment pods ignored
@@ -377,22 +411,20 @@ Experiment name must follow convention: experiment-dyn-* (e.g., experiment-dyn-c
 
 **Root cause:** Experiment name doesn't follow the required naming convention `experiment-dyn-*` for dynamic mode.
 
+This happens when an Experiment is written by hand. `expo apply` and the chart
+add the prefix themselves, so create experiments from an experiment file:
+
 **Solution:**
 ```bash
-# Rename your experiment to follow the convention
+# Remove the misnamed experiment
 kubectl delete experiment <bad-name> -n <namespace>
 
-# Create with correct name
-cat <<EOF | kubectl apply -f -
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-checkout-v2    # Must start with experiment-dyn-
-  namespace: <namespace>
-spec:
-  branch: feature/checkout-v2
-  workloadType: Deployment
+# Recreate it from an experiment file; expo names it experiment-dyn-checkout-v2
+cat > checkout-v2.yaml <<EOF
+branch: feature/checkout-v2
+namespace: <namespace>
 EOF
+expo apply -f checkout-v2.yaml
 ```
 
 #### Cluster Targeting Error
@@ -725,6 +757,17 @@ expo lint examples/experiments/
 # Warns about TTL in synced mode:
 # "spec.ttl is ignored in synced mode (Git owns expiry, not Expo)"
 ```
+
+### experimentGroup ignored in synced mode
+
+**Symptom:** A synced experiment sets `experimentGroup`, but no tag routing
+appears.
+
+**Cause:** Synced experiments are plain objects with no controller behind them,
+so nothing sets up the group's routes. The chart does not render the key.
+
+**Solution:** Use `mode: dynamic` for grouped experiments. `expo lint` warns:
+`spec.experimentGroup is ignored in synced mode (tag propagation needs the controller)`.
 
 ### Mode mismatch causing resource conflicts
 

@@ -45,6 +45,24 @@ const (
 	maxRuleMatches   = 64
 
 	experimentServicePort = 80
+
+	// groupHeader is the promoted routing header that carries an experiment
+	// group's membership tag. Routing matches this header, never the baggage
+	// entry it is promoted from.
+	groupHeader = "x-expo-group"
+	// groupBaggage is the baggage header and the key of the group entry in it,
+	// the carrier that OpenTelemetry context propagation forwards across hops.
+	groupBaggage    = "baggage"
+	groupBaggageKey = "expo.group"
+
+	// annotationTagRole marks the HTTPRoute that the platform owner exposes
+	// outside the cluster. An experimentGroup needs the edge role, set by the
+	// platform owner, so that the strip in front of membership is theirs.
+	annotationTagRole = "expo.aleynikov.org/tag-role"
+	tagRoleEdge       = "edge"
+	// tagRoleInternal marks the HTTPRoute that sibling services call. The
+	// per-hop variant rules of a grouped experiment go there, never on the edge.
+	tagRoleInternal = "internal"
 )
 
 // splitRecord is the value of annotationSplit.
@@ -58,11 +76,11 @@ type splitRecord struct {
 }
 
 // gatewayRouter realizes split mode on the production Gateway API HTTPRoute for
-// the experiment's host. Gateway API gives a tie between two routes for the same
-// host and path to the older route, so a separate experiment route would get no
-// traffic. The router therefore adds the experiment Service to the production
-// route's rules, records what it changed in annotationSplit, and undoes exactly
-// that on cleanup. It never creates or deletes a route.
+// the experiment's host. Gateway API gives a tie between two routes for the
+// same host and path to the older route, so a separate experiment route would
+// get no traffic. The router therefore adds the experiment Service to the
+// production route's rules, records what it changed in annotationSplit, and
+// undoes exactly that on cleanup. It never creates or deletes a route.
 type gatewayRouter struct {
 	r *ExperimentReconciler
 }
@@ -78,6 +96,10 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 		return configErrorf("split mode needs spec.host under the %s backend", TrafficBackendGateway)
 	}
 	host := *exp.Spec.Host
+	grouped := exp.Spec.ExperimentGroup != nil && *exp.Spec.ExperimentGroup != ""
+	if grouped && !g.r.GroupEdgeIsolation {
+		return configErrorf("experimentGroup needs the manager flag --group-edge-isolation")
+	}
 
 	routes := &gatewayv1.HTTPRouteList{}
 	if err := g.r.List(ctx, routes, client.InNamespace(exp.Namespace)); err != nil {
@@ -86,7 +108,7 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 	var matches []string
 	var target *gatewayv1.HTTPRoute
 	for i := range routes.Items {
-		if routeServesHost(&routes.Items[i], host) {
+		if routeServesHost(&routes.Items[i], host) && routeRole(&routes.Items[i]) != tagRoleInternal {
 			target = &routes.Items[i]
 			matches = append(matches, target.Name)
 		}
@@ -101,10 +123,29 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 			exp.Namespace, host, strings.Join(matches, ", "))
 	}
 
-	// A route this experiment weighted for an earlier host is restored first.
+	// A grouped experiment also needs the internal route that sibling services
+	// call. It is checked before anything is written, so a route that cannot
+	// take the rules leaves every route unchanged.
+	var internal *gatewayv1.HTTPRoute
+	if grouped {
+		var err error
+		if internal, err = internalRouteFor(routes.Items, host); err != nil {
+			return err
+		}
+		probe := internal.DeepCopy()
+		stripTagRules(probe, exp)
+		if err := applyTagRules(probe, exp); err != nil {
+			return err
+		}
+	}
+
+	// Routes that this experiment changed for an earlier host are restored first.
 	for i := range routes.Items {
 		route := &routes.Items[i]
-		if route.Name != target.Name && weightedBy(route, exp) {
+		if route.Name == target.Name {
+			continue
+		}
+		if weightedBy(route, exp) {
 			if err := g.update(ctx, route, func(rt *gatewayv1.HTTPRoute) error {
 				stripSplit(rt, exp)
 				return nil
@@ -112,19 +153,43 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 				return err
 			}
 		}
+		if routeRole(route) == tagRoleInternal && (internal == nil || internal.Name != route.Name) &&
+			hasTagRules(route, exp) {
+			if err := g.update(ctx, route, func(rt *gatewayv1.HTTPRoute) error {
+				stripTagRules(rt, exp)
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
 	}
 
-	return g.update(ctx, target, func(rt *gatewayv1.HTTPRoute) error {
+	if err := g.update(ctx, target, func(rt *gatewayv1.HTTPRoute) error {
+		if grouped {
+			if err := checkEdgeRoute(rt); err != nil {
+				return err
+			}
+		}
 		if rec := readSplitRecord(rt); rec != nil && rec.Experiment != exp.Name {
 			return configErrorf("HTTPRoute %s is already weighted for experiment %s", rt.Name, rec.Experiment)
 		}
 		stripSplit(rt, exp)
 		return applySplit(rt, exp)
+	}); err != nil {
+		return err
+	}
+	if internal == nil {
+		return nil
+	}
+	return g.update(ctx, internal, func(rt *gatewayv1.HTTPRoute) error {
+		stripTagRules(rt, exp)
+		return applyTagRules(rt, exp)
 	})
 }
 
 // CleanupSplit restores every route in the namespace that the experiment
-// weighted. With no such route, or no HTTPRoute kind at all, it does nothing.
+// weighted, and removes the tag rules it added to internal routes. With no such
+// route, or no HTTPRoute kind at all, it does nothing.
 func (g *gatewayRouter) CleanupSplit(ctx context.Context, exp *experimentalv1.Experiment) error {
 	routes := &gatewayv1.HTTPRouteList{}
 	if err := g.r.List(ctx, routes, client.InNamespace(exp.Namespace)); err != nil {
@@ -134,22 +199,27 @@ func (g *gatewayRouter) CleanupSplit(ctx context.Context, exp *experimentalv1.Ex
 		return fmt.Errorf("failed to list HTTPRoutes: %w", err)
 	}
 	for i := range routes.Items {
-		if !weightedBy(&routes.Items[i], exp) {
-			continue
-		}
-		if err := g.update(ctx, &routes.Items[i], func(rt *gatewayv1.HTTPRoute) error {
-			stripSplit(rt, exp)
-			return nil
-		}); err != nil {
-			return err
+		route := &routes.Items[i]
+		switch {
+		case weightedBy(route, exp):
+			if err := g.update(ctx, route, func(rt *gatewayv1.HTTPRoute) error {
+				stripSplit(rt, exp)
+				return nil
+			}); err != nil {
+				return err
+			}
+		case routeRole(route) == tagRoleInternal && hasTagRules(route, exp):
+			if err := g.update(ctx, route, func(rt *gatewayv1.HTTPRoute) error {
+				stripTagRules(rt, exp)
+				return nil
+			}); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-// update applies mutate to a copy of route and writes it only when it changed.
-// A conflict re-reads the route and applies mutate again, so a concurrent writer
-// is never overwritten.
 func (g *gatewayRouter) update(ctx context.Context, route *gatewayv1.HTTPRoute, mutate func(*gatewayv1.HTTPRoute) error) error {
 	current := route
 	first := true
@@ -184,12 +254,14 @@ func routeServesHost(route *gatewayv1.HTTPRoute, host string) bool {
 // weightedBy reports whether exp has changed route: the route's record names
 // it, or the route still refers to the experiment Service or carries its rules.
 func weightedBy(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) bool {
+	if routeRole(route) == tagRoleInternal {
+		return false // An internal route carries tag rules, not weights.
+	}
 	if rec := readSplitRecord(route); rec != nil && rec.Experiment == exp.Name {
 		return true
 	}
-	prefix := matchRuleNamePrefix(exp)
 	for _, rule := range route.Spec.Rules {
-		if rule.Name != nil && strings.HasPrefix(string(*rule.Name), prefix) {
+		if ownsRule(rule, exp) {
 			return true
 		}
 		if experimentRefIndex(rule.BackendRefs, serviceNameFor(exp), route.Namespace) >= 0 {
@@ -251,11 +323,9 @@ func stripSplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) {
 		rec = nil
 	}
 	service := serviceNameFor(exp)
-	prefix := matchRuleNamePrefix(exp)
-
 	rules := make([]gatewayv1.HTTPRouteRule, 0, len(route.Spec.Rules))
 	for i, rule := range route.Spec.Rules {
-		if rule.Name != nil && strings.HasPrefix(string(*rule.Name), prefix) {
+		if ownsRule(rule, exp) {
 			continue
 		}
 		if idx := experimentRefIndex(rule.BackendRefs, service, route.Namespace); idx >= 0 {
@@ -320,10 +390,11 @@ func applySplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) erro
 			rule.BackendRefs[j].Weight = new(weightOf(ref) * (100 - p))
 		}
 		rec.Weights[i] = saved
-		rule.BackendRefs = append(rule.BackendRefs, experimentBackendRef(service, int32(int64(p)*total)))
+		rule.BackendRefs = append(rule.BackendRefs,
+			experimentBackendRef(service, int32(int64(p)*total), exp.Spec.ExperimentGroup))
 
 		if len(extras) > 0 {
-			mr, err := matchRule(route.Name, i, rule, extras, matchRuleNamePrefix(exp), service)
+			mr, err := matchRule(route.Name, i, rule, extras, matchRuleNamePrefix(exp), service, exp.Spec.ExperimentGroup)
 			if err != nil {
 				return err
 			}
@@ -350,6 +421,139 @@ func applySplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) erro
 	return nil
 }
 
+// checkEdgeRoute returns a configuration error unless route is marked as the
+// edge and every rule strips the inbound tag. The controller only verifies the
+// strip; the platform owner writes it.
+func checkEdgeRoute(route *gatewayv1.HTTPRoute) error {
+	if route.Annotations[annotationTagRole] != tagRoleEdge {
+		return configErrorf("HTTPRoute %s needs annotation %s: %s to serve an experimentGroup",
+			route.Name, annotationTagRole, tagRoleEdge)
+	}
+	for i, rule := range route.Spec.Rules {
+		if !stripsTag(rule) {
+			return configErrorf("HTTPRoute %s rule %d does not remove the inbound %s and %s headers",
+				route.Name, i, groupHeader, groupBaggage)
+		}
+	}
+	return nil
+}
+
+// stripsTag reports whether rule has a request header filter that removes both
+// the promoted header and the baggage header.
+func stripsTag(rule gatewayv1.HTTPRouteRule) bool {
+	for _, f := range rule.Filters {
+		if f.Type != gatewayv1.HTTPRouteFilterRequestHeaderModifier || f.RequestHeaderModifier == nil {
+			continue
+		}
+		rm := f.RequestHeaderModifier.Remove
+		if slices.Contains(rm, groupHeader) && slices.Contains(rm, groupBaggage) {
+			return true
+		}
+	}
+	return false
+}
+
+// routeRole returns the tag role the platform owner gave route, or "".
+func routeRole(route *gatewayv1.HTTPRoute) string {
+	return route.Annotations[annotationTagRole]
+}
+
+// internalRouteFor returns the one internal route that lists host. A grouped
+// experiment needs it, since its tagged requests are routed there.
+func internalRouteFor(routes []gatewayv1.HTTPRoute, host string) (*gatewayv1.HTTPRoute, error) {
+	var found []string
+	var route *gatewayv1.HTTPRoute
+	for i := range routes {
+		if routeRole(&routes[i]) == tagRoleInternal && routeServesHost(&routes[i], host) {
+			route = &routes[i]
+			found = append(found, route.Name)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return nil, configErrorf("experimentGroup needs an HTTPRoute annotated %s: %s that lists host %s",
+			annotationTagRole, tagRoleInternal, host)
+	case 1:
+		return route, nil
+	default:
+		slices.Sort(found)
+		return nil, configErrorf("several internal HTTPRoutes list host %s: %s; split mode needs exactly one",
+			host, strings.Join(found, ", "))
+	}
+}
+
+// ownsRule reports whether rule is one of exp's rules, named expo-NAME-N with
+// N a decimal index. A plain prefix match would also take the rules of an
+// experiment whose name extends NAME, such as checkout-v2 for checkout. Here the
+// text after expo-NAME- must be only digits, so no other name can match.
+func ownsRule(rule gatewayv1.HTTPRouteRule, exp *experimentalv1.Experiment) bool {
+	if rule.Name == nil {
+		return false
+	}
+	rest, ok := strings.CutPrefix(string(*rule.Name), matchRuleNamePrefix(exp))
+	if !ok || rest == "" {
+		return false
+	}
+	for _, c := range rest {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// hasTagRules reports whether route holds tag rules of exp.
+func hasTagRules(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) bool {
+	return slices.ContainsFunc(route.Spec.Rules, func(r gatewayv1.HTTPRouteRule) bool {
+		return ownsRule(r, exp)
+	})
+}
+
+// applyTagRules adds the per-hop variant rules of exp to an internal route. For
+// each rule with backends, a copy of its matches also requires the group header
+// with the group's value and routes only to the experiment Service. Requests
+// without the tag fall through to the route's production rules. The tag is set
+// upstream, at the edge, so the experiment ref sets nothing. Callers remove the
+// old rules first with stripTagRules.
+func applyTagRules(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) error {
+	service := serviceNameFor(exp)
+	prefix := matchRuleNamePrefix(exp)
+	extra := gatewayv1.HTTPHeaderMatch{
+		Type:  new(gatewayv1.HeaderMatchExact),
+		Name:  groupHeader,
+		Value: *exp.Spec.ExperimentGroup,
+	}
+	var tagRules []gatewayv1.HTTPRouteRule
+	for i := range route.Spec.Rules {
+		rule := &route.Spec.Rules[i]
+		if len(rule.BackendRefs) == 0 {
+			continue // A redirect has no backend to route tagged requests to.
+		}
+		mr, err := matchRule(route.Name, i, rule, []gatewayv1.HTTPHeaderMatch{extra}, prefix, service, nil)
+		if err != nil {
+			return err
+		}
+		tagRules = append(tagRules, mr)
+	}
+	if len(tagRules) == 0 {
+		return configErrorf("HTTPRoute %s has no rule with backends to route tagged requests to", route.Name)
+	}
+	if n := len(route.Spec.Rules) + len(tagRules); n > maxRouteRules {
+		return configErrorf("HTTPRoute %s would need %d rules for the tag rules; Gateway API allows %d",
+			route.Name, n, maxRouteRules)
+	}
+	route.Spec.Rules = append(route.Spec.Rules, tagRules...)
+	return nil
+}
+
+// stripTagRules removes the tag rules of exp from route. Other rules are kept
+// as they are, so applying the rules again after a strip gives the same route.
+func stripTagRules(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) {
+	route.Spec.Rules = slices.DeleteFunc(slices.Clone(route.Spec.Rules), func(r gatewayv1.HTTPRouteRule) bool {
+		return ownsRule(r, exp)
+	})
+}
+
 // weightOf returns a backend ref's weight; Gateway API defaults it to 1.
 func weightOf(ref gatewayv1.HTTPBackendRef) int32 {
 	if ref.Weight == nil {
@@ -360,9 +564,11 @@ func weightOf(ref gatewayv1.HTTPBackendRef) int32 {
 
 // experimentBackendRef refers to the experiment Service. Group and kind are set
 // to their defaults, so the ref reads back from the API server unchanged and an
-// unchanged spec writes nothing.
-func experimentBackendRef(service string, weight int32) gatewayv1.HTTPBackendRef {
-	return gatewayv1.HTTPBackendRef{BackendRef: gatewayv1.BackendRef{
+// unchanged spec writes nothing. When group is set, the ref also sets the group
+// tag on the requests it receives, so only the branch that selects a request
+// into the experiment tags it. Production refs never set the tag.
+func experimentBackendRef(service string, weight int32, group *string) gatewayv1.HTTPBackendRef {
+	ref := gatewayv1.HTTPBackendRef{BackendRef: gatewayv1.BackendRef{
 		BackendObjectReference: gatewayv1.BackendObjectReference{
 			Group: new(gatewayv1.Group("")),
 			Kind:  new(gatewayv1.Kind("Service")),
@@ -371,6 +577,28 @@ func experimentBackendRef(service string, weight int32) gatewayv1.HTTPBackendRef
 		},
 		Weight: new(weight),
 	}}
+	if group != nil && *group != "" {
+		ref.Filters = []gatewayv1.HTTPRouteFilter{groupTagFilter(*group)}
+	}
+	return ref
+}
+
+// groupTagFilter sets the group tag: the promoted header, and a group entry
+// appended to baggage, which the carrier forwards to the next hop.
+func groupTagFilter(group string) gatewayv1.HTTPRouteFilter {
+	return gatewayv1.HTTPRouteFilter{
+		Type: gatewayv1.HTTPRouteFilterRequestHeaderModifier,
+		RequestHeaderModifier: &gatewayv1.HTTPHeaderFilter{
+			Set: []gatewayv1.HTTPHeader{{
+				Name:  groupHeader,
+				Value: group,
+			}},
+			Add: []gatewayv1.HTTPHeader{{
+				Name:  groupBaggage,
+				Value: groupBaggageKey + "=" + group,
+			}},
+		},
+	}
 }
 
 // matchExtras returns the header matches that select the experiment, one per
@@ -408,9 +636,10 @@ func cookieAlwaysPattern(name string) string {
 // matchRule builds the rule that sends requests matching extras to the
 // experiment. Each of the production rule's matches is copied once per extra
 // with that header added, so the copy outranks the rule it copies under
-// Gateway API precedence; filters and timeouts are copied too.
+// Gateway API precedence; filters and timeouts are copied too. The experiment
+// ref sets the group tag when group is set.
 func matchRule(routeName string, index int, rule *gatewayv1.HTTPRouteRule, extras []gatewayv1.HTTPHeaderMatch,
-	namePrefix, service string) (gatewayv1.HTTPRouteRule, error) {
+	namePrefix, service string, group *string) (gatewayv1.HTTPRouteRule, error) {
 	base := rule.Matches
 	if len(base) == 0 {
 		base = []gatewayv1.HTTPRouteMatch{{Path: &gatewayv1.HTTPPathMatch{
@@ -437,6 +666,6 @@ func matchRule(routeName string, index int, rule *gatewayv1.HTTPRouteRule, extra
 		Matches:     matches,
 		Filters:     copied.Filters,
 		Timeouts:    copied.Timeouts,
-		BackendRefs: []gatewayv1.HTTPBackendRef{experimentBackendRef(service, 1)},
+		BackendRefs: []gatewayv1.HTTPBackendRef{experimentBackendRef(service, 1, group)},
 	}, nil
 }

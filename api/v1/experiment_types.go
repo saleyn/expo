@@ -133,15 +133,30 @@ type ExperimentSpec struct {
 	// +optional
 	GitProvider *string `json:"gitProvider,omitempty"`
 
-	// DisableOnMerge controls whether experiment auto-disables when branch is merged
+	// DisableOnMerge controls whether experiment auto-disables when branch is
+	// merged
 	// +optional
 	DisableOnMerge *bool `json:"disableOnMerge,omitempty"`
 
 	// Match routes requests to the experiment in split mode before the
 	// trafficPercent weight applies. Requests that match neither rule still
-	// follow trafficPercent. The rules are checked only at the edge Ingress.
+	// follow trafficPercent. The rules are checked only at the edge route, the
+	// canary Ingress or the production HTTPRoute for spec.host.
 	// +optional
 	Match *TrafficMatch `json:"match,omitempty"`
+
+	// ExperimentGroup names the group whose experiments share one membership
+	// tag under the gateway backend. Experiments in the same group route on the
+	// same tag, so a request selected into the group at the edge reaches the
+	// experiment variant of every service in it. It needs the manager flag
+	// --group-edge-isolation, and HTTPRoutes for spec.host annotated
+	// expo.aleynikov.org/tag-role: edge and internal. Unset keeps edge-only
+	// weighting.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +optional
+	ExperimentGroup *string `json:"experimentGroup,omitempty"`
 }
 
 // TrafficMatch holds the request properties that pin traffic to a split

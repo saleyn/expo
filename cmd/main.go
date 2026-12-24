@@ -89,6 +89,7 @@ func main() {
 	var gitWebhookAddr string
 	var validClusterNames string
 	var trafficBackend string
+	var groupEdgeIsolation bool
 	var experimentImageRepository string
 	var enableLeaderElection bool
 	var probeAddr string
@@ -128,6 +129,10 @@ func main() {
 			"Gateway API HTTPRoute for the host) or auto (gateway when the cluster serves HTTPRoute, else nginx).")
 	flag.StringVar(&experimentImageRepository, "experiment-image-repository", controller.DefaultExperimentImageRepository,
 		"Image repository of experiments that set no spec.image; the branch is the tag, with each / as -.")
+	flag.BoolVar(&groupEdgeIsolation, "group-edge-isolation", false,
+		"Declare that the edge route strips inbound experiment tags, which experimentGroup needs. "+
+			"Each route that serves a grouped experiment must carry the annotation "+
+			"expo.aleynikov.org/tag-role: edge and a strip on every rule.")
 	flag.Parse()
 
 	if validClusterNames != "" {
@@ -236,6 +241,7 @@ func main() {
 		os.Exit(1)
 	}
 	experimentalv1.SetTrafficBackend(backend)
+	experimentalv1.SetGroupEdgeIsolation(groupEdgeIsolation)
 	expometrics.TrafficBackendInfo.WithLabelValues(backend).Set(1)
 	setupLog.Info("Resolved traffic backend", "requested", trafficBackend, "backend", backend)
 
@@ -271,11 +277,12 @@ func main() {
 	}
 
 	if err := (&controller.ExperimentReconciler{
-		Client:          mgr.GetClient(),
-		Scheme:          mgr.GetScheme(),
-		APIReader:       mgr.GetAPIReader(),
-		TrafficBackend:  backend,
-		ImageRepository: experimentImageRepository,
+		Client:             mgr.GetClient(),
+		Scheme:             mgr.GetScheme(),
+		APIReader:          mgr.GetAPIReader(),
+		TrafficBackend:     backend,
+		ImageRepository:    experimentImageRepository,
+		GroupEdgeIsolation: groupEdgeIsolation,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "experiment")
 		os.Exit(1)

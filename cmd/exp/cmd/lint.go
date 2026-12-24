@@ -623,6 +623,12 @@ func validateModeRules(exp *experimentalv1.Experiment, mode string) []string {
 		if exp.Spec.TTL != nil {
 			issues = append(issues, warningPrefix+"spec.ttl is ignored in synced mode (Git owns expiry, not Expo)")
 		}
+		// A synced experiment is plain objects with no controller behind them, so
+		// nothing sets up the group's tag routing.
+		if exp.Spec.ExperimentGroup != nil && *exp.Spec.ExperimentGroup != "" {
+			issues = append(issues, warningPrefix+
+				"spec.experimentGroup is ignored in synced mode (tag propagation needs the controller); use mode: dynamic")
+		}
 		// Warn if trafficPercent is set to a non-default value (indicates intent for dynamic control)
 		if exp.Spec.TrafficPercent != nil && *exp.Spec.TrafficPercent != experimentalv1.DefaultTrafficPercent {
 			issues = append(issues,

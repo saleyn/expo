@@ -13,13 +13,15 @@ and it disables itself when its TTL expires.
 | Mode    | What it does                                                                          | Use it for                                              |
 |---------|---------------------------------------------------------------------------------------|---------------------------------------------------------|
 | `none`  | Runs the experiment isolated, with no user traffic.                                   | Safe testing and integration checks in production.      |
-| `split` | Sends a weighted share (`trafficPercent`) of requests through a canary Ingress.       | Gradual rollout with a measured, adjustable exposure.   |
+| `split` | Sends a weighted share (`trafficPercent`) of requests to the experiment, through an ingress-nginx canary Ingress or the production Gateway API `HTTPRoute`. | Gradual rollout with a measured, adjustable exposure.   |
 | `all`   | Adds the experiment's pods to the production Service pool, selected by `baselineSelector`. | Load under full production traffic, side by side. |
 
 A `split` experiment defaults to 1% when `trafficPercent` is not set. The split
-happens only at the edge: the canary Ingress decides which external requests go
-to the experiment. Calls that those requests make to other services are not
-weighted. They reach the experiment only if the callee is also serving it. In `all`
+happens at the edge: the traffic backend decides which external requests go to
+the experiment. Calls that those requests make to other services are not
+weighted. They reach the experiment only if the callee is also serving it, or,
+on the gateway backend, if the experiments share an `experimentGroup` (see
+[tag propagation](tag-propagation.md)). In `all`
 mode there is no weight to set: the share follows from the replica counts. With
 100 production pods and one experiment replica, the experiment gets about 1% of
 the traffic. See the [API reference](api.md#mode-all-shared-pool) for the details.
@@ -32,57 +34,57 @@ Install the controller, its CRD and RBAC with one command:
 kubectl apply -f https://github.com/saleyn/expo/releases/latest/download/install.yaml
 ```
 
-Then create an experiment. This one runs the `feature/checkout-v2` branch in
-isolation:
+Then create an experiment. Write it in Expo's file format, which names the
+branch and its traffic; Expo fills in the `apiVersion`, `kind` and name. This one
+runs the `feature/checkout-v2` branch in isolation:
 
 ```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-checkout-v2
-  namespace: production
-spec:
-  branch: feature/checkout-v2
-  workloadType: Deployment
-  traffic: none
-  ttl: 7d
+# checkout-v2.yaml
+branch: feature/checkout-v2
+namespace: production
+traffic: none
+ttl: 7d
 ```
 
 ```bash
-kubectl apply -f checkout-v2.yaml
-kubectl get experiments -n production
+expo apply -f checkout-v2.yaml
+expo list -n production
 ```
 
-The `expo` CLI does the same from a branch name and lists experiments with their
-phase, traffic and expiry:
+The CLI can also create one from a branch name alone:
 
 ```bash
 expo create feature/checkout-v2 --ttl 7d
-expo list
 ```
 
-To keep an experiment in a file, write the short format and apply it. Expo fills
-in the `apiVersion`, `kind` and name:
+To send the experiment 5% of the requests for a host, change the file and apply
+it again:
 
 ```yaml
-# experiment.yaml
+# checkout-v2.yaml
 branch: feature/checkout-v2
+namespace: production
 traffic: split
 trafficPercent: 5
 host: api.example.com
 ttl: 7d
 ```
 
-```bash
-expo apply -f experiment.yaml
-```
+Both files become the `Experiment` `experiment-dyn-checkout-v2`. `kubectl apply`
+also takes that resource in full; the [API reference](api.md) lists its fields.
 
 ## Where to go next
 
 - **[Quick start](quickstart.md)**: a first experiment, step by step.
 - **[Examples](examples.md)**: every example file from the repository, in full.
 - **[CLI reference](cli.md)**: every `expo` command and flag.
-- **[API reference](api.md)**: every field of the `Experiment` resource.
+- **[API reference](api.md)**: every field of the `Experiment` resource, and the
+  [traffic backends](api.md#traffic-backends).
+- **[Experiment file](experiment-file.md)**: every key of an experiment file.
+- **[Deployment](deployment.md)**: install the manager and pick a traffic backend.
+- **[Architecture](architecture.md)**: how the controller works.
+- **[Metrics](metrics.md)**: the `expo_*` series, with example queries.
+- **[Tag propagation](tag-propagation.md)**: experiments across several services.
 - **[Best practices](best-practices.md)** and **[troubleshooting](troubleshooting.md)**.
 - **[Dual-mode templating](helm-templating-dual-mode.md)**: synced (Helm and Argo CD)
   and dynamic (Expo) experiments from one values file.

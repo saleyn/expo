@@ -1,0 +1,36 @@
+# The routes that sibling services call, on a Gateway that only cluster traffic
+# can reach. The controller adds one rule per production rule here: tagged
+# requests go to the group's variant, and everything else goes to production.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: checkout-internal
+  namespace: shop
+  annotations:
+    expo.aleynikov.org/tag-role: internal
+spec:
+  parentRefs:
+  - name: internal-gateway
+  hostnames:
+  - checkout.example.com
+  rules:
+  - backendRefs:
+    - name: checkout
+      port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: cart-internal
+  namespace: shop
+  annotations:
+    expo.aleynikov.org/tag-role: internal
+spec:
+  parentRefs:
+  - name: internal-gateway
+  hostnames:
+  - cart.example.com
+  rules:
+  - backendRefs:
+    - name: cart
+      port: 80

@@ -1,0 +1,12 @@
+# Grouped canary: 10% of checkout traffic, sharing one membership tag with the
+# other experiments in the checkout-v2 group, so a selected request reaches the
+# variant of every service it calls. Needs the gateway backend, the manager flag
+# --group-edge-isolation, and edge and internal routes for the host; see
+# docs/tag-propagation.md.
+# Apply with: expo apply -f grouped.yaml
+branch: feature/checkout-v2
+traffic: split
+trafficPercent: 10
+host: checkout.example.com
+experimentGroup: checkout-v2
+ttl: 7d

@@ -2,37 +2,24 @@
 
 These are the example files from the repository's `examples/` directory, shown
 in full. Each one can be applied as it is, after you change the branch, image
-and namespace. Validate a file before applying it:
+and namespace.
+
+The examples are experiment files, the format you write: the spec fields at the
+top level, with no `apiVersion`, `kind`, or `experiment-dyn-` prefix. `expo
+apply`, `expo lint` and the `expo-experiments` chart all read it, and expo fills
+in the rest. Check a file, print the Experiment it makes, then apply it:
 
 ```bash
-expo lint examples/experiments/canary-experiment.yaml
+expo lint examples/apply/canary.yaml
+expo apply -f examples/apply/canary.yaml --dry-run
+expo apply -f examples/apply/canary.yaml
 ```
 
-## Short experiment files (`expo apply`)
+Under each scenario, a collapsed block shows a full `Experiment` manifest from
+`examples/experiments/`. It shows the stored object, which is what
+`kubectl get experiment -o yaml` prints and what plain `kubectl apply` needs.
 
-`expo apply -f <file>` takes the short format: the spec fields at the top level,
-with no `apiVersion`, `kind`, or `experiment-dyn-` prefix. Expo fills those in.
-Each file below can be checked with `expo apply -f <file> --dry-run`.
-
-### Canary, from a short file
-
-```yaml
---8<-- "examples/apply/canary.yaml"
-```
-
-### Isolated, with config
-
-```yaml
---8<-- "examples/apply/isolated.yaml"
-```
-
-### Shared pool
-
-```yaml
---8<-- "examples/apply/shared-pool.yaml"
-```
-
-### Explicit name and namespace
+## Explicit name and namespace
 
 ```yaml
 --8<-- "examples/apply/named-and-namespaced.yaml"
@@ -69,20 +56,33 @@ invalid.
 feature branch in the production cluster without any risk to users.
 
 ```yaml
---8<-- "examples/experiments/isolated-experiment.yaml"
+--8<-- "examples/apply/isolated.yaml"
 ```
+
+??? example "As a full Experiment manifest (isolated-experiment.yaml)"
+
+    ```yaml
+    --8<-- "examples/experiments/isolated-experiment.yaml"
+    ```
 
 ## Canary experiment
 
-`traffic: split`: a weighted share of requests goes to the experiment through a
-canary Ingress. Change `trafficPercent` on the live object to move the dial. The
+`traffic: split`: a weighted share of requests goes to the experiment through
+the traffic backend, a canary Ingress or weights on the production HTTPRoute.
+Move the dial live with `expo set-traffic <name> --percent <n>`. The
 weight applies only at the edge. Services that the experiment calls, or that
 call it, are not weighted (see the [API
 reference](api.md#mode-split-manual-canary)).
 
 ```yaml
---8<-- "examples/experiments/canary-experiment.yaml"
+--8<-- "examples/apply/canary.yaml"
 ```
+
+??? example "As a full Experiment manifest (canary-experiment.yaml)"
+
+    ```yaml
+    --8<-- "examples/experiments/canary-experiment.yaml"
+    ```
 
 ## Pinned canary
 
@@ -90,12 +90,20 @@ reference](api.md#mode-split-manual-canary)).
 set to `always`, reach the experiment whatever the weight is. Everything else
 follows `trafficPercent`, so the overall share is the matched share plus
 `trafficPercent` of the rest. A percentage of the matched requests is not
-supported; see [the limitation and options](api.md#mode-split-manual-canary). The rules are checked at the edge Ingress only; see
+supported; see [the limitation and options](api.md#mode-split-manual-canary).
+The rules are checked only at the edge: the canary Ingress, or the production
+HTTPRoute for the host. See
 [how match and trafficPercent combine](api.md#mode-split-manual-canary).
 
 ```yaml
---8<-- "examples/experiments/pinned-canary-experiment.yaml"
+--8<-- "examples/apply/pinned-canary.yaml"
 ```
+
+??? example "As a full Experiment manifest (pinned-canary-experiment.yaml)"
+
+    ```yaml
+    --8<-- "examples/experiments/pinned-canary-experiment.yaml"
+    ```
 
 ## Shared pool
 
@@ -104,16 +112,31 @@ supported; see [the limitation and options](api.md#mode-split-manual-canary). Th
 counts. See [how all mode works](api.md#mode-all-shared-pool).
 
 ```yaml
---8<-- "examples/experiments/shared-pool-experiment.yaml"
+--8<-- "examples/apply/shared-pool.yaml"
 ```
+
+??? example "As a full Experiment manifest (shared-pool-experiment.yaml)"
+
+    ```yaml
+    --8<-- "examples/experiments/shared-pool-experiment.yaml"
+    ```
 
 ## Multi-cluster
 
-`targetClusters` limits the experiment to the named clusters.
+`clusters` (the short name for `targetClusters`) limits the experiment to the
+named clusters. Apply the same file to every cluster; each controller compares
+the list with its own name. See
+[Multi-cluster deployment](deployment.md#multi-cluster-deployment).
 
 ```yaml
---8<-- "examples/experiments/multi-cluster-experiment.yaml"
+--8<-- "examples/apply/multi-cluster.yaml"
 ```
+
+??? example "As a full Experiment manifest (multi-cluster-experiment.yaml)"
+
+    ```yaml
+    --8<-- "examples/experiments/multi-cluster-experiment.yaml"
+    ```
 
 ## Dual mode (Helm values)
 
@@ -194,3 +217,27 @@ stage is listed under the file name:
     ```yaml
     --8<-- "examples/experiments/invalid-cluster.yaml"
     ```
+
+## Tag propagation
+
+Two split experiments in one `experimentGroup`, with the edge and internal
+routes that the gateway backend needs. The
+[tag propagation guide](tag-propagation.md) explains how to use them.
+
+### A grouped canary, from a short file
+
+```yaml
+--8<-- "examples/apply/grouped.yaml"
+```
+
+### Experiments in one group
+
+```yaml
+--8<-- "examples/tag-propagation/experiments.yaml"
+```
+
+### Helm values
+
+```yaml
+--8<-- "examples/tag-propagation/values.yaml"
+```

@@ -1,0 +1,8 @@
+# Helm values that turn on tag propagation: the gateway backend, and the
+# declaration that the edge routes strip inbound tags.
+#
+#   helm upgrade --install expo dist/chart --namespace expo-system \
+#     -f examples/tag-propagation/values.yaml
+manager:
+  trafficBackend: gateway
+  groupEdgeIsolation: true

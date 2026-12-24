@@ -114,6 +114,16 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 		reason = firstReason(reason, expometrics.AdmissionReasonField)
 	}
 
+	// experimentGroup is trusted only behind an edge that strips inbound tags,
+	// which the manager flag --group-edge-isolation declares.
+	if backend == experimentalv1.TrafficBackendGateway {
+		if msg := experimentalv1.GroupNeedsEdgeIsolation(&exp.Spec,
+			experimentalv1.GetGroupEdgeIsolation()); msg != "" {
+			allErrors = append(allErrors, msg)
+			reason = firstReason(reason, expometrics.AdmissionReasonField)
+		}
+	}
+
 	// 4. Validate workload type
 	if exp.Spec.WorkloadType != experimentalv1.WorkloadTypeDeployment &&
 		exp.Spec.WorkloadType != experimentalv1.WorkloadTypeStatefulSet {

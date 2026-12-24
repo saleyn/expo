@@ -17,6 +17,7 @@ package v1
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -133,5 +134,66 @@ func TestTrafficBackendRegistry(t *testing.T) {
 	SetTrafficBackend(TrafficBackendGateway)
 	if got := GetTrafficBackend(); got != TrafficBackendGateway {
 		t.Fatalf("GetTrafficBackend() = %q", got)
+	}
+}
+
+// TestExperimentGroupIsGatewayOnly checks the divergence guard for
+// experimentGroup: nginx rejects it on a split experiment, gateway accepts it,
+// and an experiment that sets no group passes under either backend.
+func TestExperimentGroupIsGatewayOnly(t *testing.T) {
+	group := "checkout-v2"
+	grouped := &ExperimentSpec{Traffic: TrafficModeSplit, ExperimentGroup: &group}
+
+	cases := []struct {
+		name, backend, want string
+		spec                *ExperimentSpec
+	}{
+		{"rejected under nginx", TrafficBackendNginx,
+			"spec.experimentGroup is not supported by the nginx traffic backend (supported by: gateway)", grouped},
+		{"accepted under gateway", TrafficBackendGateway, "", grouped},
+		{"unset group passes under nginx", TrafficBackendNginx, "",
+			&ExperimentSpec{Traffic: TrafficModeSplit}},
+		{"empty group passes under nginx", TrafficBackendNginx, "",
+			&ExperimentSpec{Traffic: TrafficModeSplit, ExperimentGroup: new("")}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := UnsupportedSplitFields(tc.spec, tc.backend)
+			if tc.want == "" {
+				if len(got) != 0 {
+					t.Fatalf("expected no message, got %v", got)
+				}
+				return
+			}
+			if !slices.Equal(got, []string{tc.want}) {
+				t.Fatalf("got %v, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestGroupNeedsEdgeIsolation checks that a grouped split spec is rejected
+// unless the manager runs with --group-edge-isolation, and that specs without
+// a group, or outside split mode, pass either way.
+func TestGroupNeedsEdgeIsolation(t *testing.T) {
+	grouped := &ExperimentSpec{Traffic: TrafficModeSplit, ExperimentGroup: new("checkout-v2")}
+	if msg := GroupNeedsEdgeIsolation(grouped, false); msg == "" ||
+		!strings.Contains(msg, "--group-edge-isolation") {
+		t.Fatalf("flag off: message = %q, want one naming the flag", msg)
+	}
+	if msg := GroupNeedsEdgeIsolation(grouped, true); msg != "" {
+		t.Fatalf("flag on: unexpected message %q", msg)
+	}
+	plain := &ExperimentSpec{Traffic: TrafficModeSplit}
+	if msg := GroupNeedsEdgeIsolation(plain, false); msg != "" {
+		t.Fatalf("no group: unexpected message %q", msg)
+	}
+	emptyGroup := &ExperimentSpec{Traffic: TrafficModeSplit, ExperimentGroup: new("")}
+	if msg := GroupNeedsEdgeIsolation(emptyGroup, false); msg != "" {
+		t.Fatalf("empty group: unexpected message %q", msg)
+	}
+	allMode := &ExperimentSpec{Traffic: TrafficModeAll, ExperimentGroup: new("checkout-v2")}
+	if msg := GroupNeedsEdgeIsolation(allMode, false); msg != "" {
+		t.Fatalf("traffic all: unexpected message %q", msg)
 	}
 }

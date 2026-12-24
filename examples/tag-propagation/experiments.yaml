@@ -1,0 +1,28 @@
+# Two split experiments in one group. Each host has its own edge route, which
+# decides membership for requests that enter there. The group ties the variants
+# together for requests that arrive tagged from another service.
+#
+#   expo apply -f examples/tag-propagation/experiments.yaml
+#
+# creates experiment-dyn-checkout-v2 and experiment-dyn-cart-v2 in namespace
+# shop. Each one copies its production pod template through baselineSelector
+# and runs the branch image named in image.
+globals:
+  namespace: shop
+  traffic: split
+  trafficPercent: 10
+  experimentGroup: checkout-v2
+
+experiments:
+  - name: checkout-v2
+    branch: feature/checkout-v2
+    image: registry.example.com/checkout:feature-checkout-v2
+    host: checkout.example.com
+    baselineSelector:
+      app: checkout
+  - name: cart-v2
+    branch: feature/cart-v2
+    image: registry.example.com/cart:feature-cart-v2
+    host: cart.example.com
+    baselineSelector:
+      app: cart

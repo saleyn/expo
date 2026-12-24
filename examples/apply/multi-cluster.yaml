@@ -1,0 +1,16 @@
+# Multi-cluster: apply the file to every cluster; only the controllers named in
+# clusters run it. Each controller takes its name from the cluster-info
+# ConfigMap (see docs/deployment.md#multi-cluster-deployment).
+# Apply with: expo apply -f multi-cluster.yaml
+branch: feature/oauth2-integration
+replicas: 2
+clusters:
+  - us-west-1
+  - us-west-2
+traffic: split
+trafficPercent: 5
+host: api.us-west.example.com
+ttl: 21d
+config:
+  AUTH_PROVIDER: oauth2
+  LOG_LEVEL: debug

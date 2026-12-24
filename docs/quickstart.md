@@ -92,4 +92,7 @@ expo create feature/db-opt \
 - Read [CLI Reference](cli.md) for all commands
 - Review [Best Practices](best-practices.md) for safe usage
 - Check [Webhook Setup](webhook-setup.md) for auto-cleanup
-- See [Examples](https://github.com/saleyn/expo/blob/main/examples/experiments/README.md) for YAML patterns
+- See [Examples](examples.md) for every example file
+- Pick a [traffic backend](api.md#traffic-backends) for split mode: ingress-nginx or Gateway API
+- Watch the experiments with [Metrics](metrics.md)
+- Run one experiment across several services with [Tag propagation](tag-propagation.md)

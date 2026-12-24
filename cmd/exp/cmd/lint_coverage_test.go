@@ -51,6 +51,17 @@ func TestValidateModeRules(t *testing.T) {
 			wantSubs: []string{warningPrefix + "spec.trafficPercent is static"},
 		},
 		{
+			name:     "synced experimentGroup is a warning",
+			exp:      experimentalv1.Experiment{Spec: experimentalv1.ExperimentSpec{ExperimentGroup: new("checkout-v2")}},
+			mode:     modeSynced,
+			wantSubs: []string{warningPrefix + "spec.experimentGroup is ignored in synced mode"},
+		},
+		{
+			name: "dynamic experimentGroup is silent",
+			exp:  experimentalv1.Experiment{Spec: experimentalv1.ExperimentSpec{ExperimentGroup: new("checkout-v2")}},
+			mode: modeDynamic,
+		},
+		{
 			name: "synced default trafficPercent is silent",
 			exp:  experimentalv1.Experiment{Spec: experimentalv1.ExperimentSpec{TrafficPercent: &tp10}},
 			mode: modeSynced,

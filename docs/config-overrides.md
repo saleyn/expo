@@ -1,350 +1,185 @@
-# Configuration Overrides and Merging
+# Experiment Configuration
 
-How to manage configuration across experiments and production environments.
+How an experiment gets its settings, how shared defaults combine with
+per-experiment values, and how to keep an experiment's settings close to
+production.
 
-## Overview
+## The `config` Field
 
-Expo provides two ways to configure experiments:
+`config` is a map of string keys to string values. How it reaches the pods
+depends on the mode:
 
-1. **Direct Configuration** - Specify all config in the Experiment resource
-2. **Override Pattern** - Merge experiment config with production config
+| Mode | Created by | Delivered as |
+|------|------------|--------------|
+| dynamic (`expo apply`, or the chart's dynamic entries) | the controller | the ConfigMap `experiment-dyn-<name>-config`, mounted in the first container at `/etc/config`, one file per key |
+| synced (the chart's synced entries) | Helm | `env` entries on the experiment container, one variable per key |
 
-This guide covers both patterns and when to use each.
-
-## Direct Configuration
-
-Simple approach: define all config directly in the Experiment spec.
+Write the application to read either form, or keep an experiment in one mode.
+A dynamic experiment does not get its keys as environment variables.
 
 ```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-checkout-v2
-spec:
-  branch: feature/checkout-v2
-  workloadType: Deployment
-  config:
-    CHECKOUT_VERSION: "2"
-    PAYMENT_PROVIDER: "stripe_v3"
-    LOG_LEVEL: debug
-    TIMEOUT_MS: "5000"
+# checkout-v2.yaml
+branch: feature/checkout-v2
+namespace: production
+config:
+  CHECKOUT_VERSION: "2"
+  PAYMENT_PROVIDER: stripe_v3
+  LOG_LEVEL: debug
 ```
-
-**Pros:**
-- Simple and self-contained
-- Easy to understand what config is active
-- No dependency on production config
-
-**Cons:**
-- Duplicates config already in production
-- Risk of drift between experiment and production
-
-## Override Pattern
-
-Merge experiment config with production ConfigMap:
-
-**1. Create base ConfigMap** (production defaults):
 
 ```bash
-kubectl create configmap app-config -n production \
-  --from-literal=CHECKOUT_VERSION=1 \
-  --from-literal=PAYMENT_PROVIDER=stripe_v2 \
-  --from-literal=LOG_LEVEL=info \
-  --from-literal=TIMEOUT_MS=3000
+expo apply -f checkout-v2.yaml
+kubectl get configmap experiment-dyn-checkout-v2-config -n production -o yaml
+kubectl exec -n production deploy/experiment-dyn-checkout-v2 -- cat /etc/config/LOG_LEVEL
+# debug
 ```
 
-**2. Create experiment with partial override**:
+The controller owns that ConfigMap. Change it by changing `config` and applying
+the file again; an edit to the ConfigMap itself is overwritten. A mounted
+ConfigMap reaches running pods after the kubelet's sync delay, so an
+application that reads the files at startup needs a restart to see new values.
+
+Keep secrets out of `config`: the values sit in the Experiment and the
+ConfigMap in plain text.
+
+## Shared Defaults
+
+Defaults come from three layers, lowest first: `config/globals.yaml`, the
+`globals` block of the experiment file, then the experiment's own keys. A
+higher layer replaces a key from a lower layer, and `config` is replaced as a
+whole, not merged key by key. See
+[Experiment File Reference](experiment-file.md#globals).
 
 ```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-checkout-v2
-spec:
-  branch: feature/checkout-v2
-  workloadType: Deployment
+# config/globals.yaml
+globals:
   config:
-    CHECKOUT_VERSION: "2"
-    LOG_LEVEL: debug
-    # Other values inherited from production ConfigMap
+    LOG_LEVEL: info
+    TIMEOUT_MS: "3000"
 ```
-
-**3. Controller merges configs** (recommended implementation):
-
-```
-Final Config = Production Config + Experiment Overrides
-```
-
-**Pros:**
-- Experiment config only specifies changes
-- Automatically inherits production values
-- Easier maintenance (single source of truth)
-
-**Cons:**
-- Requires production ConfigMap setup
-- More complex to understand
-- Risk of hidden inherited values
-
-## Recommended Approach
-
-### For Most Experiments: Override Pattern
-
-Use overrides when you want to test a feature variant in production:
 
 ```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-db-optimization
-spec:
-  branch: feature/db-opt
-  workloadType: Deployment
-  config:
-    # Only override values that change
-    DB_QUERY_CACHE_ENABLED: "true"
-    DB_CACHE_TTL: "600"
-    # Inherits: LOG_LEVEL, TIMEOUT, etc from production
+# experiments/payment-retry.yaml
+branch: feature/payment-retry
+config:
+  LOG_LEVEL: debug
+  RETRY_COUNT: "1"
 ```
 
-**When to use:**
-- Testing performance optimizations
-- A/B testing variants
-- Gradual rollouts of configuration changes
+The experiment gets `LOG_LEVEL=debug` and `RETRY_COUNT=1` only. `TIMEOUT_MS`
+is gone, because the experiment's `config` replaced the one from globals. To
+keep a shared key, repeat it:
 
-### For Risky Experiments: Direct Configuration
-
-Use direct config when you need complete isolation:
-
-```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-new-auth-provider
-spec:
-  branch: feature/oauth2
-  workloadType: Deployment
-  config:
-    # Complete, isolated configuration
-    AUTH_PROVIDER: oauth2
-    OAUTH2_URL: https://auth.example.com
-    # Everything specified explicitly
-```
-
-**When to use:**
-- Testing new integrations (auth, payment)
-- Major architectural changes
-- When drift from production is intentional
-
-## Configuration Hierarchy
-
-Best practices for organizing configuration:
-
-```
-1. Base (repo defaults)
-   ↓
-2. Environment (dev/staging/prod)
-   ↓
-3. Production ConfigMap
-   ↓
-4. Experiment Overrides
-   ↓
-Final Configuration
-```
-
-### Example: Progressive Configuration
-
-**Base defaults** (in code):
-```yaml
-LOG_LEVEL: info
-TIMEOUT_MS: 3000
-RETRY_COUNT: 3
-```
-
-**Production overrides** (ConfigMap):
-```yaml
-TIMEOUT_MS: 5000  # Production needs longer timeout
-```
-
-**Experiment overrides** (Experiment spec):
 ```yaml
 config:
-  LOG_LEVEL: debug  # Debug for testing
-  RETRY_COUNT: 1   # Faster failure for testing
+  LOG_LEVEL: debug
+  RETRY_COUNT: "1"
+  TIMEOUT_MS: "3000"
 ```
 
-**Final result**:
-```yaml
-LOG_LEVEL: debug        # From experiment
-TIMEOUT_MS: 5000        # From production ConfigMap
-RETRY_COUNT: 1          # From experiment
+Print the result before applying to check what an experiment will get:
+
+```bash
+expo apply -f experiments/payment-retry.yaml --dry-run
 ```
+
+## Starting From Production Settings
+
+Expo does not merge `config` with a production ConfigMap. To run the
+experiment with production's settings, copy production's pod template with
+`baselineSelector`:
+
+```yaml
+# db-optimization.yaml
+branch: feature/db-opt
+namespace: production
+image: registry.example.com/app:feature-db-opt
+baselineSelector:
+  app: api
+config:
+  DB_QUERY_CACHE_ENABLED: "true"
+  DB_CACHE_TTL: "600"
+```
+
+The experiment pods then keep production's `env`, `envFrom`, volumes and
+resources, with the experiment image in the first container. The `config`
+keys are added as files under `/etc/config`; they do not replace production
+environment variables. An application that should prefer an experiment value
+reads `/etc/config/<KEY>` first and falls back to its environment.
+
+Use an empty `config` and a baseline when the experiment should run exactly
+like production apart from the image. Leave out `baselineSelector` when the
+experiment must not inherit production's settings, for example while testing
+a new auth or payment provider; then every setting it needs goes in `config`.
 
 ## Common Patterns
 
-### Pattern 1: Feature Flags
-
-Enable/disable features with config:
+Feature flags:
 
 ```yaml
 config:
   FEATURE_NEW_CHECKOUT: "true"
   FEATURE_ONE_CLICK_BUY: "true"
-  FEATURE_SAVE_CARDS: "false"  # Disabled for this experiment
+  FEATURE_SAVE_CARDS: "false"
 ```
 
-### Pattern 2: Canary Thresholds
-
-Adjust thresholds for gradual rollout:
+A new provider, with more debugging while it runs:
 
 ```yaml
 config:
-  ERROR_THRESHOLD_PERCENT: "2"  # Abort if >2% errors
-  LATENCY_P99_MS: "500"        # Abort if p99 >500ms
-  TIMEOUT_MS: "3000"            # Shorter timeout for fast feedback
+  PAYMENT_PROVIDER: stripe_v3
+  PAYMENT_TIMEOUT_MS: "10000"
+  LOG_LEVEL: debug
 ```
 
-### Pattern 3: Provider Selection
-
-Test new providers/integrations:
+Tighter limits, to test under pressure:
 
 ```yaml
 config:
-  PAYMENT_PROVIDER: stripe_v3   # New provider
-  PAYMENT_TIMEOUT_MS: "10000"   # Allow extra time for new provider
-  LOG_LEVEL: debug              # Debug new provider
+  CACHE_MAX_SIZE_MB: "100"
+  POOL_SIZE: "10"
+  TIMEOUT_MS: "2000"
 ```
 
-### Pattern 4: Resource Limits
-
-Test under resource pressure:
-
-```yaml
-config:
-  CACHE_MAX_SIZE_MB: "100"      # Reduced cache
-  POOL_SIZE: "10"               # Smaller connection pool
-  TIMEOUT_MS: "2000"            # Stricter timeout
-```
-
-## Validation Best Practices
-
-### 1. Document All Config Keys
-
-Create a schema or documentation file:
-
-```yaml
-# config/schema.yaml
-LOG_LEVEL:
-  description: "Log level (debug, info, warn, error)"
-  default: "info"
-  valid_values: ["debug", "info", "warn", "error"]
-
-PAYMENT_PROVIDER:
-  description: "Payment provider integration"
-  default: "stripe_v2"
-  valid_values: ["stripe_v2", "stripe_v3", "paypal"]
-```
-
-### 2. Validate in Experiment
-
-Add validation to Experiment resource:
-
-```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-checkout-v2
-spec:
-  branch: feature/checkout-v2
-  workloadType: Deployment
-  config:
-    LOG_LEVEL: debug
-    PAYMENT_PROVIDER: stripe_v3
-  
-  # Add validation hints
-  annotations:
-    validate-config: "required"  # Trigger validation webhook
-```
-
-### 3. Test Configuration
-
-Always test config before production:
-
-```bash
-# Test locally
-export $(cat config/experiment-config.env | xargs)
-./bin/app
-
-# Or in staging
-kubectl set env deployment/app \
-  --from=configmap=experiment-config
-kubectl rollout status deployment/app
-```
-
-## Migration: Production ConfigMap
-
-To migrate existing hard-coded config:
-
-**Step 1: Create ConfigMap**
-```bash
-kubectl create configmap app-config \
-  --from-literal=TIMEOUT_MS=3000 \
-  --from-literal=LOG_LEVEL=info \
-  # ... all production settings
-```
-
-**Step 2: Update Deployment to use ConfigMap**
-```yaml
-spec:
-  containers:
-  - name: app
-    envFrom:
-    - configMapRef:
-        name: app-config
-```
-
-**Step 3: Create experiments with overrides**
-```yaml
-config:
-  TIMEOUT_MS: "5000"  # Override just what changed
-```
+Quote numbers and booleans. Every value is a string, and `expo lint` rejects
+a value that YAML reads as a number or boolean.
 
 ## Troubleshooting
 
 ### Config not applying
 
 ```bash
-# Check experiment config is valid YAML
-kubectl get experiment <name> -o yaml | grep -A10 config:
+# What the Experiment asks for
+kubectl get experiment experiment-dyn-<name> -n <namespace> \
+  -o jsonpath='{.spec.config}'
 
-# Verify ConfigMap exists
-kubectl get configmap app-config -o yaml
+# What the controller wrote
+kubectl get configmap experiment-dyn-<name>-config -n <namespace> -o yaml
 
-# Check pod environment
-kubectl exec pod/<name> -- env | grep CONFIG
+# What the pod sees
+kubectl exec -n <namespace> deploy/experiment-dyn-<name> -- ls /etc/config
 ```
 
-### Duplicate configuration
+If the ConfigMap is missing, `config` is empty. Check whether a higher layer
+replaced it with an empty map, using `expo apply --dry-run`.
+
+### A shared key disappeared
+
+The experiment set its own `config`, which replaced the one from globals.
+Repeat the shared keys in the experiment, as in [Shared Defaults](#shared-defaults).
+
+### Comparing with production
 
 ```bash
-# Remove redundant config from experiment
-# Keep only values that differ from production
-kubectl patch experiment <name> --type merge \
-  -p '{"spec":{"config":{"UNCHANGED_KEY":null}}}'
-```
-
-### Configuration drift
-
-```bash
-# Document what's different from production
-kubectl get experiment <name> -o yaml | grep -A20 config: > experiment-config.yaml
-kubectl get configmap app-config -o yaml > production-config.yaml
-
-# Compare to find drift
-diff -u production-config.yaml experiment-config.yaml
+kubectl get configmap experiment-dyn-<name>-config -n <namespace> \
+  -o jsonpath='{.data}' > experiment.json
+kubectl get configmap app-config -n <namespace> \
+  -o jsonpath='{.data}' > production.json
+diff <(jq -S . production.json) <(jq -S . experiment.json)
 ```
 
 ## See Also
 
-- [Best Practices](best-practices.md) - Configuration patterns
-- [API Reference](api.md) - Config field specification
-- [CLI Reference](cli.md) - Managing experiments
+- [Experiment File Reference](experiment-file.md) - globals and file layers
+- [API Reference](api.md) - the `config` and `baselineSelector` fields
+- [Best Practices](best-practices.md) - configuration patterns

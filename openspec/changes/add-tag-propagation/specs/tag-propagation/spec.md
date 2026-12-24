@@ -32,10 +32,11 @@ weight.
 
 ### Requirement: The edge owns the tag as a trust boundary
 
-The controller SHALL configure the edge route to strip any inbound experiment
+The platform owner SHALL configure the edge route to strip any inbound experiment
 tag (baggage entry or promoted header) from external clients before deciding
-membership, and to set the tag authoritatively. A client SHALL NOT be able to
-place itself into a weighted experiment by sending the tag.
+membership. The controller SHALL verify that strip and SHALL set the tag
+authoritatively. A client SHALL NOT be able to place itself into a weighted
+experiment by sending the tag.
 
 #### Scenario: Inbound client tag is stripped
 - **WHEN** an external client sends the experiment tag on an inbound request
@@ -61,6 +62,12 @@ header promoted from the carrier, not the raw composite `baggage` header.
 - **WHEN** the baggage carrier is in use and a tagged request calls a downstream
   service through an OTel-instrumented client
 - **THEN** the downstream service receives the experiment tag in `baggage`
+
+#### Scenario: A forwarding hop promotes the routing header
+- **WHEN** a service forwards a tagged request to a downstream service
+- **THEN** the service sets `x-expo-group` from the `expo.group` entry of
+  `baggage` before the call, and the downstream route matches that header
+- **AND** Expo does not perform this promotion; the application or the mesh does
 
 #### Scenario: Mesh-header carrier needs no OpenTelemetry
 - **WHEN** the mesh-header carrier is in use
@@ -117,10 +124,49 @@ the mesh propagate the carrier; carrier propagation is a documented prerequisite
 #### Scenario: Variant route is generated for the experiment's service
 - **WHEN** an experiment in a group is reconciled under the `gateway` backend
 - **THEN** a header-match rule routing the group's tag to that experiment's
-  Service is added to the route serving its host
+  Service is added to the internal route for its host, and the edge route gets
+  no such rule
 
 #### Scenario: Missing propagation is a documented prerequisite, not a controller error
 - **WHEN** services in the group do not propagate the carrier
 - **THEN** the controller still reconciles successfully and routing falls back to
   production per the fallback requirement, rather than reporting a controller
   error
+
+### Requirement: Tag propagation is opt-in and fails closed
+
+Tag propagation SHALL be enabled only by the manager flag
+`--group-edge-isolation`, and the controller SHALL honor a tag only where the
+edge strip is in front of it. Without the flag, grouped experiments SHALL be
+rejected. With the flag, a grouped experiment on a route without the edge role
+annotation SHALL fail and leave the route unchanged.
+
+#### Scenario: Grouped experiment is rejected when the flag is off
+- **WHEN** an Experiment sets `experimentGroup` and the manager runs without
+  `--group-edge-isolation`
+- **THEN** admission rejects it with a message that names the flag
+
+#### Scenario: Grouped experiment without an edge route reports a configuration error
+- **WHEN** the flag is on and the HTTPRoute serving the experiment's host has no
+  `expo.aleynikov.org/tag-role: edge` annotation
+- **THEN** the Experiment reports a configuration error
+- **AND** the route is left unchanged
+
+### Requirement: The edge strip is verified on every rule of the edge route
+
+With the flag on, the controller SHALL verify that every rule of the edge route
+removes the inbound tag before any backend ref sets it. A grouped experiment
+whose edge route lacks that strip on any rule SHALL report a configuration error
+and SHALL NOT change the route. The controller SHALL NOT write or remove the
+strip.
+
+#### Scenario: Missing strip on a rule blocks the experiment
+- **WHEN** the flag is on, a grouped experiment weights an edge route, and one
+  rule of that route has no strip filter
+- **THEN** the experiment reports a configuration error
+- **AND** the route is left unchanged
+
+#### Scenario: Strip present on every rule allows the experiment
+- **WHEN** the flag is on, a grouped experiment weights an edge route, and every
+  rule of that route removes the inbound tag before any backend ref sets it
+- **THEN** the controller applies the membership and tag as specified

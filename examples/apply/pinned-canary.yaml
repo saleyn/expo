@@ -1,0 +1,14 @@
+# Pinned canary: 5% of traffic, plus every request that carries the header
+# X-Experiment: checkout-v2 or the cookie exp-checkout=always.
+# Apply with: expo apply -f pinned-canary.yaml
+branch: feature/checkout-v2
+replicas: 2
+traffic: split
+trafficPercent: 5
+host: api.example.com
+match:
+  header:
+    name: X-Experiment
+    value: checkout-v2
+  cookie: exp-checkout
+ttl: 7d

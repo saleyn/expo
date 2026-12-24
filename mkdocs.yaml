@@ -36,6 +36,8 @@ plugins:
 
 markdown_extensions:
   - admonition
+  # Collapsible "??? example" blocks.
+  - pymdownx.details
   - tables
   - toc:
       permalink: true
@@ -62,11 +64,12 @@ nav:
     - API: api.md
     - Experiment file: experiment-file.md
     - Helm values schema: helm-values-schema.md
-    - Configuration overrides: config-overrides.md
+    - Experiment configuration: config-overrides.md
     - Metrics: metrics.md
   - Examples: examples.md
   - Guides:
     - Dual-mode templating: helm-templating-dual-mode.md
     - Webhook setup: webhook-setup.md
+    - Tag propagation: tag-propagation.md
     - Best practices: best-practices.md
     - Troubleshooting: troubleshooting.md

@@ -1,0 +1,23 @@
+---
+# Source: expo-experiments/templates/dynamic.yaml
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-checkout-v2
+  namespace: default
+spec:
+  branch: feature/checkout-v2
+  config:
+    LOG_LEVEL: info
+  enabled: true
+  host: api.example.com
+  match:
+    cookie: exp-checkout
+    header:
+      name: X-Experiment
+      value: checkout-v2
+  replicas: 2
+  traffic: split
+  trafficPercent: 5
+  ttl: 7d
+  workloadType: Deployment

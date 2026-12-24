@@ -1,0 +1,31 @@
+name: Cached apt packages
+description: Installs apt packages, reusing the downloaded .deb files from a cache.
+inputs:
+  packages:
+    description: Space-separated package names
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Restore downloaded packages
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/apt-archives
+        key: apt-${{ runner.os }}-${{ replace(inputs.packages, ' ', '-') }}-v1
+
+    - name: Install packages
+      shell: bash
+      run: |
+        set -euo pipefail
+        staged="$RUNNER_TEMP/apt-archives"
+        mkdir -p "$staged"
+        # apt reads its downloads from /var/cache/apt/archives, which the cache cannot
+        # write to directly (root owns it), so the .deb files are copied in and out.
+        if compgen -G "$staged/*.deb" > /dev/null; then
+          sudo cp "$staged"/*.deb /var/cache/apt/archives/
+        fi
+        sudo apt-get update
+        sudo apt-get install -y ${{ inputs.packages }}
+        if compgen -G "/var/cache/apt/archives/*.deb" > /dev/null; then
+          sudo cp /var/cache/apt/archives/*.deb "$staged/"
+        fi

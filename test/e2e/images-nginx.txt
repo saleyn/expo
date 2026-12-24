@@ -1,0 +1,6 @@
+# Container images the nginx e2e suite pulls into the k3d cluster. Each is pulled with
+# podman on the runner, cached, and imported with k3d image import. Keep this list in
+# step with the images the suite uses (test/e2e/testdata and the e2e specs).
+registry.k8s.io/ingress-nginx/controller:v1.15.1@sha256:594ceea76b01c592858f803f9ff4d2cb40542cae2060410b2c95f75907d659e1
+registry.k8s.io/ingress-nginx/kube-webhook-certgen:v1.6.9@sha256:01038e7de14b78d702d2849c3aad72fd25903c4765af63cf16aa3398f5d5f2dd
+registry.k8s.io/e2e-test-images/agnhost:2.61

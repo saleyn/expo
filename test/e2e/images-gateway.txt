@@ -1,0 +1,7 @@
+# Container images the gateway e2e suite pulls into the k3d cluster. The Envoy proxy
+# image is the default of Envoy Gateway 1.10.1 (distroless-v1.40.2), found in the
+# controller binary of docker.io/envoyproxy/gateway:v1.10.1.
+docker.io/envoyproxy/gateway:v1.10.1
+docker.io/envoyproxy/envoy:distroless-v1.40.2
+docker.io/envoyproxy/ratelimit:a7a61514
+registry.k8s.io/e2e-test-images/agnhost:2.61

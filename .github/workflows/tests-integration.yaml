@@ -66,10 +66,10 @@ jobs:
           ./_build/expo lint examples/experiments/dual-mode-warnings.yaml
 
       - name: Install Helm and kubeconform
-        run: |
-          go install helm.sh/helm/v3/cmd/helm@v3.17.3
-          go install github.com/yannh/kubeconform/cmd/kubeconform@v0.6.7
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        uses: ./.github/actions/cached-tools
+        with:
+          helm: 'true'
+          kubeconform: 'true'
 
       - name: Check the Helm chart, its golden outputs and rendered schemas
         run: |
@@ -105,13 +105,14 @@ jobs:
           cache: true
 
       - name: Install k3d
-        run: |
-          curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+        uses: ./.github/actions/cached-tools
+        with:
+          k3d: 'true'
 
       - name: Set up Podman
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y podman
+        uses: ./.github/actions/cached-apt
+        with:
+          packages: podman skopeo
 
       - name: Start rootful Podman service
         # k3s needs cgroup controllers that rootless podman cannot delegate, so the cluster
@@ -137,8 +138,6 @@ jobs:
 
       - name: Convert the amd64 image for k3d
         run: |
-          sudo apt-get update
-          sudo apt-get install -y skopeo
           skopeo copy --override-os linux --override-arch amd64 \
             "oci-archive:/tmp/images/expo-oci.tar" \
             "docker-archive:/tmp/images/expo.tar:localhost:5000/expo:${{ github.sha }}"
@@ -178,6 +177,14 @@ jobs:
       - name: Wait for cluster readiness
         run: |
           kubectl wait --for=condition=Ready node --all --timeout=300s
+
+      - name: Cache build tools
+        # _build holds the envtest, kustomize and controller-gen binaries that make
+        # downloads. Keyed like the lint job's cache, so the two share it.
+        uses: actions/cache@v4
+        with:
+          path: _build
+          key: bin-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', '.custom-gcl.yml', 'Makefile') }}
 
       - name: Deploy controller
         run: |
@@ -239,13 +246,14 @@ jobs:
           cache: true
 
       - name: Install k3d
-        run: |
-          curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+        uses: ./.github/actions/cached-tools
+        with:
+          k3d: 'true'
 
       - name: Set up Podman
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y podman
+        uses: ./.github/actions/cached-apt
+        with:
+          packages: podman skopeo
 
       - name: Start rootful Podman service
         # k3s needs cgroup controllers that rootless podman cannot delegate, so the cluster
@@ -271,8 +279,6 @@ jobs:
 
       - name: Convert the amd64 image for k3d
         run: |
-          sudo apt-get update
-          sudo apt-get install -y skopeo
           skopeo copy --override-os linux --override-arch amd64 \
             "oci-archive:/tmp/images/expo-oci.tar" \
             "docker-archive:/tmp/images/expo.tar:localhost:5000/expo:${{ github.sha }}"
@@ -303,6 +309,20 @@ jobs:
       - name: Import controller image into cluster
         run: |
           sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d image import /tmp/images/expo.tar -c expo-e2e
+
+      - name: Import cached test images
+        uses: ./.github/actions/cluster-images
+        with:
+          list: test/e2e/images-nginx.txt
+          cluster: expo-e2e
+
+      - name: Cache build tools
+        # _build holds the envtest, kustomize and controller-gen binaries that make
+        # downloads. Keyed like the lint job's cache, so the two share it.
+        uses: actions/cache@v4
+        with:
+          path: _build
+          key: bin-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', '.custom-gcl.yml', 'Makefile') }}
 
       - name: Deploy controller
         run: |
@@ -338,37 +358,16 @@ jobs:
           go-version: '1.26'
           cache: true
 
-      - name: Restore k3d and Helm binaries
-        # Keyed on the pinned versions, so a version change downloads again.
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/tools
-          key: tools-k3d-v5.9.0-helm-v3.17.3-linux-amd64
-
       - name: Install k3d and Helm
-        run: |
-          tools="$RUNNER_TEMP/tools"
-          mkdir -p "$tools"
-          if [ ! -x "$tools/k3d" ]; then
-            curl -fsSL -o "$tools/k3d" \
-              https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64
-            chmod +x "$tools/k3d"
-          fi
-          if [ ! -x "$tools/helm" ]; then
-            curl -fsSL -o "$tools/helm.tar.gz" https://get.helm.sh/helm-v3.17.3-linux-amd64.tar.gz
-            curl -fsSL -o "$tools/helm.tar.gz.sha256sum" https://get.helm.sh/helm-v3.17.3-linux-amd64.tar.gz.sha256sum
-            (cd "$tools" && echo "$(cut -d' ' -f1 helm.tar.gz.sha256sum)  helm.tar.gz" | sha256sum -c -)
-            tar -xzf "$tools/helm.tar.gz" -C "$tools" --strip-components=1 linux-amd64/helm
-            rm -f "$tools/helm.tar.gz" "$tools/helm.tar.gz.sha256sum"
-          fi
-          echo "$tools" >> "$GITHUB_PATH"
-          "$tools/k3d" version
-          "$tools/helm" version --short
+        uses: ./.github/actions/cached-tools
+        with:
+          k3d: 'true'
+          helm: 'true'
 
       - name: Set up Podman
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y podman
+        uses: ./.github/actions/cached-apt
+        with:
+          packages: podman skopeo
 
       - name: Start rootful Podman service
         # k3s needs cgroup controllers that rootless podman cannot delegate, so the cluster
@@ -394,8 +393,6 @@ jobs:
 
       - name: Convert the amd64 image for k3d
         run: |
-          sudo apt-get update
-          sudo apt-get install -y skopeo
           skopeo copy --override-os linux --override-arch amd64 \
             "oci-archive:/tmp/images/expo-oci.tar" \
             "docker-archive:/tmp/images/expo.tar:localhost:5000/expo:${{ github.sha }}"
@@ -423,6 +420,20 @@ jobs:
       - name: Import controller image into cluster
         run: |
           sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d image import /tmp/images/expo.tar -c expo-gateway
+
+      - name: Import cached test images
+        uses: ./.github/actions/cluster-images
+        with:
+          list: test/e2e/images-gateway.txt
+          cluster: expo-gateway
+
+      - name: Cache build tools
+        # _build holds the envtest, kustomize and controller-gen binaries that make
+        # downloads. Keyed like the lint job's cache, so the two share it.
+        uses: actions/cache@v4
+        with:
+          path: _build
+          key: bin-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', '.custom-gcl.yml', 'Makefile') }}
 
       - name: Install Envoy Gateway
         # Envoy Gateway also installs the Gateway API CRDs, which the controller needs

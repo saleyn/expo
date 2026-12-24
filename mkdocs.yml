@@ -63,6 +63,7 @@ nav:
     - Experiment file: experiment-file.md
     - Helm values schema: helm-values-schema.md
     - Configuration overrides: config-overrides.md
+    - Metrics: metrics.md
   - Examples: examples.md
   - Guides:
     - Dual-mode templating: helm-templating-dual-mode.md

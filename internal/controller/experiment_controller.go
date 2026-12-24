@@ -46,6 +46,7 @@ import (
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	experimentalv1 "github.com/saleyn/expo/api/v1"
+	expometrics "github.com/saleyn/expo/internal/metrics"
 )
 
 const (
@@ -339,6 +340,9 @@ func (r *ExperimentReconciler) handleTTLExpiration(ctx context.Context, exp *exp
 		log.Error(err, "Failed to auto-disable experiment due to TTL")
 		return true, err
 	}
+	// Counted here, once per disable: the disabled spec stops later passes from
+	// reaching this branch again.
+	expometrics.AutoDisables.WithLabelValues(expometrics.ReasonTTL, "").Inc()
 	// The status is written by Reconcile after this returns.
 	exp.Status.Phase = experimentalv1.PhaseDisabled
 	exp.Status.Message = fmt.Sprintf("Experiment auto-disabled after TTL: %s", *exp.Spec.TTL)
@@ -407,6 +411,13 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 
 	// Set ResourcesCreated=true after workload is successfully created
 	setCondition(&exp.Status, experimentalv1.ConditionResourcesCreated, metav1.ConditionTrue, "DeploymentReady", "Workload deployment created and ready")
+
+	// Keep status.podsReady current, so the fleet metrics and expo list show the
+	// pods that are ready. An unset value is kept while the workload is not in the
+	// cache yet.
+	if ready, desired, ok := r.workloadPodsReady(ctx, exp); ok {
+		exp.Status.PodsReady = fmt.Sprintf("%d/%d", ready, desired)
+	}
 
 	traffic := experimentalv1.TrafficModeNone
 	if exp.Spec.Traffic != "" {
@@ -726,6 +737,37 @@ func (r *ExperimentReconciler) reconcileConfigMap(ctx context.Context, exp *expe
 
 	log.Info("ConfigMap reconciled", "configmap", configMapName)
 	return nil
+}
+
+// workloadPodsReady returns the ready and desired pod counts of the experiment's
+// workload. The workload is read from the cache, which Owns keeps current. ok is
+// false when the workload is not in the cache.
+func (r *ExperimentReconciler) workloadPodsReady(ctx context.Context, exp *experimentalv1.Experiment) (ready, desired int32, ok bool) {
+	key := client.ObjectKey{Namespace: exp.Namespace, Name: exp.Name}
+	switch exp.Spec.WorkloadType {
+	case experimentalv1.WorkloadTypeDeployment:
+		var dep appsv1.Deployment
+		if err := r.Get(ctx, key, &dep); err != nil {
+			return 0, 0, false
+		}
+		// A Deployment without spec.replicas runs one pod.
+		desired = 1
+		if dep.Spec.Replicas != nil {
+			desired = *dep.Spec.Replicas
+		}
+		return dep.Status.ReadyReplicas, desired, true
+	case experimentalv1.WorkloadTypeStatefulSet:
+		var sts appsv1.StatefulSet
+		if err := r.Get(ctx, key, &sts); err != nil {
+			return 0, 0, false
+		}
+		desired = 1
+		if sts.Spec.Replicas != nil {
+			desired = *sts.Spec.Replicas
+		}
+		return sts.Status.ReadyReplicas, desired, true
+	}
+	return 0, 0, false
 }
 
 // reconcileWorkload creates or updates the Deployment or StatefulSet

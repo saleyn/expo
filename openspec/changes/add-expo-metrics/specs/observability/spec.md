@@ -81,7 +81,8 @@ emit a series only for experiments in `split` mode.
 The controller SHALL expose `expo_experiment_pods_ready` and
 `expo_experiment_pods_desired` as gauges giving the ready and desired pod counts
 for each Experiment, so operators can see whether experiment pods are passing
-readiness before receiving traffic.
+readiness before receiving traffic. The controller SHALL write `status.podsReady`
+as `ready/desired` from the owned workload, which is the source of these gauges.
 
 #### Scenario: Readiness counts are exposed
 - **WHEN** an Experiment reports 1 of 2 pods ready
@@ -93,7 +94,9 @@ readiness before receiving traffic.
 The controller SHALL expose `expo_experiment_auto_disables_total` as a counter,
 labeled by `reason` (`ttl`, `merge`, or `branch_delete`) and `provider`,
 incremented once each time the controller automatically disables an Experiment.
-It SHALL be incremented at the disabling action, not on every reconcile.
+It SHALL be incremented at the disabling action, not on every reconcile, and not
+when the Experiment is already disabled. The `ttl` reason has no git provider, so
+its `provider` label is empty.
 
 #### Scenario: TTL expiry increments the counter
 - **WHEN** an Experiment is auto-disabled because its TTL expired
@@ -123,17 +126,44 @@ rejections SHALL be counted distinctly so operators can alert on them.
 - **THEN** `expo_git_webhook_events_total{result="rejected_signature"}` increases
   by 1
 
+#### Scenario: Other outcomes map to their result
+- **WHEN** a provider has no secret configured, or its signature is invalid
+- **THEN** the request counts as `rejected_signature`
+- **WHEN** the body is not the JSON its event type needs
+- **THEN** the request counts as `rejected_parse`
+- **WHEN** the body cannot be read, or the handler fails
+- **THEN** the request counts as `error`
+- **WHEN** no handler is registered, or the event type is not acted on
+- **THEN** the request counts as `ignored`
+- **WHEN** a request uses a method other than POST
+- **THEN** no increment is made, because the request is not a webhook delivery
+
 ### Requirement: Admission review counter
 
 The controller SHALL expose `expo_admission_reviews_total` as a counter labeled
-by `result` (`allowed` or `denied`) and `reason` drawn from the validator's
-fixed set of checks, incremented once per admission review. This complements the
-generic webhook request count by giving the domain reason for a denial.
+by `result` (`allowed` or `denied`) and `reason`, incremented once per admission
+review. The `reason` is drawn from the validator's fixed set of checks, so
+operators get the domain reason for a denial beyond the generic webhook request
+count.
 
 #### Scenario: A rejected experiment is counted by reason
 - **WHEN** an Experiment is denied because its traffic-mode prerequisites are
   missing
 - **THEN** `expo_admission_reviews_total{result="denied",reason="traffic_prereq"}`
+  increases by 1
+
+#### Scenario: The reason is the first failing check
+- **WHEN** a review fails several checks
+- **THEN** `reason` is the first failing check, in this order: `name`,
+  `traffic_mode`, `traffic_prereq`, `unsupported_field`, `workload_type`,
+  `cluster`
+
+#### Scenario: Allowed and undecodable reviews
+- **WHEN** an Experiment passes every check
+- **THEN** `expo_admission_reviews_total{result="allowed",reason="none"}`
+  increases by 1
+- **WHEN** the object cannot be decoded
+- **THEN** `expo_admission_reviews_total{result="denied",reason="unmarshal"}`
   increases by 1
 
 ### Requirement: Resolved traffic backend gauge

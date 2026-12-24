@@ -25,16 +25,36 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	experimentalv1 "github.com/saleyn/expo/api/v1"
+	expometrics "github.com/saleyn/expo/internal/metrics"
 )
 
 // ExperimentHandler processes git webhook events and updates experiments
 type ExperimentHandler struct {
 	client client.Client
+	// provider labels the auto-disable metrics. It is empty until ForProvider
+	// sets it.
+	provider string
 }
 
 // NewExperimentHandler creates a new experiment webhook handler
 func NewExperimentHandler(c client.Client) *ExperimentHandler {
 	return &ExperimentHandler{client: c}
+}
+
+// ForProvider returns a copy of the handler that labels its metrics with the
+// git provider that sends the events.
+func (h *ExperimentHandler) ForProvider(provider string) *ExperimentHandler {
+	c := *h
+	c.provider = provider
+	return &c
+}
+
+// metricProvider is the provider label of the auto-disable metrics.
+func (h *ExperimentHandler) metricProvider() string {
+	if h.provider == "" {
+		return "unknown"
+	}
+	return h.provider
 }
 
 // HandlePush processes push events (branch deletion/creation)
@@ -96,9 +116,13 @@ func (h *ExperimentHandler) disableExperimentsForBranch(ctx context.Context, bra
 			logger.Info("Disabling experiment", "experiment", exp.Name, "namespace", exp.Namespace)
 
 			message := fmt.Sprintf("Auto-disabled: branch '%s' was deleted", branch)
-			if err := h.disableExperiment(ctx, client.ObjectKeyFromObject(&experiments.Items[i]), message); err != nil {
+			transitioned, err := h.disableExperiment(ctx, client.ObjectKeyFromObject(&experiments.Items[i]), message)
+			if err != nil {
 				logger.Error(err, "Failed to disable experiment", "experiment", exp.Name)
 				continue
+			}
+			if transitioned {
+				expometrics.AutoDisables.WithLabelValues(expometrics.ReasonBranchDelete, h.metricProvider()).Inc()
 			}
 
 			disabled++
@@ -110,24 +134,27 @@ func (h *ExperimentHandler) disableExperimentsForBranch(ctx context.Context, bra
 }
 
 // disableExperiment sets spec.enabled=false and records the Disabled phase with
-// message. The controller updates the same object concurrently, so each write
-// re-reads the latest object and retries on conflict.
-func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.ObjectKey, message string) error {
+// message. It reports whether the experiment was enabled before, so the caller
+// counts only the disable that changes it. The controller updates the same
+// object concurrently, so each write re-reads the latest object and retries on
+// conflict.
+func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.ObjectKey, message string) (bool, error) {
 	const attempts = 5
 	var err error
 	for range attempts {
 		exp := &experimentalv1.Experiment{}
 		if err = h.client.Get(ctx, key, exp); err != nil {
-			return err
+			return false, err
 		}
 
+		wasEnabled := exp.Spec.Enabled == nil || *exp.Spec.Enabled
 		enabled := false
 		exp.Spec.Enabled = &enabled
 		if err = h.client.Update(ctx, exp); err != nil {
 			if apierrors.IsConflict(err) {
 				continue
 			}
-			return err
+			return false, err
 		}
 
 		exp.Status.Phase = experimentalv1.PhaseDisabled
@@ -136,11 +163,11 @@ func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.Ob
 			if apierrors.IsConflict(err) {
 				continue
 			}
-			return err
+			return false, err
 		}
-		return nil
+		return wasEnabled, nil
 	}
-	return err
+	return false, err
 }
 
 // disableExperimentsOnMerge disables experiments with disableOnMerge flag
@@ -160,9 +187,13 @@ func (h *ExperimentHandler) disableExperimentsOnMerge(ctx context.Context, branc
 			logger.Info("Disabling experiment on merge", "experiment", exp.Name, "namespace", exp.Namespace)
 
 			message := fmt.Sprintf("Auto-disabled: branch '%s' was merged", branch)
-			if err := h.disableExperiment(ctx, client.ObjectKeyFromObject(&experiments.Items[i]), message); err != nil {
+			transitioned, err := h.disableExperiment(ctx, client.ObjectKeyFromObject(&experiments.Items[i]), message)
+			if err != nil {
 				logger.Error(err, "Failed to disable experiment", "experiment", exp.Name)
 				continue
+			}
+			if transitioned {
+				expometrics.AutoDisables.WithLabelValues(expometrics.ReasonMerge, h.metricProvider()).Inc()
 			}
 
 			disabled++

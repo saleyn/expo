@@ -1,0 +1,151 @@
+# Metrics
+
+The controller serves its metrics on the manager's metrics endpoint. That is
+the same endpoint the `ServiceMonitor` in `config/prometheus/` already scrapes,
+so the `expo_` series below need no new port or scrape configuration.
+
+This page lists the `expo_` metrics. For reconcile, API-call, workqueue and
+webhook-request health, use the metrics that controller-runtime and client-go
+already export. They are listed at the end.
+
+## Expo metrics
+
+### Fleet state
+
+These gauges are read from the manager cache on each scrape. A scrape makes no
+API-server request. A deleted Experiment leaves no series behind.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `expo_experiment_info` | gauge | `experiment`, `namespace`, `branch`, `workload`, `traffic`, `phase` | One series per Experiment, always `1`. Count and group Experiments with it. |
+| `expo_experiment_condition` | gauge | `experiment`, `namespace`, `type`, `status` | One series per status condition, always `1`. `status` is `true`, `false` or `unknown`. |
+| `expo_experiment_traffic_percent` | gauge | `experiment`, `namespace` | Traffic share a `split` Experiment serves, from 0 to 100. Only `split` Experiments have this series. |
+| `expo_experiment_pods_ready` | gauge | `experiment`, `namespace` | Ready pods of the workload, from `status.podsReady`, which the controller sets. |
+| `expo_experiment_pods_desired` | gauge | `experiment`, `namespace` | Desired pods of the workload, from `status.podsReady`. |
+
+A series is omitted, not set to zero, when its source is not set yet. For
+example, `expo_experiment_traffic_percent` is missing until `status.trafficServing`
+is written.
+
+### Lifecycle and webhooks
+
+These counters rise only at the action they count, not on each reconcile.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `expo_experiment_auto_disables_total` | counter | `reason`, `provider` | Experiments the controller disabled. `reason` is `ttl`, `merge` or `branch_delete`. |
+| `expo_git_webhook_events_total` | counter | `provider`, `result` | Git webhook requests, one increment each. `provider` is `github`, `gitlab` or `gitea`. |
+| `expo_admission_reviews_total` | counter | `result`, `reason` | Experiment admission reviews, one increment each. |
+| `expo_traffic_backend_info` | gauge | `backend` | Traffic backend in effect, set once at startup. Always `1`. |
+
+`expo_build_info` is exported as well. It holds the version, and it is described
+in [Architecture](architecture.md#deployment).
+
+#### Auto-disable reasons
+
+- `ttl`: the TTL expired. This series has no `provider` label, so it is empty.
+- `merge`: a pull request or merge request was closed and the Experiment has
+  `disableOnMerge: true`.
+- `branch_delete`: a push deleted the branch the Experiment runs.
+
+An Experiment that is already disabled does not count again. The `provider`
+label is `unknown` when the handler does not know the sender.
+
+#### Webhook results
+
+| `result` | Meaning |
+|---|---|
+| `accepted` | Authenticated and handled. |
+| `rejected_signature` | Failed authentication. This includes a provider whose secret is not set, which rejects every request. |
+| `rejected_parse` | The body is not the JSON the event type needs. |
+| `ignored` | Authenticated, but with no handler or an event type the controller does not act on. |
+| `error` | The body could not be read, or the handler failed. |
+
+Requests with a method other than `POST` are not counted. They are not webhook
+deliveries.
+
+#### Admission reasons
+
+| `result` | `reason` | Meaning |
+|---|---|---|
+| `allowed` | `none` | The Experiment passed every check. |
+| `denied` | `name` | The name does not start with `experiment-dyn-`. |
+| `denied` | `traffic_mode` | The traffic mode is not `none`, `split` or `all`. |
+| `denied` | `traffic_prereq` | A `split` Experiment has no `host`, or an `all` Experiment has no `baselineSelector`. |
+| `denied` | `unsupported_field` | A split field is not supported by the active traffic backend. |
+| `denied` | `workload_type` | The workload type is not `Deployment` or `StatefulSet`. |
+| `denied` | `cluster` | A `targetClusters` entry is not a configured cluster name. |
+| `denied` | `unmarshal` | The object could not be decoded. |
+
+A review can fail several checks. Its `reason` is the first check that failed,
+in the order above.
+
+## Example PromQL
+
+Failed Experiments:
+
+```promql
+count(expo_experiment_info{phase="Failed"})
+```
+
+TTL disables per hour, for each namespace:
+
+```promql
+sum by (namespace) (increase(expo_experiment_auto_disables_total{reason="ttl"}[1h]))
+```
+
+Git webhook signature rejections in the last 15 minutes:
+
+```promql
+sum by (provider) (increase(expo_git_webhook_events_total{result="rejected_signature"}[15m]))
+```
+
+Alert on a sustained rate of signature rejections, which usually means a
+misconfigured secret or an attacker probing the endpoint:
+
+```yaml
+- alert: ExpoWebhookSignatureRejections
+  expr: sum by (provider) (rate(expo_git_webhook_events_total{result="rejected_signature"}[10m])) > 0
+  for: 10m
+  labels:
+    severity: warning
+  annotations:
+    summary: "Git webhook requests from {{ $labels.provider }} fail authentication"
+```
+
+Experiments whose traffic routing is refused:
+
+```promql
+count by (namespace, experiment) (expo_experiment_condition{type="TrafficRouted", status="false"})
+```
+
+Denied Experiment admissions by reason:
+
+```promql
+sum by (reason) (increase(expo_admission_reviews_total{result="denied"}[1h]))
+```
+
+The alerting rules are examples. The chart and kustomize install do not ship
+`PrometheusRule` objects. Add them in your own monitoring setup.
+
+## Upstream metrics
+
+Use these names for controller health. Expo does not duplicate them.
+
+| Question | Metric |
+|---|---|
+| Reconcile errors and rate | `controller_runtime_reconcile_errors_total`, `controller_runtime_reconcile_total` |
+| Reconcile latency | `controller_runtime_reconcile_time_seconds` |
+| Work queue backlog | `workqueue_depth`, `workqueue_queue_duration_seconds` |
+| API-server call latency | `rest_client_request_duration_seconds` |
+| Webhook request counts by HTTP code | `controller_runtime_webhook_requests_total` |
+| Leader election | `leader_election_master_status` |
+
+## Limits
+
+- The fleet-state collector lists every Experiment on each scrape. Its cost
+  grows with the number of Experiments, and it does not call the API server.
+- The `branch` label is the only label that varies widely. It has one value per
+  Experiment.
+- The pod gauges show the workload's counts as of the last reconcile, so they
+  can lag the workload by one reconcile.

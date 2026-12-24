@@ -1,0 +1,154 @@
+/*
+Copyright (c) 2026 Serge Aleynikov.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License. You may obtain a copy of the
+License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+
+	experimentalv1 "github.com/saleyn/expo/api/v1"
+)
+
+// labelNamespace is the namespace label of the fleet-state series.
+const labelNamespace = "namespace"
+
+// listTimeout bounds the cache list made on each scrape. The cache is in
+// memory, so a list that takes this long means the cache is not ready.
+const listTimeout = 10 * time.Second
+
+// ExperimentCollector exposes the fleet state of Experiments as
+// expo_experiment_* gauges. It lists Experiments from the manager cache on each
+// scrape. So a deleted Experiment leaves no series behind, and a scrape makes no
+// API-server request.
+type ExperimentCollector struct {
+	// Reader is the manager's cache reader.
+	Reader client.Reader
+}
+
+var (
+	experimentInfoDesc = prometheus.NewDesc(
+		"expo_experiment_info",
+		"Experiment inventory. Always 1; the labels hold the Experiment's facts.",
+		[]string{labelValueExperiment, labelNamespace, "branch", "workload", "traffic", "phase"}, nil)
+
+	experimentConditionDesc = prometheus.NewDesc(
+		"expo_experiment_condition",
+		"Experiment status condition. Always 1; the type and status labels hold the condition.",
+		[]string{labelValueExperiment, labelNamespace, "type", "status"}, nil)
+
+	experimentTrafficPercentDesc = prometheus.NewDesc(
+		"expo_experiment_traffic_percent",
+		"Traffic share served by a split Experiment, from 0 to 100.",
+		[]string{labelValueExperiment, labelNamespace}, nil)
+
+	experimentPodsReadyDesc = prometheus.NewDesc(
+		"expo_experiment_pods_ready",
+		"Ready pods of an Experiment, from status.podsReady.",
+		[]string{labelValueExperiment, labelNamespace}, nil)
+
+	experimentPodsDesiredDesc = prometheus.NewDesc(
+		"expo_experiment_pods_desired",
+		"Desired pods of an Experiment, from status.podsReady.",
+		[]string{labelValueExperiment, labelNamespace}, nil)
+)
+
+// Describe sends the descriptors of every metric the collector emits.
+func (c *ExperimentCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- experimentInfoDesc
+	ch <- experimentConditionDesc
+	ch <- experimentTrafficPercentDesc
+	ch <- experimentPodsReadyDesc
+	ch <- experimentPodsDesiredDesc
+}
+
+// Collect lists the Experiments and emits their series. When the list fails,
+// it emits nothing for this scrape and logs the error.
+func (c *ExperimentCollector) Collect(ch chan<- prometheus.Metric) {
+	ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
+	defer cancel()
+
+	var list experimentalv1.ExperimentList
+	if err := c.Reader.List(ctx, &list); err != nil {
+		logf.Log.Error(err, "Failed to list Experiments for metrics")
+		return
+	}
+
+	for i := range list.Items {
+		collectExperiment(ch, &list.Items[i])
+	}
+}
+
+// collectExperiment emits the series of one Experiment. A status field that is
+// not set yet emits no series, rather than a misleading zero.
+func collectExperiment(ch chan<- prometheus.Metric, exp *experimentalv1.Experiment) {
+	name, ns := exp.Name, exp.Namespace
+	traffic := string(exp.Spec.Traffic)
+
+	ch <- prometheus.MustNewConstMetric(experimentInfoDesc, prometheus.GaugeValue, 1,
+		name, ns, exp.Spec.Branch, string(exp.Spec.WorkloadType), traffic, string(exp.Status.Phase))
+
+	for _, cond := range exp.Status.Conditions {
+		ch <- prometheus.MustNewConstMetric(experimentConditionDesc, prometheus.GaugeValue, 1,
+			name, ns, cond.Type, strings.ToLower(string(cond.Status)))
+	}
+
+	if exp.Spec.Traffic == experimentalv1.TrafficModeSplit {
+		if pct, ok := parseTrafficServing(exp.Status.TrafficServing); ok {
+			ch <- prometheus.MustNewConstMetric(experimentTrafficPercentDesc, prometheus.GaugeValue,
+				pct, name, ns)
+		}
+	}
+
+	if ready, desired, ok := parsePodsReady(exp.Status.PodsReady); ok {
+		ch <- prometheus.MustNewConstMetric(experimentPodsReadyDesc, prometheus.GaugeValue,
+			ready, name, ns)
+		ch <- prometheus.MustNewConstMetric(experimentPodsDesiredDesc, prometheus.GaugeValue,
+			desired, name, ns)
+	}
+}
+
+// parseTrafficServing reads a status.trafficServing value such as "10%".
+func parseTrafficServing(s string) (float64, bool) {
+	pct, ok := strings.CutSuffix(s, "%")
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.Atoi(pct)
+	if err != nil {
+		return 0, false
+	}
+	return float64(n), true
+}
+
+// parsePodsReady reads a status.podsReady value such as "1/2".
+func parsePodsReady(s string) (ready, desired float64, ok bool) {
+	r, d, found := strings.Cut(s, "/")
+	if !found {
+		return 0, 0, false
+	}
+	rn, err1 := strconv.Atoi(strings.TrimSpace(r))
+	dn, err2 := strconv.Atoi(strings.TrimSpace(d))
+	if err1 != nil || err2 != nil {
+		return 0, 0, false
+	}
+	return float64(rn), float64(dn), true
+}

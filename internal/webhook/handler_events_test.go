@@ -193,7 +193,7 @@ func TestDisableRetriesOnConflict(t *testing.T) {
 	c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, nil))
 	h := NewExperimentHandler(c)
 
-	if err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: testExpA}, "msg"); err != nil {
+	if _, err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: testExpA}, "msg"); err != nil {
 		t.Fatalf("disableExperiment should retry after conflict: %v", err)
 	}
 	exp := getExperiment(t, c, testExpA)
@@ -211,7 +211,7 @@ func TestDisableReturnsNonConflictError(t *testing.T) {
 	c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, nil))
 	h := NewExperimentHandler(c)
 
-	err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: testExpA}, "msg")
+	_, err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: testExpA}, "msg")
 	if err == nil {
 		t.Fatal("disableExperiment should return a non-conflict error")
 	}

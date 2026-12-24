@@ -27,8 +27,8 @@ This change is **not BREAKING**: it only adds series on an endpoint operators al
 
 ## Impact
 
-- **Code**: new `internal/controller/metrics.go` (metric definitions + `ExperimentCollector`), registration in `cmd/main.go` alongside `buildInfo`; counter increments at `internal/controller/experiment_controller.go` (`handleTTLExpiration`), `internal/webhook/handler.go` (merge/branch-delete disables), `internal/webhook/server.go` (git webhook `authorize`/routes), and `internal/webhook/admission.go` (`ValidateExperiment`).
+- **Code**: new `internal/metrics/metrics.go` (metric definitions; a leaf package so `internal/webhook` can import it without a cycle), new `internal/controller/metrics.go` (`ExperimentCollector`), a `status.podsReady` update in the reconciler (`workloadPodsReady`), registration in `cmd/main.go` alongside `buildInfo`; counter increments at `internal/controller/experiment_controller.go` (`handleTTLExpiration`), `internal/webhook/handler.go` (merge/branch-delete disables), `internal/webhook/server.go` (git webhook `authorize`/routes), and `internal/webhook/admission.go` (`ValidateExperiment`).
 - **Metrics endpoint**: new `expo_*` series on the existing registry; no new port or scrape config. The existing `ServiceMonitor` already selects it.
-- **Dependencies**: none new (`github.com/prometheus/client_golang` is already imported).
+- **Dependencies**: none new at runtime (`github.com/prometheus/client_golang` is already imported). The `testutil` package used by the tests adds the indirect, test-only module `github.com/kylelemons/godebug` to `go.mod`.
 - **Deliberately excluded**: reconcile/workqueue/API-latency/webhook-request/leader-election metrics (provided by controller-runtime and client-go), OpenTelemetry metrics and tracing, and any per-request latency histograms for the git webhook.
 - **Docs**: a metrics reference section (names, types, labels, example PromQL/alerts) under `docs/`.

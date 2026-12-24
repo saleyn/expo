@@ -25,6 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	experimentalv1 "github.com/saleyn/expo/api/v1"
+	expometrics "github.com/saleyn/expo/internal/metrics"
 )
 
 // Admission webhook validation functions support all git providers (GitHub,
@@ -47,20 +48,24 @@ func NewAdmissionValidator(clusterNames []string) *AdmissionValidator {
 	}
 }
 
-// ValidateExperiment validates an Experiment resource
+// ValidateExperiment validates an Experiment resource. Each review adds one
+// increment to expo_admission_reviews_total, labelled with the first check that
+// failed.
 func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview) *admissionv1.AdmissionResponse {
 	logger := log.Log.WithValues("operation", ar.Request.Operation, "name", ar.Request.Name, "namespace", ar.Request.Namespace)
 
 	var exp experimentalv1.Experiment
 	if err := json.Unmarshal(ar.Request.Object.Raw, &exp); err != nil {
 		logger.Error(err, "Failed to unmarshal Experiment")
+		countReview(expometrics.AdmissionDenied, expometrics.AdmissionReasonParse)
 		return admissionResponse(false, fmt.Sprintf("Failed to unmarshal Experiment: %v", err))
 	}
 
 	logger = logger.WithValues("experimentName", exp.Name)
 
-	// Collect all validation errors
+	// Collect all validation errors. reason is the check of the first error.
 	var allErrors []string
+	var reason string
 
 	// 1. Validate naming convention
 	if !strings.HasPrefix(exp.Name, "experiment-dyn-") {
@@ -68,6 +73,7 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 			"Experiment name must follow convention: experiment-dyn-* (e.g., experiment-dyn-checkout-v2), got: %s",
 			exp.Name,
 		))
+		reason = firstReason(reason, expometrics.AdmissionReasonName)
 	}
 
 	// 2. Validate traffic mode
@@ -77,6 +83,7 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 			"Invalid traffic mode '%s': must be 'none', 'split', or 'all'",
 			exp.Spec.Traffic,
 		))
+		reason = firstReason(reason, expometrics.AdmissionReasonMode)
 	}
 
 	// 3. Validate traffic mode prerequisites. Split mode routes by host through a
@@ -86,12 +93,14 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 			"host field is required when traffic mode is '%s'",
 			exp.Spec.Traffic,
 		))
+		reason = firstReason(reason, expometrics.AdmissionReasonPrereq)
 	}
 	if exp.Spec.Traffic == experimentalv1.TrafficModeAll && len(exp.Spec.BaselineSelector) == 0 {
 		allErrors = append(allErrors, fmt.Sprintf(
 			"baselineSelector is required when traffic mode is '%s'",
 			exp.Spec.Traffic,
 		))
+		reason = firstReason(reason, expometrics.AdmissionReasonPrereq)
 	}
 
 	// Split fields that the manager's traffic backend cannot honor. The manager
@@ -100,7 +109,10 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 	if backend == "" {
 		backend = experimentalv1.TrafficBackendNginx
 	}
-	allErrors = append(allErrors, experimentalv1.UnsupportedSplitFields(&exp.Spec, backend)...)
+	if fieldErrors := experimentalv1.UnsupportedSplitFields(&exp.Spec, backend); len(fieldErrors) > 0 {
+		allErrors = append(allErrors, fieldErrors...)
+		reason = firstReason(reason, expometrics.AdmissionReasonField)
+	}
 
 	// 4. Validate workload type
 	if exp.Spec.WorkloadType != experimentalv1.WorkloadTypeDeployment &&
@@ -109,6 +121,7 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 			"Invalid workloadType '%s': must be 'Deployment' or 'StatefulSet'",
 			exp.Spec.WorkloadType,
 		))
+		reason = firstReason(reason, expometrics.AdmissionReasonWork)
 	}
 
 	// 5. Validate cluster targeting (if clusters are configured)
@@ -124,6 +137,7 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 					cluster,
 					strings.Join(validClusters, ", "),
 				))
+				reason = firstReason(reason, expometrics.AdmissionReasonClust)
 			}
 		}
 	}
@@ -131,11 +145,27 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 	if len(allErrors) > 0 {
 		errorMsg := strings.Join(allErrors, "; ")
 		logger.Info("Validation failed", "errors", errorMsg)
+		countReview(expometrics.AdmissionDenied, reason)
 		return admissionResponse(false, errorMsg)
 	}
 
 	logger.Info("Validation passed")
+	countReview(expometrics.AdmissionAllowed, expometrics.AdmissionReasonNone)
 	return admissionResponse(true, "Validation passed")
+}
+
+// firstReason keeps the reason of the first failing check and takes next only
+// when no check has failed yet.
+func firstReason(current, next string) string {
+	if current != "" {
+		return current
+	}
+	return next
+}
+
+// countReview counts one admission review by result and reason.
+func countReview(result, reason string) {
+	expometrics.AdmissionReviews.WithLabelValues(result, reason).Inc()
 }
 
 // admissionResponse creates an admission response

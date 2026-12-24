@@ -45,6 +45,7 @@ import (
 
 	experimentalv1 "github.com/saleyn/expo/api/v1"
 	"github.com/saleyn/expo/internal/controller"
+	expometrics "github.com/saleyn/expo/internal/metrics"
 	gitwebhook "github.com/saleyn/expo/internal/webhook"
 	// +kubebuilder:scaffold:imports
 )
@@ -235,6 +236,7 @@ func main() {
 		os.Exit(1)
 	}
 	experimentalv1.SetTrafficBackend(backend)
+	expometrics.TrafficBackendInfo.WithLabelValues(backend).Set(1)
 	setupLog.Info("Resolved traffic backend", "requested", trafficBackend, "backend", backend)
 
 	mgr, err := ctrl.NewManager(restConfig, ctrl.Options{
@@ -289,6 +291,10 @@ func main() {
 		os.Exit(1)
 	}
 
+	// The fleet-state collector reads Experiments from the manager cache on each
+	// scrape. Registering it here, after the controller, keeps its series off
+	// the API server.
+	metrics.Registry.MustRegister(&controller.ExperimentCollector{Reader: mgr.GetCache()})
 	buildInfo.WithLabelValues(version).Set(1)
 	setupLog.Info("Starting manager", "version", version)
 	if gitWebhookAddr != "" {
@@ -321,7 +327,7 @@ func setupGitWebhookServer(mgr manager.Manager, addr string) {
 				"provider", provider, "env", envName)
 		}
 		server.SetSecret(provider, secret)
-		server.RegisterHandler(provider, handler)
+		server.RegisterHandler(provider, handler.ForProvider(provider))
 	}
 
 	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {

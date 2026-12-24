@@ -29,6 +29,8 @@ import (
 	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	expometrics "github.com/saleyn/expo/internal/metrics"
 )
 
 // Server handles incoming git provider webhook events
@@ -107,6 +109,7 @@ func (s *Server) authorize(w http.ResponseWriter, provider string, r *http.Reque
 	secret := s.secrets[provider]
 	if secret == "" {
 		logger.Error(nil, "Webhook secret not configured, rejecting request")
+		recordEvent(provider, expometrics.ResultRejectedSignature)
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return false
 	}
@@ -123,6 +126,7 @@ func (s *Server) authorize(w http.ResponseWriter, provider string, r *http.Reque
 
 	if !ok {
 		logger.Info("Webhook authentication failed")
+		recordEvent(provider, expometrics.ResultRejectedSignature)
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return false
 	}
@@ -175,9 +179,14 @@ func (s *Server) Serve(ctx context.Context, addr string) error {
 	}
 }
 
+// recordEvent counts one git webhook request with its result.
+func recordEvent(provider, result string) {
+	expometrics.GitWebhookEvents.WithLabelValues(provider, result).Inc()
+}
+
 // handleGitHub processes GitHub webhook events
 func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
-	logger := log.Log.WithValues("provider", "github")
+	logger := log.Log.WithValues("provider", providerGitHub)
 
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -187,6 +196,7 @@ func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		logger.Error(err, "Failed to read request body")
+		recordEvent(providerGitHub, expometrics.ResultError)
 		http.Error(w, "Failed to read body", http.StatusBadRequest)
 		return
 	}
@@ -196,13 +206,17 @@ func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// result is the outcome of this request. It is counted once, on return.
+	result := expometrics.ResultIgnored
+	defer func() { recordEvent(providerGitHub, result) }()
+
 	// Get event type
 	eventType := r.Header.Get("X-GitHub-Event")
 	logger = logger.WithValues("eventType", eventType)
 
 	logger.Info("Received webhook event")
 
-	handler, exists := s.handlers["github"]
+	handler, exists := s.handlers[providerGitHub]
 	if !exists {
 		logger.Info("No handler registered for GitHub")
 		w.WriteHeader(http.StatusOK)
@@ -215,27 +229,33 @@ func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
 		var event PushEvent
 		if err := json.Unmarshal(body, &event); err != nil {
 			logger.Error(err, "Failed to parse push event")
+			result = expometrics.ResultRejectedParse
 			http.Error(w, "Invalid push event", http.StatusBadRequest)
 			return
 		}
 		if err := handler.HandlePush(&event); err != nil {
 			logger.Error(err, "Failed to handle push event")
+			result = expometrics.ResultError
 			http.Error(w, "Handler error", http.StatusInternalServerError)
 			return
 		}
+		result = expometrics.ResultAccepted
 
 	case "pull_request":
 		var event PullRequestEvent
 		if err := json.Unmarshal(body, &event); err != nil {
 			logger.Error(err, "Failed to parse PR event")
+			result = expometrics.ResultRejectedParse
 			http.Error(w, "Invalid PR event", http.StatusBadRequest)
 			return
 		}
 		if err := handler.HandlePullRequest(&event); err != nil {
 			logger.Error(err, "Failed to handle PR event")
+			result = expometrics.ResultError
 			http.Error(w, "Handler error", http.StatusInternalServerError)
 			return
 		}
+		result = expometrics.ResultAccepted
 	}
 
 	w.WriteHeader(http.StatusOK)
@@ -244,7 +264,7 @@ func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
 
 // handleGitLab processes GitLab webhook events
 func (s *Server) handleGitLab(w http.ResponseWriter, r *http.Request) {
-	logger := log.Log.WithValues("provider", "gitlab")
+	logger := log.Log.WithValues("provider", providerGitLab)
 
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -254,6 +274,7 @@ func (s *Server) handleGitLab(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		logger.Error(err, "Failed to read request body")
+		recordEvent(providerGitLab, expometrics.ResultError)
 		http.Error(w, "Failed to read body", http.StatusBadRequest)
 		return
 	}
@@ -263,11 +284,14 @@ func (s *Server) handleGitLab(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	result := expometrics.ResultIgnored
+	defer func() { recordEvent(providerGitLab, result) }()
+
 	eventType := r.Header.Get("X-GitLab-Event")
 	logger = logger.WithValues("eventType", eventType)
 	logger.Info("Received webhook event")
 
-	handler, exists := s.handlers["gitlab"]
+	handler, exists := s.handlers[providerGitLab]
 	if !exists {
 		logger.Info("No handler registered for GitLab")
 		w.WriteHeader(http.StatusOK)
@@ -279,14 +303,17 @@ func (s *Server) handleGitLab(w http.ResponseWriter, r *http.Request) {
 		var event PushEvent
 		if err := json.Unmarshal(body, &event); err != nil {
 			logger.Error(err, "Failed to parse push event")
+			result = expometrics.ResultRejectedParse
 			http.Error(w, "Invalid push event", http.StatusBadRequest)
 			return
 		}
 		if err := handler.HandlePush(&event); err != nil {
 			logger.Error(err, "Failed to handle push event")
+			result = expometrics.ResultError
 			http.Error(w, "Handler error", http.StatusInternalServerError)
 			return
 		}
+		result = expometrics.ResultAccepted
 	}
 
 	// GitLab merge request event
@@ -294,14 +321,17 @@ func (s *Server) handleGitLab(w http.ResponseWriter, r *http.Request) {
 		var event PullRequestEvent
 		if err := json.Unmarshal(body, &event); err != nil {
 			logger.Error(err, "Failed to parse merge request event")
+			result = expometrics.ResultRejectedParse
 			http.Error(w, "Invalid merge request event", http.StatusBadRequest)
 			return
 		}
 		if err := handler.HandlePullRequest(&event); err != nil {
 			logger.Error(err, "Failed to handle merge request event")
+			result = expometrics.ResultError
 			http.Error(w, "Handler error", http.StatusInternalServerError)
 			return
 		}
+		result = expometrics.ResultAccepted
 	}
 
 	w.WriteHeader(http.StatusOK)
@@ -310,7 +340,7 @@ func (s *Server) handleGitLab(w http.ResponseWriter, r *http.Request) {
 
 // handleGitea processes Gitea webhook events
 func (s *Server) handleGitea(w http.ResponseWriter, r *http.Request) {
-	logger := log.Log.WithValues("provider", "gitea")
+	logger := log.Log.WithValues("provider", providerGitea)
 
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -320,6 +350,7 @@ func (s *Server) handleGitea(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		logger.Error(err, "Failed to read request body")
+		recordEvent(providerGitea, expometrics.ResultError)
 		http.Error(w, "Failed to read body", http.StatusBadRequest)
 		return
 	}
@@ -329,11 +360,14 @@ func (s *Server) handleGitea(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	result := expometrics.ResultIgnored
+	defer func() { recordEvent(providerGitea, result) }()
+
 	eventType := r.Header.Get("X-Gitea-Event")
 	logger = logger.WithValues("eventType", eventType)
 	logger.Info("Received webhook event")
 
-	handler, exists := s.handlers["gitea"]
+	handler, exists := s.handlers[providerGitea]
 	if !exists {
 		logger.Info("No handler registered for Gitea")
 		w.WriteHeader(http.StatusOK)
@@ -345,14 +379,17 @@ func (s *Server) handleGitea(w http.ResponseWriter, r *http.Request) {
 		var event PushEvent
 		if err := json.Unmarshal(body, &event); err != nil {
 			logger.Error(err, "Failed to parse push event")
+			result = expometrics.ResultRejectedParse
 			http.Error(w, "Invalid push event", http.StatusBadRequest)
 			return
 		}
 		if err := handler.HandlePush(&event); err != nil {
 			logger.Error(err, "Failed to handle push event")
+			result = expometrics.ResultError
 			http.Error(w, "Handler error", http.StatusInternalServerError)
 			return
 		}
+		result = expometrics.ResultAccepted
 	}
 
 	w.WriteHeader(http.StatusOK)

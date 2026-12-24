@@ -23,6 +23,7 @@ flowchart LR
   dev([Developer or CI])
   git[(Git repository<br/>experiment files)]
   provider([Git provider<br/>GitHub, GitLab, Gitea])
+  prom([Prometheus<br/>ServiceMonitor])
 
   subgraph client[Client side]
     cli[expo CLI<br/>lint, apply, list,<br/>set-traffic, disable]
@@ -37,6 +38,7 @@ flowchart LR
       hook[Git webhook server]
       rec[Experiment reconciler]
       router{{Traffic router<br/>nginx or gateway}}
+      metrics[Metrics endpoint<br/>expo_ series and controller-runtime]
     end
     owned[Owned objects<br/>ConfigMap, Deployment or StatefulSet,<br/>Service, canary Ingress]
     route[Production HTTPRoute<br/>gateway backend only]
@@ -55,6 +57,9 @@ flowchart LR
   router -->|weights| route
   provider -->|events| hook
   hook -->|disable| api
+  rec -->|counters| metrics
+  hook -->|counters| metrics
+  prom -->|scrape| metrics
 ```
 
 | Component | Where | Role |
@@ -360,6 +365,18 @@ webhook port, but only when a serving certificate is mounted. The
 installs it with cert-manager. It is not part of `config/default`. Until it is
 applied, the reconciler's checks are the only cluster-side defense.
 
+## Observability
+
+The manager serves its metrics on the endpoint that the `ServiceMonitor` scrapes.
+The `expo_` series come in two kinds. Fleet state (which Experiments exist, their
+phase, conditions, split percentage and pod counts) is read from the manager
+cache when Prometheus scrapes, so a scrape makes no API-server request and a
+deleted Experiment leaves no series. Lifecycle and webhook counters (auto-disables,
+git webhook results, admission reviews) increase at the action they count. The
+controller-runtime and client-go metrics for reconcile, workqueue and API-call
+health are exported as well. See [Metrics](metrics.md) for each series, its labels
+and example queries.
+
 ## Deployment
 
 ```mermaid
@@ -379,7 +396,7 @@ generated from the kustomize output by the kubebuilder Helm plugin. The manager
 needs RBAC for the objects it owns and, for the gateway backend, `get`, `list`,
 `watch`, `update` and `patch` on `httproutes`, but not `create` or `delete`. When
 metrics are enabled, it serves them over HTTPS with authentication, including
-the `expo_build_info` gauge.
+the `expo_` series described in [Observability](#observability).
 See [Deployment](deployment.md).
 
 ## Repository map

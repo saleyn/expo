@@ -459,8 +459,10 @@ func TestGroupTagSetsOnlySelectedBranch(t *testing.T) {
 		for _, ref := range rule.BackendRefs {
 			isExperiment := string(ref.Name) == service
 			if !isExperiment {
-				if len(ref.Filters) != 0 {
-					t.Fatalf("rule %d: production ref %s must not set the tag, got %+v", i, ref.Name, ref.Filters)
+				// A production ref only removes the tag, never sets it.
+				if len(ref.Filters) != 1 || !isRefStripFilter(ref.Filters[0]) {
+					t.Fatalf("rule %d: production ref %s must carry only the tag strip, got %+v",
+						i, ref.Name, ref.Filters)
 				}
 				continue
 			}
@@ -471,13 +473,13 @@ func TestGroupTagSetsOnlySelectedBranch(t *testing.T) {
 			if f.Type != gatewayv1.HTTPRouteFilterRequestHeaderModifier || f.RequestHeaderModifier == nil {
 				t.Fatalf("rule %d: tag filter type %q, want RequestHeaderModifier", i, f.Type)
 			}
-			set := f.RequestHeaderModifier.Set
-			if len(set) != 1 || string(set[0].Name) != groupHeader || set[0].Value != group {
-				t.Fatalf("rule %d: promoted header = %+v, want %s=%s", i, set, groupHeader, group)
+			want := []gatewayv1.HTTPHeader{
+				{Name: groupHeader, Value: group},
+				{Name: groupBaggage, Value: groupBaggageKey + "=" + group},
 			}
-			add := f.RequestHeaderModifier.Add
-			if len(add) != 1 || string(add[0].Name) != groupBaggage || add[0].Value != groupBaggageKey+"="+group {
-				t.Fatalf("rule %d: baggage entry = %+v, want %s=%s", i, add, groupBaggageKey, group)
+			m := f.RequestHeaderModifier
+			if !reflect.DeepEqual(m.Set, want) || len(m.Add) != 0 || len(m.Remove) != 0 {
+				t.Fatalf("rule %d: tag filter = %+v, want set %+v only", i, m, want)
 			}
 		}
 	}
@@ -486,13 +488,133 @@ func TestGroupTagSetsOnlySelectedBranch(t *testing.T) {
 	tagged := 0
 	for _, rule := range route.Spec.Rules {
 		for _, ref := range rule.BackendRefs {
-			if len(ref.Filters) > 0 {
+			if len(ref.Filters) > 0 && !isRefStripFilter(ref.Filters[0]) {
 				tagged++
 			}
 		}
 	}
 	if tagged != 2 {
 		t.Fatalf("tagged experiment refs = %d, want 2 (weighted rule and match rule)", tagged)
+	}
+}
+
+// testEdgeRoute names the edge route in the strip tests.
+const testEdgeRoute = "edge-route"
+
+// stripRule is a production rule whose filters remove the inbound tag, as the
+// platform writes it on an edge route. other adds header changes beside it.
+func stripRule(path, service string, other bool) gatewayv1.HTTPRouteRule {
+	rule := pathRule(path, prodRef(service, nil))
+	m := &gatewayv1.HTTPHeaderFilter{Remove: []string{groupHeader, groupBaggage}}
+	if other {
+		m.Remove = append(m.Remove, "x-internal")
+		m.Set = []gatewayv1.HTTPHeader{{Name: "x-edge", Value: "1"}}
+	}
+	rule.Filters = []gatewayv1.HTTPRouteFilter{{
+		Type:                  gatewayv1.HTTPRouteFilterRequestHeaderModifier,
+		RequestHeaderModifier: m,
+	}}
+	return rule
+}
+
+// TestGroupedSplitMovesEdgeStrip checks that a grouped split moves the tag
+// strip of each weighted rule onto the production refs, keeps the rule's other
+// header changes, passes the edge check again after a restore, and that
+// cleanup gives back the platform's route unchanged.
+func TestGroupedSplitMovesEdgeStrip(t *testing.T) {
+	exp := splitExperiment("experiment-dyn-move", "move.example.com", 20)
+	exp.Spec.ExperimentGroup = new("move")
+	for _, other := range []bool{false, true} {
+		route := &gatewayv1.HTTPRoute{
+			ObjectMeta: metav1.ObjectMeta{Name: testEdgeRoute,
+				Annotations: map[string]string{annotationTagRole: tagRoleEdge}},
+			Spec: gatewayv1.HTTPRouteSpec{Rules: []gatewayv1.HTTPRouteRule{stripRule("/", "prod", other)}},
+		}
+		original := route.DeepCopy()
+		if err := checkEdgeRoute(route); err != nil {
+			t.Fatalf("other=%v: platform route fails the edge check: %v", other, err)
+		}
+		if err := applySplit(route, exp); err != nil {
+			t.Fatalf("other=%v: applySplit: %v", other, err)
+		}
+		rule := route.Spec.Rules[0]
+		if stripsTag(rule) {
+			t.Fatalf("other=%v: the rule still strips the tag, which would remove the variant's tag", other)
+		}
+		if other {
+			m := rule.Filters[0].RequestHeaderModifier
+			if !slices.Equal(m.Remove, []string{"x-internal"}) || len(m.Set) != 1 {
+				t.Fatalf("other=%v: rule header filter = %+v, want its other changes kept", other, m)
+			}
+		} else if len(rule.Filters) != 0 {
+			t.Fatalf("other=%v: rule filters = %+v, want none", other, rule.Filters)
+		}
+		if len(rule.BackendRefs[0].Filters) != 1 || !isRefStripFilter(rule.BackendRefs[0].Filters[0]) {
+			t.Fatalf("other=%v: production ref filters = %+v, want the tag strip", other, rule.BackendRefs[0].Filters)
+		}
+
+		// A later reconcile restores, checks and applies again, and gets the
+		// same route.
+		applied := route.DeepCopy()
+		stripSplit(route, exp)
+		if err := checkEdgeRoute(route); err != nil {
+			t.Fatalf("other=%v: restored route fails the edge check: %v", other, err)
+		}
+		if !reflect.DeepEqual(route.Spec, original.Spec) {
+			t.Fatalf("other=%v: restored spec = %+v, want %+v", other, route.Spec, original.Spec)
+		}
+		if err := applySplit(route, exp); err != nil {
+			t.Fatalf("other=%v: second applySplit: %v", other, err)
+		}
+		if !reflect.DeepEqual(route.Spec, applied.Spec) {
+			t.Fatalf("other=%v: second apply differs from the first", other)
+		}
+		stripSplit(route, exp)
+		if !reflect.DeepEqual(route.Spec, original.Spec) || len(route.Annotations) != 1 {
+			t.Fatalf("other=%v: cleanup left %+v %v", other, route.Spec, route.Annotations)
+		}
+	}
+}
+
+// TestGroupedSplitRejectsRefHeaderFilter checks that a production ref with its
+// own header filter is a configuration error, since the tag strip goes there.
+func TestGroupedSplitRejectsRefHeaderFilter(t *testing.T) {
+	exp := splitExperiment("experiment-dyn-refmod", "refmod.example.com", 20)
+	exp.Spec.ExperimentGroup = new("refmod")
+	rule := stripRule("/", "prod", false)
+	rule.BackendRefs[0].Filters = []gatewayv1.HTTPRouteFilter{{
+		Type: gatewayv1.HTTPRouteFilterRequestHeaderModifier,
+		RequestHeaderModifier: &gatewayv1.HTTPHeaderFilter{
+			Set: []gatewayv1.HTTPHeader{{Name: "x-backend", Value: "1"}},
+		},
+	}}
+	route := &gatewayv1.HTTPRoute{
+		ObjectMeta: metav1.ObjectMeta{Name: testEdgeRoute},
+		Spec:       gatewayv1.HTTPRouteSpec{Rules: []gatewayv1.HTTPRouteRule{rule}},
+	}
+	err := applySplit(route, exp)
+	if !isConfigError(err) || !strings.Contains(err.Error(), "own RequestHeaderModifier") {
+		t.Fatalf("applySplit: err = %v, want a configuration error about the ref's filter", err)
+	}
+}
+
+// TestUngroupedSplitLeavesRefStrips checks that an ungrouped experiment never
+// moves a strip, even when the platform strips on the production refs itself.
+func TestUngroupedSplitLeavesRefStrips(t *testing.T) {
+	exp := splitExperiment("experiment-dyn-plain", "plain.example.com", 20)
+	rule := pathRule("/", prodRef("prod", nil))
+	rule.BackendRefs[0].Filters = []gatewayv1.HTTPRouteFilter{refStripFilter()}
+	route := &gatewayv1.HTTPRoute{
+		ObjectMeta: metav1.ObjectMeta{Name: testEdgeRoute},
+		Spec:       gatewayv1.HTTPRouteSpec{Rules: []gatewayv1.HTTPRouteRule{rule}},
+	}
+	original := route.DeepCopy()
+	if err := applySplit(route, exp); err != nil {
+		t.Fatalf("applySplit: %v", err)
+	}
+	stripSplit(route, exp)
+	if !reflect.DeepEqual(route.Spec, original.Spec) {
+		t.Fatalf("spec after cleanup = %+v, want %+v", route.Spec, original.Spec)
 	}
 }
 
@@ -567,7 +689,7 @@ func TestCheckEdgeRoute(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			route := &gatewayv1.HTTPRoute{
-				ObjectMeta: metav1.ObjectMeta{Name: "edge", Annotations: tc.annotations},
+				ObjectMeta: metav1.ObjectMeta{Name: testEdgeRoute, Annotations: tc.annotations},
 				Spec:       gatewayv1.HTTPRouteSpec{Rules: tc.rules},
 			}
 			err := checkEdgeRoute(route)
@@ -634,7 +756,7 @@ func TestInternalRouteFor(t *testing.T) {
 	internal := gatewayv1.HTTPRoute{ObjectMeta: metav1.ObjectMeta{Name: "int",
 		Annotations: map[string]string{annotationTagRole: tagRoleInternal}},
 		Spec: gatewayv1.HTTPRouteSpec{Hostnames: []gatewayv1.Hostname{"svc.example.com"}}}
-	edge := gatewayv1.HTTPRoute{ObjectMeta: metav1.ObjectMeta{Name: "edge",
+	edge := gatewayv1.HTTPRoute{ObjectMeta: metav1.ObjectMeta{Name: testEdgeRoute,
 		Annotations: map[string]string{annotationTagRole: tagRoleEdge}},
 		Spec: gatewayv1.HTTPRouteSpec{Hostnames: []gatewayv1.Hostname{"svc.example.com"}}}
 	other := gatewayv1.HTTPRoute{ObjectMeta: metav1.ObjectMeta{Name: "other",
@@ -693,18 +815,28 @@ var _ = Describe("Grouped experiment routing", func() {
 		r := &gatewayRouter{r: &ExperimentReconciler{Client: k8sClient, TrafficBackend: TrafficBackendGateway,
 			GroupEdgeIsolation: true}}
 
+		original := getRoute(ctx, "tags-edge").Spec
 		Expect(r.ReconcileSplit(ctx, exp)).To(Succeed())
 
 		edge := getRoute(ctx, "tags-edge")
-		Expect(edge.Spec.Rules).To(HaveLen(1))
-		Expect(edge.Spec.Rules[0].Filters).To(HaveLen(1), "the platform strip must remain alone")
+		Expect(edge.Spec.Rules).To(HaveLen(1), "no tag match rule on the edge")
+		rule := edge.Spec.Rules[0]
+		Expect(rule.Filters).To(BeEmpty(), "the strip moves off the weighted rule")
+		Expect(rule.BackendRefs).To(HaveLen(2))
+		Expect(rule.BackendRefs[0].Filters).To(HaveLen(1))
+		Expect(isRefStripFilter(rule.BackendRefs[0].Filters[0])).To(BeTrue(), "production ref strips the tag")
+		Expect(rule.BackendRefs[1].Filters).To(Equal([]gatewayv1.HTTPRouteFilter{groupTagFilter("checkout-v2")}))
 		internal := getRoute(ctx, "tags-internal")
 		Expect(internal.Spec.Rules).To(HaveLen(2))
 		Expect(ownsRule(internal.Spec.Rules[1], exp)).To(BeTrue())
 
+		By("reconciling again, which restores, checks and applies to the same spec")
+		Expect(r.ReconcileSplit(ctx, exp)).To(Succeed())
+		Expect(getRoute(ctx, "tags-edge").Spec).To(Equal(edge.Spec))
+
 		Expect(r.CleanupSplit(ctx, exp)).To(Succeed())
 		Expect(getRoute(ctx, "tags-internal").Spec.Rules).To(HaveLen(1))
-		Expect(getRoute(ctx, "tags-edge").Spec.Rules).To(HaveLen(1))
+		Expect(getRoute(ctx, "tags-edge").Spec).To(Equal(original), "cleanup gives back the platform's route")
 	})
 
 	It("reports a configuration error and changes no route without an internal route", func(ctx context.Context) {

@@ -73,6 +73,9 @@ type splitRecord struct {
 	// experiment changed them. A nil entry is a rule the experiment left alone,
 	// and a nil weight is one that was unset.
 	Weights [][]*int32 `json:"weights"`
+	// MovedStrip is true when the experiment moved the tag strip of its
+	// weighted rules onto their production refs, so cleanup moves it back.
+	MovedStrip bool `json:"movedStrip,omitempty"`
 }
 
 // gatewayRouter realizes split mode on the production Gateway API HTTPRoute for
@@ -165,15 +168,17 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 	}
 
 	if err := g.update(ctx, target, func(rt *gatewayv1.HTTPRoute) error {
+		if rec := readSplitRecord(rt); rec != nil && rec.Experiment != exp.Name {
+			return configErrorf("HTTPRoute %s is already weighted for experiment %s", rt.Name, rec.Experiment)
+		}
+		// stripSplit puts back the rule-level strip that an earlier apply moved
+		// onto the backend refs, so the check sees the platform's route.
+		stripSplit(rt, exp)
 		if grouped {
 			if err := checkEdgeRoute(rt); err != nil {
 				return err
 			}
 		}
-		if rec := readSplitRecord(rt); rec != nil && rec.Experiment != exp.Name {
-			return configErrorf("HTTPRoute %s is already weighted for experiment %s", rt.Name, rec.Experiment)
-		}
-		stripSplit(rt, exp)
 		return applySplit(rt, exp)
 	}); err != nil {
 		return err
@@ -315,7 +320,8 @@ func experimentRefIndex(refs []gatewayv1.HTTPBackendRef, service, namespace stri
 
 // stripSplit undoes exp's change to route: it removes the experiment's match
 // rules and backend refs, restores the recorded weights of each rule that still
-// refers to the experiment Service, and drops the record. A rule another writer
+// refers to the experiment Service, moves the tag strip back from the
+// production refs to the rule, and drops the record. A rule another writer
 // rewrote in between keeps what they wrote.
 func stripSplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) {
 	rec := readSplitRecord(route)
@@ -324,9 +330,13 @@ func stripSplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) {
 	}
 	service := serviceNameFor(exp)
 	rules := make([]gatewayv1.HTTPRouteRule, 0, len(route.Spec.Rules))
-	for i, rule := range route.Spec.Rules {
+	for i := range route.Spec.Rules {
+		rule := *route.Spec.Rules[i].DeepCopy()
 		if ownsRule(rule, exp) {
 			continue
+		}
+		if rec != nil && rec.MovedStrip {
+			restoreRuleStrip(&rule)
 		}
 		if idx := experimentRefIndex(rule.BackendRefs, service, route.Namespace); idx >= 0 {
 			rule.BackendRefs = slices.Delete(slices.Clone(rule.BackendRefs), idx, idx+1)
@@ -353,7 +363,9 @@ func stripSplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) {
 // w*(100-p) and the experiment Service is added at p*W, so the experiment gets
 // p percent of the rule and the production backends keep their ratios. A match
 // block adds, per weighted rule, a copy of its matches that also requires the
-// header or cookie and routes only to the experiment.
+// header or cookie and routes only to the experiment. For a grouped experiment
+// the tag strip of each weighted rule moves to its production refs, and the
+// experiment ref sets the tag; see moveStripToRefs.
 func applySplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) error {
 	p := experimentalv1.DefaultTrafficPercent
 	if exp.Spec.TrafficPercent != nil {
@@ -361,8 +373,9 @@ func applySplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) erro
 	}
 	service := serviceNameFor(exp)
 	extras := matchExtras(exp.Spec.Match)
+	grouped := exp.Spec.ExperimentGroup != nil && *exp.Spec.ExperimentGroup != ""
 
-	rec := splitRecord{Experiment: exp.Name, Weights: make([][]*int32, len(route.Spec.Rules))}
+	rec := splitRecord{Experiment: exp.Name, Weights: make([][]*int32, len(route.Spec.Rules)), MovedStrip: grouped}
 	var matchRules []gatewayv1.HTTPRouteRule
 	for i := range route.Spec.Rules {
 		rule := &route.Spec.Rules[i]
@@ -390,6 +403,11 @@ func applySplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) erro
 			rule.BackendRefs[j].Weight = new(weightOf(ref) * (100 - p))
 		}
 		rec.Weights[i] = saved
+		if grouped {
+			if err := moveStripToRefs(route.Name, i, rule); err != nil {
+				return err
+			}
+		}
 		rule.BackendRefs = append(rule.BackendRefs,
 			experimentBackendRef(service, int32(int64(p)*total), exp.Spec.ExperimentGroup))
 
@@ -422,8 +440,9 @@ func applySplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) erro
 }
 
 // checkEdgeRoute returns a configuration error unless route is marked as the
-// edge and every rule strips the inbound tag. The controller only verifies the
-// strip; the platform owner writes it.
+// edge and every rule strips the inbound tag. The platform owner writes the
+// strip; the controller checks it, and on the rules it weights moves it to the
+// production refs while the experiment runs.
 func checkEdgeRoute(route *gatewayv1.HTTPRoute) error {
 	if route.Annotations[annotationTagRole] != tagRoleEdge {
 		return configErrorf("HTTPRoute %s needs annotation %s: %s to serve an experimentGroup",
@@ -451,6 +470,108 @@ func stripsTag(rule gatewayv1.HTTPRouteRule) bool {
 		}
 	}
 	return false
+}
+
+// isHeaderModifier reports whether f is a request header filter. Gateway API
+// allows at most one in a rule's or a backend ref's filters.
+func isHeaderModifier(f gatewayv1.HTTPRouteFilter) bool {
+	return f.Type == gatewayv1.HTTPRouteFilterRequestHeaderModifier && f.RequestHeaderModifier != nil
+}
+
+// refStripFilter removes the inbound tag. Expo puts it on each production ref
+// of a rule that a grouped experiment weights.
+func refStripFilter() gatewayv1.HTTPRouteFilter {
+	return gatewayv1.HTTPRouteFilter{
+		Type:                  gatewayv1.HTTPRouteFilterRequestHeaderModifier,
+		RequestHeaderModifier: &gatewayv1.HTTPHeaderFilter{Remove: []string{groupHeader, groupBaggage}},
+	}
+}
+
+// isRefStripFilter reports whether f is exactly the filter refStripFilter makes.
+func isRefStripFilter(f gatewayv1.HTTPRouteFilter) bool {
+	if !isHeaderModifier(f) {
+		return false
+	}
+	m := f.RequestHeaderModifier
+	return len(m.Set) == 0 && len(m.Add) == 0 && slices.Equal(m.Remove, []string{groupHeader, groupBaggage})
+}
+
+// moveStripToRefs takes the tag strip off a weighted rule and puts it on each
+// of the rule's production refs, before the experiment ref is added.
+//
+// A strip on the rule and a tag set on the experiment ref act on the same
+// headers at two levels. Envoy, and so Envoy Gateway, applies the less
+// specific rule level last by default, so the strip would remove the tag the
+// ref had just set. With the strip on the production refs, the remove and the
+// set sit at the same level, and each request gets exactly one of them. The
+// rule's other header changes stay on the rule.
+func moveStripToRefs(routeName string, index int, rule *gatewayv1.HTTPRouteRule) error {
+	for j, ref := range rule.BackendRefs {
+		if slices.ContainsFunc(ref.Filters, isHeaderModifier) {
+			return configErrorf("HTTPRoute %s rule %d backend %d (%s) has its own RequestHeaderModifier; "+
+				"an experimentGroup puts the tag strip there, so move that filter to the rule",
+				routeName, index, j, ref.Name)
+		}
+	}
+	if k := slices.IndexFunc(rule.Filters, isHeaderModifier); k >= 0 {
+		m := rule.Filters[k].RequestHeaderModifier.DeepCopy()
+		m.Remove = slices.DeleteFunc(m.Remove, func(name string) bool {
+			return name == groupHeader || name == groupBaggage
+		})
+		if len(m.Remove) == 0 {
+			m.Remove = nil
+		}
+		filters := slices.Clone(rule.Filters)
+		if len(m.Set) == 0 && len(m.Add) == 0 && len(m.Remove) == 0 {
+			filters = slices.Delete(filters, k, k+1)
+		} else {
+			filters[k].RequestHeaderModifier = m
+		}
+		if len(filters) == 0 {
+			filters = nil
+		}
+		rule.Filters = filters
+	}
+	for j := range rule.BackendRefs {
+		rule.BackendRefs[j].Filters = append(slices.Clone(rule.BackendRefs[j].Filters), refStripFilter())
+	}
+	return nil
+}
+
+// restoreRuleStrip undoes moveStripToRefs: when a production ref carries the
+// strip that Expo added, it is removed from every ref and the rule removes the
+// inbound tag again, in its own header filter if it has one.
+func restoreRuleStrip(rule *gatewayv1.HTTPRouteRule) {
+	moved := false
+	for j := range rule.BackendRefs {
+		ref := &rule.BackendRefs[j]
+		if !slices.ContainsFunc(ref.Filters, isRefStripFilter) {
+			continue
+		}
+		moved = true
+		ref.Filters = slices.DeleteFunc(ref.Filters, isRefStripFilter)
+		if len(ref.Filters) == 0 {
+			ref.Filters = nil
+		}
+	}
+	if !moved {
+		return
+	}
+	k := slices.IndexFunc(rule.Filters, isHeaderModifier)
+	if k < 0 {
+		rule.Filters = append([]gatewayv1.HTTPRouteFilter{refStripFilter()}, rule.Filters...)
+		return
+	}
+	// The names go first, where a platform strip usually lists them, so a
+	// route written that way reads back as it was.
+	m := rule.Filters[k].RequestHeaderModifier
+	var names []string
+	for _, name := range []string{groupHeader, groupBaggage} {
+		if !slices.Contains(m.Remove, name) {
+			names = append(names, name)
+		}
+	}
+	m.Remove = append(names, m.Remove...)
 }
 
 // routeRole returns the tag role the platform owner gave route, or "".
@@ -583,20 +704,18 @@ func experimentBackendRef(service string, weight int32, group *string) gatewayv1
 	return ref
 }
 
-// groupTagFilter sets the group tag: the promoted header, and a group entry
-// appended to baggage, which the carrier forwards to the next hop.
+// groupTagFilter sets the group tag: the promoted header, and baggage holding
+// the group entry, which the carrier forwards to the next hop. Both are set,
+// not added, so a value the client sent is replaced; the edge drops inbound
+// baggage whole on every other branch too.
 func groupTagFilter(group string) gatewayv1.HTTPRouteFilter {
 	return gatewayv1.HTTPRouteFilter{
 		Type: gatewayv1.HTTPRouteFilterRequestHeaderModifier,
 		RequestHeaderModifier: &gatewayv1.HTTPHeaderFilter{
-			Set: []gatewayv1.HTTPHeader{{
-				Name:  groupHeader,
-				Value: group,
-			}},
-			Add: []gatewayv1.HTTPHeader{{
-				Name:  groupBaggage,
-				Value: groupBaggageKey + "=" + group,
-			}},
+			Set: []gatewayv1.HTTPHeader{
+				{Name: groupHeader, Value: group},
+				{Name: groupBaggage, Value: groupBaggageKey + "=" + group},
+			},
 		},
 	}
 }

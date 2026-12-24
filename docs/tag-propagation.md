@@ -130,8 +130,9 @@ expo disable checkout-v2 -n shop
 kubectl delete experiment experiment-dyn-checkout-v2 -n shop
 ```
 
-Only the rules that Expo added are removed. Other rules, and the platform's
-edge strip, stay in place.
+Only the rules that Expo added are removed, and the edge strip goes back on the
+rules it came from (see [The edge strip](#the-edge-strip)). Other rules stay as
+they are.
 
 ### 6. Add a service to the group
 
@@ -149,6 +150,7 @@ and its message names the problem:
 | `experimentGroup needs the manager flag --group-edge-isolation` | Set `manager.groupEdgeIsolation: true` in the chart, or remove `experimentGroup`. |
 | `HTTPRoute ... needs annotation expo.aleynikov.org/tag-role: edge` | Add the annotation to the external route for the host. |
 | `HTTPRoute ... rule N does not remove the inbound x-expo-group and baggage headers` | Add the strip filter to rule N of the edge route. |
+| `HTTPRoute ... rule N backend M (...) has its own RequestHeaderModifier` | Move that backend's header filter to the rule, where Expo leaves it in place. |
 | `experimentGroup needs an HTTPRoute annotated expo.aleynikov.org/tag-role: internal` | Add the internal route for the host. |
 | `several internal HTTPRoutes list host ...` | Keep one internal route per host. |
 | `several HTTPRoutes in namespace ... list host ...` | Keep one route for the host that is not internal. |
@@ -198,9 +200,45 @@ tag before anything sets it:
         remove: [x-expo-group, baggage]
 ```
 
-The controller checks for this filter on every rule and writes nothing to the
-route. If one rule lacks it, the grouped experiment reports a configuration
-error and the route is left alone.
+The controller checks for this filter on every rule. If one rule lacks it, the
+grouped experiment reports a configuration error and the route is left alone.
+
+While the experiment runs, the controller moves the strip on each rule it
+weights from the rule to the production backends, and the experiment backend
+sets the tag:
+
+```yaml
+  rules:
+  - backendRefs:
+    - name: checkout
+      port: 80
+      weight: 90
+      filters:
+      - type: RequestHeaderModifier
+        requestHeaderModifier:
+          remove: [x-expo-group, baggage]
+    - name: experiment-dyn-checkout-v2-svc
+      port: 80
+      weight: 10
+      filters:
+      - type: RequestHeaderModifier
+        requestHeaderModifier:
+          set:
+          - {name: x-expo-group, value: checkout-v2}
+          - {name: baggage, value: expo.group=checkout-v2}
+```
+
+A strip left on the rule would undo the tag. Gateway API does not say whether
+a rule's header changes run before or after a backend's, and Envoy, which Envoy
+Gateway uses, applies the rule's last by default. With the remove and the set
+on the backends, each request gets exactly one of them on any implementation.
+The rule keeps any other header changes it makes. When the experiment is
+disabled or deleted, the strip goes back on the rule, and a route whose only
+header change was the strip reads back as you wrote it.
+
+A production backend that already has its own `RequestHeaderModifier` is a
+configuration error, because Gateway API allows one such filter per backend.
+Move it to the rule.
 
 Gateway API cannot remove one entry from `baggage`, so the strip removes the
 whole header. Any other baggage a client sent is dropped at the edge too.
@@ -232,9 +270,13 @@ served by a variant it was not selected for.
 - **One internal route per host.** Two internal routes that list the same host
   are a configuration error.
 - **Baggage is removed whole at the edge.** See [The edge strip](#the-edge-strip).
-- **The controller verifies the strip; it does not write it.** Keep the strip
-  in the platform's own route manifest. A route changed by another tool can
-  drop it, and the next reconcile then reports a configuration error.
+- **The platform writes the strip; the controller moves it.** Keep the strip
+  in the platform's own route manifest. While an experiment runs, the edge
+  route differs from that manifest, as it does for the weights; a GitOps tool
+  that syncs the route should ignore `spec.rules` (see the
+  [API reference](api.md#traffic-backends)). A route changed by another tool
+  can drop the strip, and the next reconcile then reports a configuration
+  error.
 - **Expo does not run your services.** Its e2e suite runs a small test app,
   `test/images/propagator`, that copies and promotes the carrier. Your services
   must do the same. Verify with the propagation-coverage signal that they do.

@@ -287,9 +287,12 @@ the group's other services. The edge route, marked
 `expo.aleynikov.org/tag-role: edge`, decides membership and sets the tag. The
 `internal` route, marked `tag-role: internal`, gets one rule per production rule
 that matches the promoted header and sends tagged requests to the experiment.
-Requests without the tag go to production. The controller only verifies that the
-edge strips inbound tags; the platform writes the strip. The
-[tag propagation guide](tag-propagation.md) covers the details.
+Requests without the tag go to production. The platform writes a strip of
+inbound tags on every edge rule, and the controller checks it. While the
+experiment runs, the controller moves the strip of each weighted rule onto the
+production backends, so the strip and the tag act at the same level; cleanup
+puts it back. The [tag propagation guide](tag-propagation.md) covers the
+details.
 
 ```mermaid
 flowchart LR

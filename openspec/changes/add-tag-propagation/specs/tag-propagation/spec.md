@@ -155,10 +155,11 @@ annotation SHALL fail and leave the route unchanged.
 ### Requirement: The edge strip is verified on every rule of the edge route
 
 With the flag on, the controller SHALL verify that every rule of the edge route
-removes the inbound tag before any backend ref sets it. A grouped experiment
-whose edge route lacks that strip on any rule SHALL report a configuration error
-and SHALL NOT change the route. The controller SHALL NOT write or remove the
-strip.
+removes the inbound tag. A grouped experiment whose edge route lacks that strip
+on any rule SHALL report a configuration error and SHALL NOT change the route.
+The platform owner writes the strip. While the experiment runs, the controller
+SHALL move the strip of each rule it weights onto that rule's production backend
+refs, and SHALL put it back on the rule when the experiment is removed.
 
 #### Scenario: Missing strip on a rule blocks the experiment
 - **WHEN** the flag is on, a grouped experiment weights an edge route, and one
@@ -168,5 +169,26 @@ strip.
 
 #### Scenario: Strip present on every rule allows the experiment
 - **WHEN** the flag is on, a grouped experiment weights an edge route, and every
-  rule of that route removes the inbound tag before any backend ref sets it
+  rule of that route removes the inbound tag
 - **THEN** the controller applies the membership and tag as specified
+
+#### Scenario: The strip and the tag act at the same level
+- **WHEN** a grouped experiment weights a rule of the edge route
+- **THEN** each production backend ref of that rule removes the inbound tag
+- **AND** the experiment backend ref sets the tag
+- **AND** the rule itself no longer removes the tag, so no data plane applies
+  the rule-level strip after the ref-level set
+- **AND** the rule keeps its other header changes
+
+#### Scenario: Cleanup gives back the platform's strip
+- **WHEN** a grouped experiment is disabled or deleted
+- **THEN** the strip is removed from the production refs and put back on each
+  rule it came from
+- **AND** a route whose strip was the only header change reads back as the
+  platform wrote it
+
+#### Scenario: A production ref with its own header filter blocks the experiment
+- **WHEN** a grouped experiment weights a rule whose production backend ref
+  already has a request header filter
+- **THEN** the experiment reports a configuration error
+- **AND** the route is left unchanged

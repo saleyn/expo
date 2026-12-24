@@ -58,6 +58,23 @@ They run against a dedicated [k3d](https://k3d.io/) cluster, never your â€œrealâ
 `make test-k3d` creates the cluster, deploys the controller, runs the suite and deletes the cluster.
 `make test-e2e` is the same flow.
 
+## Go Source Files
+
+### License Header
+When you create a new Go file by hand, start it with the contents of
+`hack/.license-header`, then a blank line, then the `package` clause. Do not
+copy a header from another file, because the template is the source of truth.
+Files that the kubebuilder CLI scaffolds keep the header the CLI writes, which
+comes from `hack/boilerplate.go.txt`.
+
+### Comment Width
+Wrap Go comments at 80 columns, counting the leading `//` or indentation. This
+applies to doc comments and to comments inside functions. Do not wrap:
+- directives and markers such as `//go:generate`, `//nolint`,
+  `// +kubebuilder:...`, and `//go:build`;
+- generated files (`zz_generated.*`, anything under `config/`);
+- the license header, which keeps its template layout.
+
 ## After Making Changes
 
 **After editing `*_types.go` or markers:**

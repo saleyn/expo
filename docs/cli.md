@@ -64,7 +64,7 @@ expo create feature/cache-v2 --traffic all --baseline app=checkout
 expo create feature/db-opt --ttl 7d -n production
 
 # StatefulSet experiment
-expo create feature/cache-service -w StatefulSet -r 2 --traffic all
+expo create feature/cache-service -w StatefulSet -r 2 --traffic all --baseline app=cache-service
 ```
 
 **Flags:**
@@ -90,10 +90,121 @@ expo create feature/cache-service -w StatefulSet -r 2 --traffic all
 **Branch to Experiment Name Conversion:**
 
 ```
-feature/checkout-v2        → checkout-v2
-bugfix/auth-token-leak     → auth-token-leak
-fix/db-connection          → db-connection
+feature/checkout-v2        → experiment-dyn-checkout-v2
+bugfix/auth-token-leak     → experiment-dyn-bugfix-auth-token-leak
+fix/db-connection          → experiment-dyn-fix-db-connection
 ```
+
+### Apply an Experiment File
+
+`expo apply` reads a short experiment file and creates or updates the
+Experiment it describes. The file holds the spec fields at the top level. Expo
+fills in `apiVersion`, `kind` and the name, so you don't write them:
+
+```yaml
+# experiment.yaml
+branch: feature/checkout-v2    # name defaults to experiment-dyn-checkout-v2
+traffic: split
+trafficPercent: 5
+host: api.example.com
+ttl: 7d
+```
+
+```bash
+expo apply -f experiment.yaml              # create, or update the spec if it exists
+expo apply -f experiment.yaml --dry-run    # print the full Experiment, don't apply
+cat experiment.yaml | expo apply -f -      # read from stdin
+```
+
+Optional keys:
+- `name` - overrides the branch-derived name. Write the short name, such as
+  `checkout-v2`; expo adds the prefix for the mode.
+- `namespace` - the namespace to use. Without it, `-n` applies (default
+  `default`).
+- `clusters` - the clusters that run the experiment, as a list. Without it, every
+  cluster runs it.
+- `mode` - `dynamic` (the default) or `synced`. `expo apply` creates dynamic
+  experiments only; `mode: synced` entries are rendered by the Helm chart.
+
+Shared defaults can live in `config/globals.yaml`. `expo apply` uses the nearest
+one it finds by walking up from the experiment file. Pass `--globals <path>` to
+use another file. The layers, lowest first, are `config/globals.yaml`, the
+file's own `globals:` block, and then the entry's keys. See the
+[Experiment File Reference](experiment-file.md#globals).
+
+Keys are the Experiment spec fields, such as `workloadType`, `replicas`,
+`baselineSelector` and `match`. Unknown keys are errors, so a leftover
+`apiVersion:` line fails instead of being ignored.
+
+**Several experiments in one file.** A file can hold a list under `experiments:`,
+with an optional `globals:` block for the defaults every entry shares. The shape is
+the same as the Helm values files that `expo lint` reads:
+
+```yaml
+globals:
+  mode: dynamic
+  namespace: staging
+experiments:
+  - name: payment-retry
+    branch: feature/payment-retry
+    traffic: split
+    trafficPercent: 5
+    host: payments.example.com
+  - name: payment-idempotency
+    branch: feature/payment-idempotency
+```
+
+Every entry is validated before anything is applied. One invalid entry refuses
+the whole file, so no partial sprint lands. An entry's own keys override
+`globals`, for any spec key, not only `mode` and `namespace`.
+
+**One name, two prefixes.** The name is short in every file. The mode decides the
+prefix: `experiment-dyn-<name>` for dynamic, `experiment-syn-<name>` for synced.
+A name that already has a prefix is an error, so the same entry can switch mode
+by changing one word:
+
+```yaml
+mode: dynamic    # renders experiment-dyn-checkout-v2
+name: checkout-v2
+```
+
+**Using it as `kubectl expo`:** `kubectl` runs any executable named
+`kubectl-<name>` on your PATH as a subcommand. Install `expo` under that name
+and `kubectl expo apply -f experiment.yaml` works with the same flags:
+
+```bash
+ln -s "$(command -v expo)" "$HOME/.local/bin/kubectl-expo"
+kubectl expo apply -f experiment.yaml --dry-run
+```
+
+Plain `kubectl apply` still needs the full manifest, because kubectl does not
+call plugins for `apply`.
+
+### Lint an Experiment File
+
+`expo lint` checks experiment files and directories before they are applied or
+merged. It reports errors and warnings, and exits non-zero when there is an error.
+
+```bash
+expo lint experiment.yaml                  # one file
+expo lint experiments/                     # every .yaml file in a directory
+expo lint -R experiments/                  # also subdirectories
+expo lint --globals config/globals.yaml experiments/checkout.yaml
+expo lint --traffic-backend gateway experiments/   # check against one backend
+cat experiment.yaml | expo lint -          # read from stdin
+```
+
+Lint reads the same file formats as `expo apply` and the Helm chart, and full
+`Experiment` resources. It rejects the same unknown keys as `expo apply`, which
+the chart would ignore. A YAML document with no experiment key and no `globals`
+block is not an experiment, so lint skips it. The `--globals` flag overrides the
+nearest `config/globals.yaml`, as it does for `expo apply`.
+
+`--traffic-backend nginx|gateway` names the target cluster's
+[traffic backend](api.md#traffic-backends). A split field that backend cannot
+honor is then an error, as admission would reject it. Without the flag, such a
+field is a warning. No current field is backend-specific, so the flag changes
+nothing yet; it guards fields added later for one backend only.
 
 ### List Experiments
 
@@ -128,11 +239,11 @@ expo list -o json
 **Output Format:**
 
 ```
-NAME           PHASE    ENABLED  TRAFFIC      PODS  TTL   EXPIRES                 AGE
-----           -----    -------  -------      ----  ---   -------                 ---
-checkout-v2    Running  yes      none         2/2   5d    2026-12-28 09:15:00 EST  2d
-payment-retry  Running  yes      split(10%)   3/3   10d   2027-01-01 17:40:00 EST  5d
-auth-upgrade   Running  yes      all          1/1   3d    2026-12-26 11:02:00 EST  1d
+NAME                          PHASE    ENABLED  TRAFFIC     PODS  TTL  EXPIRES                  AGE
+----                          -----    -------  -------     ----  ---  -------                  ---
+experiment-dyn-checkout-v2    Running  yes      none        2/2   5d   2026-12-28 09:15:00 EST  2d
+experiment-dyn-payment-retry  Running  yes      split(10%)  3/3   10d  2027-01-01 17:40:00 EST  5d
+experiment-dyn-auth-upgrade   Running  yes      all         1/1   3d   2026-12-26 11:02:00 EST  1d
 ```
 
 `EXPIRES` is the creation time plus `ttl`, in local time with its zone
@@ -171,13 +282,13 @@ expo get <name> [flags]
 
 ```bash
 # Get experiment status
-expo get checkout-v2
+expo get experiment-dyn-checkout-v2
 
 # Get in production namespace
-expo get payment-retry -n production
+expo get experiment-dyn-payment-retry -n production
 
 # Output as JSON
-expo get auth-upgrade -o json
+expo get experiment-dyn-auth-upgrade -o json
 ```
 
 **Output:**
@@ -206,34 +317,34 @@ expo set-traffic <name> [flags]
 
 ```bash
 # Start canary with 5% traffic
-expo set-traffic checkout-v2 --mode split --percent 5
+expo set-traffic experiment-dyn-checkout-v2 --mode split --percent 5
 
 # Increase traffic to 25%
-expo set-traffic checkout-v2 --mode split --percent 25
+expo set-traffic experiment-dyn-checkout-v2 --mode split --percent 25
 
 # Switch to production pool
-expo set-traffic payment-retry --mode all
+expo set-traffic experiment-dyn-payment-retry --mode all
 
 # Stop traffic (isolate)
-expo set-traffic auth-upgrade --mode none
+expo set-traffic experiment-dyn-auth-upgrade --mode none
 ```
 
 **Progressive Rollout Pattern:**
 
 ```bash
 # Day 1: Initial canary
-expo set-traffic feature-x --mode split --percent 5
+expo set-traffic experiment-dyn-feature-x --mode split --percent 5
 
 # Monitor metrics...
 # Day 2: Increase traffic
-expo set-traffic feature-x --mode split --percent 25
+expo set-traffic experiment-dyn-feature-x --mode split --percent 25
 
 # Monitor metrics...
 # Day 3: Full rollout
-expo set-traffic feature-x --mode split --percent 100
+expo set-traffic experiment-dyn-feature-x --mode split --percent 100
 
 # Or switch to shared pool
-expo set-traffic feature-x --mode all
+expo set-traffic experiment-dyn-feature-x --mode all
 ```
 
 **Flags:**
@@ -256,13 +367,13 @@ expo disable <name> [flags]
 
 ```bash
 # Disable with confirmation prompt
-expo disable checkout-v2
+expo disable experiment-dyn-checkout-v2
 
 # Force disable without prompt
-expo disable payment-retry --force
+expo disable experiment-dyn-payment-retry --force
 
 # Disable in specific namespace
-expo disable auth-upgrade -n production --force
+expo disable experiment-dyn-auth-upgrade -n production --force
 ```
 
 **What Gets Cleaned Up:**
@@ -285,18 +396,18 @@ expo disable auth-upgrade -n production --force
 Test a risky feature branch with zero production impact:
 
 ```bash
-# Create isolated experiment
-expo create feature/risky-feature
+# Create an isolated experiment that expires in 7 days
+expo create feature/risky-feature --ttl 7d
 
 # Monitor for a few days
 expo list
-expo get feature-risky-feature
+expo get experiment-dyn-risky-feature
 
 # If issues found, disable
-expo disable feature-risky-feature --force
+expo disable experiment-dyn-risky-feature --force
 
 # If all good, merge branch
-# (Experiment auto-disables after TTL)
+# (The experiment disables itself when the TTL expires)
 ```
 
 ### Progressive Canary Rollout
@@ -308,14 +419,14 @@ Gradually roll out a new feature to production:
 expo create feature/checkout-v2 --traffic split --percent 5 --host api.example.com
 
 # 2. Monitor metrics for a few hours
-expo get checkout-v2
+expo get experiment-dyn-checkout-v2
 
 # 3. Increase traffic
-expo set-traffic checkout-v2 --percent 25
+expo set-traffic experiment-dyn-checkout-v2 --percent 25
 
 # 4. Monitor again
 # 5. Full rollout
-expo set-traffic checkout-v2 --percent 100
+expo set-traffic experiment-dyn-checkout-v2 --percent 100
 
 # 6. After verification, merge branch
 ```
@@ -326,13 +437,13 @@ Test new code handling production traffic patterns:
 
 ```bash
 # 1. Start with 1 replica in shared pool
-expo create feature/db-opt -r 1 --traffic all
+expo create feature/db-opt -r 1 --traffic all --baseline app=db
 
 # 2. Monitor performance and errors
-expo get db-opt
+expo get experiment-dyn-db-opt
 
 # 3. If stable, increase replicas
-kubectl patch experiment db-opt --type merge -p '{"spec":{"replicas":3}}'
+kubectl patch experiment experiment-dyn-db-opt --type merge -p '{"spec":{"replicas":3}}'
 
 # 4. After verification, merge
 ```
@@ -343,14 +454,14 @@ Run long-term validation on a feature:
 
 ```bash
 # Create with 14-day TTL
-expo create feature/auth-new --traffic split --percent 10 --ttl 14d
+expo create feature/auth-new --traffic split --percent 10 --host auth.example.com --ttl 14d
 
 # Daily monitoring
 expo list              # Quick status
-expo get auth-new      # Detailed view
+expo get experiment-dyn-auth-new      # Detailed view
 
 # Adjust as needed
-expo set-traffic auth-new --percent 20
+expo set-traffic experiment-dyn-auth-new --percent 20
 
 # After 14 days, auto-cleanup occurs
 ```
@@ -410,7 +521,7 @@ Then commands use `production` as default:
 
 ```bash
 expo list              # Lists in production namespace
-expo get checkout-v2   # Gets from production namespace
+expo get experiment-dyn-checkout-v2   # Gets from production namespace
 ```
 
 ### Setting Default Output Format

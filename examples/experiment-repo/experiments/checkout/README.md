@@ -14,37 +14,28 @@ This directory contains experiments owned and maintained by the Checkout team.
 
 | Name | Branch | Status | Traffic | Started | Expires |
 |------|--------|--------|---------|---------|---------|
-| payment-gateway-v2 | feature/payment-gateway-v2 | Canary | 10% | 2026-12-20 | 2026-12-27 |
-| shipping-optimizer | feature/shipping-opt | Dev | None | 2026-12-18 | 2026-12-25 |
+| experiment-dyn-payment-gateway-v2 | feature/payment-gateway-v2 | Canary | 10% | 2026-12-20 | 2026-12-27 |
+| experiment-dyn-shipping-optimizer | feature/shipping-opt | Dev | None | 2026-12-18 | 2026-12-25 |
 
 ## Experiment Workflow
 
 ### 1. Creating an Experiment
 
-Create a new feature branch and add experiment YAML:
+Create a new feature branch and add a short experiment file. Namespace, mode,
+workload type, replicas, `traffic: none` and `disableOnMerge` come from
+`config/globals.yaml`, so the file holds only what differs:
 
 ```bash
 git checkout -b feature/my-feature
 cat > experiments/checkout/my-feature.yaml <<EOF
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: my-feature
-  namespace: production
-  labels:
-    team: checkout
-spec:
-  branch: feature/my-feature
-  workloadType: Deployment
-  replicas: 1
-  traffic: none  # Start isolated
-  ttl: 7d
-  config:
-    LOG_LEVEL: debug
-  enabled: true
-  disableOnMerge: true
+# Owner: checkout team
+branch: feature/my-feature     # name: experiment-dyn-my-feature
+ttl: 7d
+config:
+  LOG_LEVEL: debug
 EOF
 
+expo lint experiments/checkout/my-feature.yaml
 git add experiments/checkout/my-feature.yaml
 git commit -m "Add my-feature experiment"
 git push origin feature/my-feature
@@ -53,14 +44,14 @@ git push origin feature/my-feature
 ### 2. Monitoring
 
 ```bash
-# List all checkout team experiments
-expo list -n production | grep checkout
+# List running experiments
+expo list -n production
 
 # Watch specific experiment
-kubectl get experiment my-feature -w
+kubectl get experiment experiment-dyn-my-feature -n production -w
 
 # View pod logs
-kubectl logs -l experiment=my-feature -f
+kubectl logs -n production -l experiment-name=experiment-dyn-my-feature -f
 
 # Check metrics
 # See dashboard: https://grafana.internal/d/checkout
@@ -69,14 +60,14 @@ kubectl logs -l experiment=my-feature -f
 ### 3. Traffic Adjustment
 
 ```bash
-# Start at 10%
-expo set-traffic my-feature --mode split --percent 10
+# Start at 10% (needs host: in the experiment file)
+expo set-traffic experiment-dyn-my-feature --mode split --percent 10 -n production
 
 # Monitor for 2-4 hours, then increase
-expo set-traffic my-feature --percent 25
+expo set-traffic experiment-dyn-my-feature --percent 25 -n production
 
 # Continue monitoring, then full rollout
-expo set-traffic my-feature --percent 100
+expo set-traffic experiment-dyn-my-feature --percent 100 -n production
 
 # After validation, merge to main
 ```
@@ -85,7 +76,9 @@ expo set-traffic my-feature --percent 100
 
 Automatic: When PR is merged, experiment auto-disables (via `disableOnMerge: true`)
 
-Manual: `expo disable my-feature --force`
+Manual: `expo disable experiment-dyn-my-feature --force -n production`
+
+To remove the experiment, delete its file; Argo CD prunes it.
 
 ## Pre-Commit Checklist
 
@@ -136,14 +129,20 @@ ttl: 7d
 
 ### Team Defaults
 
-All checkout experiments inherit from config/defaults.yaml and may override:
+Repository-wide defaults live in [config/globals.yaml](../../config/globals.yaml).
+A `config` map in an experiment file replaces the global one as a whole, so
+list every variable the experiment needs:
 
 ```yaml
 config:
-  LOG_LEVEL: info           # From defaults
+  LOG_LEVEL: info
   CHECKOUT_VERSION: "2"     # Team-specific
   PAYMENT_TIMEOUT: "30"     # Team-specific
 ```
+
+To share defaults among several checkout experiments, put them in one file with
+a `globals` block and an `experiments` list; see the
+[Experiment File Reference](../../../../docs/experiment-file.md#globals).
 
 ### Sensitive Configuration
 
@@ -163,19 +162,19 @@ kubectl create secret generic my-feature-secrets \
 
 ### Experiment stuck in Pending
 ```bash
-kubectl describe experiment my-feature
+kubectl describe experiment experiment-dyn-my-feature -n production
 kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager
 ```
 
 ### Traffic not splitting
 - Verify NGINX Ingress is running: `kubectl get deployment -n ingress-nginx`
-- Check Ingress created: `kubectl get ingress experiment-my-feature-ingress`
+- Check Ingress created: `kubectl get ingress experiment-dyn-my-feature-canary -n production`
 - Verify host in experiment spec
 
 ### Pods not ready
 ```bash
-kubectl describe pod -l experiment=my-feature
-kubectl logs -l experiment=my-feature --tail=50
+kubectl describe pod -n production -l experiment-name=experiment-dyn-my-feature
+kubectl logs -n production -l experiment-name=experiment-dyn-my-feature --tail=50
 ```
 
 ## Monitoring and Alerts
@@ -219,10 +218,10 @@ Approval required from: `@checkout-team`, `@platform-team`
 
 ## Related Documentation
 
-- [Best Practices](../../../docs/best-practices.md) - Team workflows
-- [CLI Reference](../../../docs/cli.md) - expo commands
-- [Troubleshooting](../../../docs/troubleshooting.md) - Common issues
-- [Deployment Guide](../../../docs/deployment.md) - Infrastructure setup
+- [Best Practices](../../../../docs/best-practices.md) - Team workflows
+- [CLI Reference](../../../../docs/cli.md) - expo commands
+- [Troubleshooting](../../../../docs/troubleshooting.md) - Common issues
+- [Deployment Guide](../../../../docs/deployment.md) - Infrastructure setup
 
 ## Questions?
 

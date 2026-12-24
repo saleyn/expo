@@ -36,5 +36,5 @@ spec:
 #
 # Resources created:
 # - Deployment: experiment-dyn-checkout-v2-isolated
-# - ConfigMap: experiment-experiment-dyn-checkout-v2-isolated-config
+# - ConfigMap: experiment-dyn-checkout-v2-isolated-config
 # - Service: None (experiment pods not in production pool)

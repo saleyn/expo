@@ -134,9 +134,10 @@ By default, all experiments are disabled when their branch is deleted:
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: checkout-v2
+  name: experiment-dyn-checkout-v2
 spec:
   branch: feature/checkout-v2
+  workloadType: Deployment
   # Automatically disabled when branch is deleted (default)
 ```
 
@@ -148,9 +149,10 @@ Optionally disable experiments when their PR is merged:
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: payment-retry
+  name: experiment-dyn-payment-retry
 spec:
   branch: feature/payment-retry
+  workloadType: Deployment
   disableOnMerge: true  # Auto-disable when PR is merged
 ```
 
@@ -183,16 +185,16 @@ git push origin feature/checkout-v2
 
 ```bash
 # 1. Create canary experiment
-expo create feature/payment-v2 --traffic split --percent 5
+expo create feature/payment-v2 --traffic split --percent 5 --host payments.example.com
 
 # 2. Test and monitor
 # ... run monitoring ...
 
 # 3. Option A: Increase traffic gradually
-expo set-traffic payment-v2 --percent 50
+expo set-traffic experiment-dyn-payment-v2 --percent 50
 
 # 4. Option B: Disable manually (or auto-on-merge)
-expo disable payment-v2
+expo disable experiment-dyn-payment-v2
 ```
 
 ### Multi-stage Rollout

@@ -1,0 +1,53 @@
+# One Argo CD Application per experiment file. Each renders the expo-experiments
+# chart with config/globals.yaml first and the experiment file second, so the
+# file's keys win.
+#
+# Helm replaces lists rather than merging them, so every experiment file is
+# rendered on its own instead of all files being passed to one release.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: experiments
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: https://github.com/my-org/experiments.git
+        revision: main
+        files:
+          - path: "experiments/**/*.yaml"
+  template:
+    metadata:
+      name: 'exp-{{ .path.basenameNormalized }}-{{ .path.filename | trimSuffix ".yaml" }}'
+    spec:
+      project: default
+      sources:
+        - repoURL: https://github.com/saleyn/expo.git
+          targetRevision: main          # pin to a release tag
+          path: charts/expo-experiments
+          helm:
+            valueFiles:
+              - $values/config/globals.yaml
+              - $values/{{ .path.path }}/{{ .path.filename }}
+        - repoURL: https://github.com/my-org/experiments.git
+          targetRevision: main
+          ref: values
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: production
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - RespectIgnoreDifferences=true
+      # expo set-traffic and expo disable change these fields on dynamic
+      # experiments. Ignoring them keeps Argo CD from reverting the live dial.
+      ignoreDifferences:
+        - group: expo.aleynikov.org
+          kind: Experiment
+          jsonPointers:
+            - /spec/trafficPercent
+            - /spec/enabled

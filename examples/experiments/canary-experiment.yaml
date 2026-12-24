@@ -42,9 +42,9 @@ spec:
 #
 # Resources created:
 # - Deployment: experiment-dyn-payment-retry-canary
-# - ConfigMap: experiment-experiment-dyn-payment-retry-canary-config
-# - Service: experiment-experiment-dyn-payment-retry-canary-svc
-# - Ingress: experiment-experiment-dyn-payment-retry-canary-canary
+# - ConfigMap: experiment-dyn-payment-retry-canary-config
+# - Service: experiment-dyn-payment-retry-canary-svc
+# - Ingress: experiment-dyn-payment-retry-canary-canary
 #   (with NGINX canary annotations)
 #
 # To adjust traffic live:

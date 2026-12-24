@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -32,13 +33,17 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
@@ -61,10 +66,55 @@ type ExperimentReconciler struct {
 	// APIReader reads baseline pods straight from the API server, so the
 	// controller keeps no cluster-wide Pod cache. Falls back to Client when nil.
 	APIReader client.Reader
+	// TrafficBackend names the data plane for split mode, as resolved at
+	// startup by ResolveTrafficBackend: nginx (the default when empty) or gateway.
+	TrafficBackend string
+	// Router overrides the router that TrafficBackend selects. Tests set it.
+	Router TrafficRouter
+	// ImageRepository is the repository of experiments that set no spec.image.
+	// Empty means DefaultExperimentImageRepository.
+	ImageRepository string
 
 	// applied records the last apply of each owned object, so unchanged objects
 	// are not applied again on every pass.
 	applied appliedTracker
+}
+
+// The objects an experiment owns are named from the experiment name plus a
+// suffix. Experiment names already start with experiment-dyn-, so no further
+// prefix is added.
+func configMapNameFor(exp *experimentalv1.Experiment) string { return exp.Name + "-config" }
+func serviceNameFor(exp *experimentalv1.Experiment) string   { return exp.Name + "-svc" }
+func ingressNameFor(exp *experimentalv1.Experiment) string   { return exp.Name + "-canary" }
+
+// legacyNamePrefix is the prefix that earlier releases put in front of the
+// experiment name, which doubled it, as in experiment-experiment-dyn-x-svc.
+const legacyNamePrefix = "experiment-"
+
+// DefaultExperimentImageRepository is the image repository of an experiment that
+// sets no spec.image, unless the manager sets another with
+// --experiment-image-repository.
+const DefaultExperimentImageRepository = "ghcr.io/saleyn/experiment-k8s-controller"
+
+// imageForBranch returns the image of an experiment that sets no spec.image:
+// the repository tagged with the branch. A Git branch can contain "/", which is
+// not valid in an image tag, so each "/" becomes "-", the same rule the Helm
+// chart uses.
+func imageForBranch(repository, branch string) string {
+	return repository + ":" + strings.ReplaceAll(branch, "/", "-")
+}
+
+// experimentImage returns the image of an experiment: its spec.image, or the
+// image for its branch in the reconciler's repository.
+func (r *ExperimentReconciler) experimentImage(exp *experimentalv1.Experiment) string {
+	if exp.Spec.Image != nil {
+		return *exp.Spec.Image
+	}
+	repository := r.ImageRepository
+	if repository == "" {
+		repository = DefaultExperimentImageRepository
+	}
+	return imageForBranch(repository, exp.Spec.Branch)
 }
 
 // reader returns the client for reads of objects the cache does not hold, such as
@@ -85,6 +135,7 @@ func (r *ExperimentReconciler) reader() client.Reader {
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=ingresses,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=httproutes,verbs=get;list;watch;update;patch
 
 // Reconcile implements the reconciliation loop for Experiment resources.
 //
@@ -108,6 +159,20 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		if apierrors.IsNotFound(err) {
 			log.V(1).Info("Experiment deleted", "experiment", req.NamespacedName)
 			r.applied.forget(req.NamespacedName)
+			// Owner references remove the objects the experiment owned, but the
+			// gateway router changes a production route it does not own, so that
+			// is undone here. The router needs only the name and namespace. If the
+			// controller was down at the deletion, the route watch enqueues the
+			// experiment its split record names, and this runs then.
+			gone := &experimentalv1.Experiment{ObjectMeta: metav1.ObjectMeta{
+				Name: req.Name, Namespace: req.Namespace,
+			}}
+			router := r.trafficRouter()
+			if err := router.CleanupSplit(ctx, gone); err != nil {
+				log.Error(err, "Failed to remove split routing of deleted Experiment",
+					"experiment", req.NamespacedName, "backend", router.Name())
+				return ctrl.Result{}, err
+			}
 			return ctrl.Result{}, nil
 		}
 		log.Error(err, "Failed to get Experiment", "experiment", req.NamespacedName)
@@ -314,6 +379,14 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 	// resources
 	setCondition(&exp.Status, experimentalv1.ConditionResourcesCreated, metav1.ConditionFalse, "CreatingResources", "Waiting for workload creation")
 
+	// Remove objects left under the doubled prefix by earlier releases first, so
+	// an old canary Ingress never routes the same host next to the new one. On
+	// failure the reconcile stops here and is retried, before anything new is applied.
+	if err := r.deleteLegacyObjects(ctx, exp); err != nil {
+		log.Error(err, "Failed to delete objects with legacy names")
+		return fmt.Errorf("failed to delete objects with legacy names: %w", err)
+	}
+
 	if err := r.reconcileConfigMap(ctx, exp); err != nil {
 		log.Error(err, "Failed to reconcile ConfigMap")
 		exp.Status.Phase = experimentalv1.PhaseFailed
@@ -340,6 +413,18 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		traffic = exp.Spec.Traffic
 	}
 
+	// Outside split mode, undo any split routing left from an earlier spec, so
+	// switching to none or all stops weighting the host.
+	if traffic != experimentalv1.TrafficModeSplit {
+		router := r.trafficRouter()
+		if err := router.CleanupSplit(ctx, exp); err != nil {
+			log.Error(err, "Failed to remove split routing", "backend", router.Name())
+			setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, "TrafficError",
+				fmt.Sprintf("Failed to remove split routing: %v", err))
+			return err
+		}
+	}
+
 	// For traffic: none, no routing is needed, so TrafficRouted is immediately
 	// true
 	if traffic == experimentalv1.TrafficModeNone {
@@ -363,10 +448,20 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		log.Error(err, "Failed to reconcile traffic", "mode", traffic)
 		exp.Status.Phase = experimentalv1.PhaseFailed
 		exp.Status.Message = fmt.Sprintf("Failed to reconcile traffic: %v", err)
-		setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, "TrafficError", fmt.Sprintf("Failed to configure traffic routing: %v", err))
+		// A configuration error (no route for the host, a field the backend
+		// cannot honor) gets its own reason, so it reads apart from API failures.
+		reason := "TrafficError"
+		if _, ok := errors.AsType[*trafficConfigError](err); ok {
+			reason = "TrafficConfigError"
+		}
+		setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, reason, fmt.Sprintf("Failed to configure traffic routing: %v", err))
 		return err
 	}
-	setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionTrue, "TrafficReady", fmt.Sprintf("Traffic routing configured for mode: %s", traffic))
+	message := fmt.Sprintf("Traffic routing configured for mode: %s", traffic)
+	if traffic == experimentalv1.TrafficModeSplit {
+		message += fmt.Sprintf(" (backend: %s)", r.trafficRouter().Name())
+	}
+	setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionTrue, "TrafficReady", message)
 
 	return nil
 }
@@ -567,8 +662,10 @@ func setCondition(status *experimentalv1.ExperimentStatus, condType string, cond
 	})
 }
 
-// checkCanaryConflict verifies no other experiment has a canary on the same
-// host
+// checkCanaryConflict verifies no other enabled split experiment in the
+// namespace uses the same host. It compares Experiment specs only, never the
+// routing objects, so the one-experiment-per-host rule holds for every traffic
+// router.
 func (r *ExperimentReconciler) checkCanaryConflict(ctx context.Context, exp *experimentalv1.Experiment) (bool, string) {
 	log := logf.FromContext(ctx)
 
@@ -613,7 +710,7 @@ func (r *ExperimentReconciler) reconcileConfigMap(ctx context.Context, exp *expe
 		return nil
 	}
 
-	configMapName := fmt.Sprintf("experiment-%s-config", exp.Name)
+	configMapName := configMapNameFor(exp)
 	configMap := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      configMapName,
@@ -699,11 +796,7 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 		replicas = *exp.Spec.Replicas
 	}
 
-	image := exp.Spec.Image
-	if image == nil {
-		defaultImage := fmt.Sprintf("ghcr.io/saleyn/experiment-k8s-controller:%s", exp.Spec.Branch)
-		image = &defaultImage
-	}
+	image := r.experimentImage(exp)
 
 	labels := ownedLabels(exp)
 
@@ -723,7 +816,7 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 			Containers: []corev1.Container{
 				{
 					Name:  labelValueExperiment,
-					Image: *image,
+					Image: image,
 					Ports: []corev1.ContainerPort{
 						{
 							Name:          "http",
@@ -759,7 +852,7 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 
 	// Add ConfigMap volume if config exists
 	if len(exp.Spec.Config) > 0 {
-		configMapName := fmt.Sprintf("experiment-%s-config", exp.Name)
+		configMapName := configMapNameFor(exp)
 		deployment.Spec.Template.Spec.Volumes = append(
 			deployment.Spec.Template.Spec.Volumes,
 			corev1.Volume{
@@ -801,11 +894,7 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 		replicas = *exp.Spec.Replicas
 	}
 
-	image := exp.Spec.Image
-	if image == nil {
-		defaultImage := fmt.Sprintf("ghcr.io/saleyn/experiment-k8s-controller:%s", exp.Spec.Branch)
-		image = &defaultImage
-	}
+	image := r.experimentImage(exp)
 
 	labels := ownedLabels(exp)
 
@@ -825,7 +914,7 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 			Containers: []corev1.Container{
 				{
 					Name:  labelValueExperiment,
-					Image: *image,
+					Image: image,
 					Ports: []corev1.ContainerPort{
 						{
 							Name:          "http",
@@ -862,7 +951,7 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 
 	// Add ConfigMap volume if config exists
 	if len(exp.Spec.Config) > 0 {
-		configMapName := fmt.Sprintf("experiment-%s-config", exp.Name)
+		configMapName := configMapNameFor(exp)
 		statefulSet.Spec.Template.Spec.Volumes = append(
 			statefulSet.Spec.Template.Spec.Volumes,
 			corev1.Volume{
@@ -930,7 +1019,7 @@ func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experi
 	}
 
 	// Delete ConfigMap if it exists
-	configMapName := fmt.Sprintf("experiment-%s-config", exp.Name)
+	configMapName := configMapNameFor(exp)
 	if err := r.Delete(ctx, &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      configMapName,
@@ -941,20 +1030,15 @@ func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experi
 		return err
 	}
 
-	// Delete the canary Ingress before its Service, so the ingress controller
-	// stops routing the experiment's share of traffic before the backend goes.
-	ingressName := fmt.Sprintf("experiment-%s-canary", exp.Name)
-	if err := r.Delete(ctx, &networkingv1.Ingress{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      ingressName,
-			Namespace: exp.Namespace,
-		},
-	}); err != nil && !apierrors.IsNotFound(err) {
-		log.Error(err, "Failed to delete Ingress", "ingress", ingressName)
+	// Remove the weighted routing before its Service, so the data plane stops
+	// sending the experiment's share of traffic before the backend goes.
+	router := r.trafficRouter()
+	if err := router.CleanupSplit(ctx, exp); err != nil {
+		log.Error(err, "Failed to delete split routing", "backend", router.Name())
 		return err
 	}
 
-	serviceName := fmt.Sprintf("experiment-%s-svc", exp.Name)
+	serviceName := serviceNameFor(exp)
 	if err := r.Delete(ctx, &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      serviceName,
@@ -965,7 +1049,47 @@ func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experi
 		return err
 	}
 
+	if err := r.deleteLegacyObjects(ctx, exp); err != nil {
+		log.Error(err, "Failed to delete objects with legacy names")
+		return err
+	}
+
 	log.V(1).Info("Cleaned up resources for experiment", "experiment", exp.Name)
+	return nil
+}
+
+// deleteLegacyObjects removes the ConfigMap, canary Ingress and Service that
+// earlier releases created under the doubled prefix. It deletes an object only
+// when this experiment controls it, so an unrelated object with a matching name
+// is left alone. The objects are owned, so they are read from the cache, and a
+// pass with nothing to remove makes no API calls.
+func (r *ExperimentReconciler) deleteLegacyObjects(ctx context.Context, exp *experimentalv1.Experiment) error {
+	log := logf.FromContext(ctx)
+	legacy := []struct {
+		kind string
+		obj  client.Object
+	}{
+		{"ConfigMap", &corev1.ConfigMap{}},
+		{"Ingress", &networkingv1.Ingress{}},
+		{"Service", &corev1.Service{}},
+	}
+	names := []string{configMapNameFor(exp), ingressNameFor(exp), serviceNameFor(exp)}
+	for i, item := range legacy {
+		key := types.NamespacedName{Name: legacyNamePrefix + names[i], Namespace: exp.Namespace}
+		if err := r.Get(ctx, key, item.obj); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return err
+		}
+		if !metav1.IsControlledBy(item.obj, exp) {
+			continue
+		}
+		if err := r.Delete(ctx, item.obj); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+		log.Info("Deleted "+item.kind+" with the legacy name", "name", key.Name)
+	}
 	return nil
 }
 
@@ -1005,21 +1129,20 @@ func (r *ExperimentReconciler) reconcileTraffic(ctx context.Context, exp *experi
 	}
 }
 
-// reconcileSplitMode creates Service and canary Ingress for weighted traffic
-// routing
+// reconcileSplitMode creates the experiment Service and hands the weighted
+// routing for its host to the configured traffic router
 func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *experimentalv1.Experiment) error {
 	log := logf.FromContext(ctx)
 
-	serviceName := fmt.Sprintf("experiment-%s-svc", exp.Name)
-	ingressName := fmt.Sprintf("experiment-%s-canary", exp.Name)
-	host := "localhost"
-	if exp.Spec.Host != nil {
-		host = *exp.Spec.Host
+	// Refuse fields the backend cannot honor before changing anything, so the
+	// same file never silently means something else on this cluster. Admission
+	// rejects them too, when the webhook is installed.
+	router := r.trafficRouter()
+	if msgs := experimentalv1.UnsupportedSplitFields(&exp.Spec, router.Name()); len(msgs) > 0 {
+		return configErrorf("%s", strings.Join(msgs, "; "))
 	}
-	trafficPercent := experimentalv1.DefaultTrafficPercent
-	if exp.Spec.TrafficPercent != nil {
-		trafficPercent = *exp.Spec.TrafficPercent
-	}
+
+	serviceName := serviceNameFor(exp)
 
 	// Create Service for experiment pods
 	service := &corev1.Service{
@@ -1047,47 +1170,9 @@ func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *expe
 
 	log.Info("Service reconciled", "service", serviceName)
 
-	// Create canary Ingress
-	pathType := networkingv1.PathTypePrefix
-	ingress := &networkingv1.Ingress{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        ingressName,
-			Namespace:   exp.Namespace,
-			Annotations: canaryAnnotations(exp.Spec.Match, trafficPercent),
-			Labels:      ownedLabels(exp),
-		},
-		Spec: networkingv1.IngressSpec{
-			Rules: []networkingv1.IngressRule{
-				{
-					Host: host,
-					IngressRuleValue: networkingv1.IngressRuleValue{
-						HTTP: &networkingv1.HTTPIngressRuleValue{
-							Paths: []networkingv1.HTTPIngressPath{
-								{
-									Path:     "/",
-									PathType: &pathType,
-									Backend: networkingv1.IngressBackend{
-										Service: &networkingv1.IngressServiceBackend{
-											Name: serviceName,
-											Port: networkingv1.ServiceBackendPort{
-												Number: 80,
-											},
-										},
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-		},
+	if err := router.ReconcileSplit(ctx, exp); err != nil {
+		return fmt.Errorf("%s backend: %w", router.Name(), err)
 	}
-
-	if err := r.applyOwned(ctx, exp, ingress); err != nil {
-		return fmt.Errorf("failed to apply Ingress: %w", err)
-	}
-
-	log.Info("Canary Ingress reconciled", "ingress", ingressName, "weight", trafficPercent)
 	return nil
 }
 
@@ -1175,15 +1260,53 @@ func (r *ExperimentReconciler) isExperimentReady(exp *experimentalv1.Experiment)
 	return true
 }
 
-// SetupWithManager sets up the controller with the Manager.
+// SetupWithManager sets up the controller with the Manager. Under the gateway
+// backend it also watches HTTPRoutes, which it does not own, so a route that
+// appears for a waiting experiment's host, or a revert of an experiment's
+// weights by another writer, triggers a reconcile. Under nginx nothing refers to
+// HTTPRoute, so a cluster without the Gateway API CRDs never watches it.
 func (r *ExperimentReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&experimentalv1.Experiment{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Owns(&appsv1.Deployment{}).
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&corev1.ConfigMap{}).
 		Owns(&corev1.Service{}).
-		Owns(&networkingv1.Ingress{}).
-		Named(labelValueExperiment).
-		Complete(r)
+		Owns(&networkingv1.Ingress{})
+	if r.TrafficBackend == TrafficBackendGateway {
+		b = b.Watches(&gatewayv1.HTTPRoute{}, handler.EnqueueRequestsFromMapFunc(r.experimentsForRoute))
+	}
+	return b.Named(labelValueExperiment).Complete(r)
+}
+
+// experimentsForRoute maps an HTTPRoute to the experiments it concerns: the one
+// its split record names, and the split experiments in its namespace whose host
+// it lists.
+func (r *ExperimentReconciler) experimentsForRoute(ctx context.Context, obj client.Object) []reconcile.Request {
+	route, ok := obj.(*gatewayv1.HTTPRoute)
+	if !ok {
+		return nil
+	}
+	names := map[string]bool{}
+	if rec := readSplitRecord(route); rec != nil {
+		names[rec.Experiment] = true
+	}
+	experiments := &experimentalv1.ExperimentList{}
+	if err := r.List(ctx, experiments, client.InNamespace(route.Namespace)); err != nil {
+		logf.FromContext(ctx).Error(err, "Failed to list Experiments for HTTPRoute", "httproute", route.Name)
+	} else {
+		for _, exp := range experiments.Items {
+			if exp.Spec.Traffic == experimentalv1.TrafficModeSplit && exp.Spec.Host != nil &&
+				routeServesHost(route, *exp.Spec.Host) {
+				names[exp.Name] = true
+			}
+		}
+	}
+	requests := make([]reconcile.Request, 0, len(names))
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		requests = append(requests, reconcile.Request{
+			NamespacedName: types.NamespacedName{Name: name, Namespace: route.Namespace},
+		})
+	}
+	return requests
 }

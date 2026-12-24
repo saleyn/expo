@@ -197,13 +197,13 @@ spec:
 			By("verifying ingress is created for canary")
 			Eventually(func() string {
 				cmd := exec.Command("kubectl", "get", "ingress", "-n", experimentNamespace,
-					"-o", "jsonpath={.items[?(@.metadata.name=='experiment-test-traffic-split-canary')].metadata.name}")
+					"-o", "jsonpath={.items[?(@.metadata.name=='test-traffic-split-canary')].metadata.name}")
 				output, err := utils.Run(cmd)
 				if err != nil {
 					return ""
 				}
 				return strings.TrimSpace(output)
-			}, 30*time.Second, 1*time.Second).Should(Equal("experiment-test-traffic-split-canary"))
+			}, 30*time.Second, 1*time.Second).Should(Equal("test-traffic-split-canary"))
 
 			By("verifying traffic serving shows correct percentage")
 			Eventually(func() string {
@@ -304,16 +304,16 @@ spec:
 			By("verifying configmap is created")
 			Eventually(func() string {
 				cmd := exec.Command("kubectl", "get", "configmap", "-n", experimentNamespace,
-					"-o", "jsonpath={.items[?(@.metadata.name=='experiment-test-config-config')].metadata.name}")
+					"-o", "jsonpath={.items[?(@.metadata.name=='test-config-config')].metadata.name}")
 				output, err := utils.Run(cmd)
 				if err != nil {
 					return ""
 				}
 				return strings.TrimSpace(output)
-			}, 30*time.Second, 1*time.Second).Should(Equal("experiment-test-config-config"))
+			}, 30*time.Second, 1*time.Second).Should(Equal("test-config-config"))
 
 			By("verifying configmap contains correct data")
-			cmd = exec.Command("kubectl", "get", "configmap", "experiment-test-config-config",
+			cmd = exec.Command("kubectl", "get", "configmap", "test-config-config",
 				"-n", experimentNamespace, "-o", "jsonpath={.data.LOG_LEVEL}")
 			output, err := utils.Run(cmd)
 			Expect(err).NotTo(HaveOccurred())

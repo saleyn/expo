@@ -44,7 +44,12 @@ markdown_extensions:
   - pymdownx.snippets:
       base_path: ['.']
       check_paths: true
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      # Mermaid diagrams render on the site, as they do on GitHub.
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
 
 nav:
   - Home: index.md
@@ -53,7 +58,9 @@ nav:
     - Deployment: deployment.md
     - CLI reference: cli.md
   - Reference:
+    - Architecture: architecture.md
     - API: api.md
+    - Experiment file: experiment-file.md
     - Helm values schema: helm-values-schema.md
     - Configuration overrides: config-overrides.md
   - Examples: examples.md

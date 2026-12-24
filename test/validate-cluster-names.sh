@@ -17,6 +17,7 @@ KNOWN_CLUSTERS=(
   "ap-south-1"
   "ap-southeast-1"
   "ap-northeast-1"
+  "staging-eu"
 )
 
 # Color output

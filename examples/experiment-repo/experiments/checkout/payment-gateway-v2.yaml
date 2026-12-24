@@ -1,61 +1,17 @@
-# Checkout Team - Payment Gateway v2 Experiment
-#
-# This experiment tests a new payment provider integration
-# Used for gradual canary rollout to production
-#
-# Team: checkout-team@company.com
-# Status: Canary phase (5-25% traffic)
-# Created: 2026-12-20
-# Expires: 2026-12-27 (7 days)
-
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: payment-gateway-v2
-  namespace: production
-  labels:
-    team: checkout
-    component: payments
-    phase: canary
-  annotations:
-    owner: "jane.smith@company.com"
-    slack-channel: "#checkout-team"
-    dashboard: "https://grafana.internal/d/payment-v2"
-    description: "New payment provider integration with Stripe v3 API"
-
-spec:
-  # Feature branch being tested
-  branch: feature/payment-gateway-v2
-
-  # Deployment configuration
-  workloadType: Deployment
-  replicas: 2  # Start with 2 replicas for stability
-
-  # Traffic routing (canary mode)
-  traffic: split
-  trafficPercent: 10  # Start at 10% of traffic
-  host: api.example.com
-
-  # Time-to-live (auto-cleanup after 7 days)
-  ttl: 7d
-
-  # Experiment-specific configuration
-  config:
-    PAYMENT_PROVIDER: stripe_v3
-    PAYMENT_API_KEY: "pk_live_staging"
-    RETRY_ENABLED: "true"
-    RETRY_MAX_ATTEMPTS: "5"
-    LOG_LEVEL: debug
-    ENVIRONMENT: staging
-    FEATURE_FLAGS: "payment_v3=true"
-
-  # Enable experiment
-  enabled: true
-
-  # Cluster targeting (if multi-cluster setup)
-  # targetClusters:
-  #   - us-west-1
-  #   - us-east-1
-
-  # Auto-disable when PR is merged
-  disableOnMerge: true
+# Checkout team: payment gateway v2.
+# A canary on api.example.com, starting at 10% of traffic. The weight is dialed
+# with expo set-traffic; Argo CD ignores that field, so the dial sticks.
+# Owner: jane.smith@company.com, #checkout-team
+# The name comes from the branch: experiment-dyn-payment-gateway-v2.
+branch: feature/payment-gateway-v2
+replicas: 2
+traffic: split
+trafficPercent: 10
+host: api.example.com
+ttl: 7d
+config:
+  PAYMENT_PROVIDER: stripe_v3
+  RETRY_ENABLED: "true"
+  RETRY_MAX_ATTEMPTS: "5"
+  LOG_LEVEL: debug
+  FEATURE_FLAGS: "payment_v3=true"

@@ -1,23 +1,25 @@
 /*
 Copyright (c) 2026 Serge Aleynikov.
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License. You may obtain a copy of the
+License at
 
     http://www.apache.org/licenses/LICENSE-2.0
 
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
 */
 
 package v1
 
 import (
+	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/util/validation/field"
 )
@@ -82,4 +84,68 @@ func ValidateBaselineSelector(selector map[string]string) *field.Error {
 	}
 
 	return nil
+}
+
+// Traffic backend names, as the manager's --traffic-backend flag resolves them.
+// They are repeated here so this package does not import the controller.
+const (
+	TrafficBackendNginx   = "nginx"
+	TrafficBackendGateway = "gateway"
+)
+
+// trafficBackend is the backend the manager resolved at startup. Empty means
+// unknown, as in expo lint without --traffic-backend.
+var trafficBackend string
+
+// SetTrafficBackend records the manager's resolved traffic backend for
+// admission checks.
+func SetTrafficBackend(backend string) { trafficBackend = backend }
+
+// GetTrafficBackend returns the backend set by SetTrafficBackend.
+func GetTrafficBackend() string { return trafficBackend }
+
+// BackendSpecificField is a split-mode field that only some traffic backends
+// honor. Accepting it under another backend would make the same experiment file
+// behave differently, so admission rejects it there and lint reports it.
+// It holds a function, so it is not an API object and gets no deepcopy code.
+// +kubebuilder:object:generate=false
+type BackendSpecificField struct {
+	// Path is the field path shown in messages, such as spec.match.percent.
+	Path string
+	// Backends lists the backends that honor the field.
+	Backends []string
+	// IsSet reports whether spec sets the field.
+	IsSet func(spec *ExperimentSpec) bool
+}
+
+// BackendSpecificFields lists the split-mode fields that not every backend
+// honors. It is empty: every current field behaves the same on nginx and
+// gateway. A field added later for one backend only, such as a percentage
+// within a match rule, is listed here.
+var BackendSpecificFields []BackendSpecificField
+
+// UnsupportedSplitFields returns one message per backend-specific field that a
+// split experiment sets and backend does not honor. With an empty backend, a
+// field is reported unless every backend honors it, since the cluster that will
+// run the file is unknown.
+func UnsupportedSplitFields(spec *ExperimentSpec, backend string) []string {
+	if spec.Traffic != TrafficModeSplit {
+		return nil
+	}
+	var messages []string
+	for _, f := range BackendSpecificFields {
+		if !f.IsSet(spec) {
+			continue
+		}
+		supported := strings.Join(f.Backends, ", ")
+		switch {
+		case backend == "":
+			messages = append(messages, fmt.Sprintf(
+				"%s is honored only by the %s traffic backend", f.Path, supported))
+		case !slices.Contains(f.Backends, backend):
+			messages = append(messages, fmt.Sprintf(
+				"%s is not supported by the %s traffic backend (supported by: %s)", f.Path, backend, supported))
+		}
+	}
+	return messages
 }

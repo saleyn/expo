@@ -1,0 +1,10 @@
+apiVersion: v2
+name: expo-experiments
+description: >-
+  Renders Expo experiments from the same file the expo CLI reads. Synced
+  entries become plain Deployments, Services and canary Ingresses for a GitOps
+  tool. Dynamic entries become Experiment resources that the Expo controller
+  reconciles.
+type: application
+version: 0.1.0
+appVersion: "0.1.3"

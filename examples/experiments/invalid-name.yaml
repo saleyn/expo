@@ -2,8 +2,10 @@ apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   # ERROR: Name must follow convention 'experiment-dyn-*'
-  # This will fail validation with error:
-  # "Experiment name must follow convention: experiment-dyn-* (e.g., experiment-dyn-checkout-v2), got: checkout-v2"
+  # expo lint reports:
+  #   metadata.name must follow convention: experiment-dyn-* (e.g., experiment-dyn-checkout-v2), got: checkout-v2
+  # The admission webhook reports:
+  #   Experiment name must follow convention: experiment-dyn-* (e.g., experiment-dyn-checkout-v2), got: checkout-v2
   name: checkout-v2
   namespace: production
 spec:

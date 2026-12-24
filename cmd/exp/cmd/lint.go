@@ -1,17 +1,16 @@
 /*
 Copyright (c) 2026 Serge Aleynikov.
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License. You may obtain a copy of the
+License at
 
     http://www.apache.org/licenses/LICENSE-2.0
 
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
 */
 
 package cmd
@@ -22,8 +21,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -79,12 +80,23 @@ Example:
 	}
 
 	cmd.Flags().BoolP("recursive", "R", false, "Recurse into subdirectories when a path is a directory")
+	cmd.Flags().String("globals", "", "Globals file; default is the nearest config/globals.yaml")
+	cmd.Flags().String("traffic-backend", "", "Traffic backend of the target cluster (nginx or gateway); "+
+		"without it, split fields that not every backend honors are warnings")
 
 	return cmd
 }
 
 func runLint(cmd *cobra.Command, args []string) error {
 	recursive, _ := cmd.Flags().GetBool("recursive")
+	globalsFlag, _ := cmd.Flags().GetString("globals")
+	lintTrafficBackend, _ = cmd.Flags().GetString("traffic-backend")
+	switch lintTrafficBackend {
+	case "", experimentalv1.TrafficBackendNginx, experimentalv1.TrafficBackendGateway:
+	default:
+		return fmt.Errorf("unknown traffic backend %q: use %s or %s", lintTrafficBackend,
+			experimentalv1.TrafficBackendNginx, experimentalv1.TrafficBackendGateway)
+	}
 
 	paths, err := resolveLintPaths(args, recursive)
 	if err != nil {
@@ -98,7 +110,11 @@ func runLint(cmd *cobra.Command, args []string) error {
 	totalDocs := 0
 
 	for _, path := range paths {
-		issues, docs, err := lintFile(path)
+		configGlobals, err := resolveGlobals(globalsFlag, path)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		issues, docs, err := lintFileWith(path, configGlobals)
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
@@ -214,6 +230,16 @@ func collectYAMLFiles(dir string, recursive bool) ([]string, error) {
 // 2. Experiment array: [{name: "...", branch: "...", ...}, ...]
 // 3. Native Experiment CR: apiVersion: expo.aleynikov.org/v1, kind: Experiment, ...
 func lintFile(path string) ([]string, int, error) {
+	configGlobals, err := resolveGlobals("", path)
+	if err != nil {
+		return nil, 0, err
+	}
+	return lintFileWith(path, configGlobals)
+}
+
+// lintFileWith lints a file with configGlobals, the globals from
+// config/globals.yaml, beneath the file's own globals block.
+func lintFileWith(path string, configGlobals map[string]any) ([]string, int, error) {
 	var reader io.Reader
 	if path == "-" {
 		reader = os.Stdin
@@ -228,7 +254,9 @@ func lintFile(path string) ([]string, int, error) {
 
 	var issues []string
 	docs := 0
-	globalMode := ""
+	// defaults holds the globals that apply to the entries of the document
+	// being read: config globals first, then the file's own globals block.
+	defaults := configGlobals
 
 	decoder := k8syaml.NewYAMLOrJSONDecoder(reader, 4096)
 
@@ -245,26 +273,28 @@ func lintFile(path string) ([]string, int, error) {
 		// Handle different input types
 		switch v := rawValue.(type) {
 		case map[string]any:
-			// Check for globals section
-			if globals, ok := v["globals"].(map[string]any); ok {
-				if mode, ok := globals["mode"].(string); ok {
-					globalMode = mode
-				}
+			fileGlobals, err := globalsFromTop(v)
+			if err != nil {
+				return nil, docs, err
 			}
+			defaults = mergeDefaults(configGlobals, fileGlobals)
 
 			// Check for experiments array within the map
-			if expsRaw, ok := v["experiments"].([]any); ok {
+			if list, isList := v[keyExperiments]; isList {
+				for _, key := range slices.Sorted(maps.Keys(v)) {
+					if key != keyExperiments && key != keyGlobals {
+						issues = append(issues, fmt.Sprintf(
+							"unknown top-level key %q; a list file holds only globals and experiments", key))
+					}
+				}
+				expsRaw, ok := list.([]any)
+				if !ok || len(expsRaw) == 0 {
+					issues = append(issues, "experiments must be a non-empty list")
+				}
 				for _, expRaw := range expsRaw {
 					if expMap, ok := expRaw.(map[string]any); ok {
 						docs++
-						exp := mapToExperiment(expMap, globalMode)
-						label := exp.Name
-						if label == "" {
-							label = fmt.Sprintf("experiment %d", docs)
-						}
-						for _, msg := range validateExperiment(&exp) {
-							issues = append(issues, formatIssue(label, msg))
-						}
+						issues = append(issues, lintEntry(mergeEntry(defaults, expMap), docs)...)
 					}
 				}
 			} else if v["apiVersion"] != nil || v["kind"] != nil {
@@ -282,6 +312,13 @@ func lintFile(path string) ([]string, int, error) {
 				for _, msg := range validateExperiment(&exp) {
 					issues = append(issues, formatIssue(label, msg))
 				}
+			} else if entry := withoutKey(v, keyGlobals); len(entry) > 0 && isExperimentEntry(v) {
+				// A short file with one experiment at the top level, as expo
+				// apply reads it. A file with only a globals block holds no
+				// experiment, and a document with neither globals nor any
+				// experiment key is not an experiment file, so it is skipped.
+				docs++
+				issues = append(issues, lintEntry(mergeEntry(defaults, entry), docs)...)
 			}
 
 		case []any:
@@ -289,14 +326,7 @@ func lintFile(path string) ([]string, int, error) {
 			for _, expRaw := range v {
 				if expMap, ok := expRaw.(map[string]any); ok {
 					docs++
-					exp := mapToExperiment(expMap, globalMode)
-					label := exp.Name
-					if label == "" {
-						label = fmt.Sprintf("experiment %d", docs)
-					}
-					for _, msg := range validateExperiment(&exp) {
-						issues = append(issues, formatIssue(label, msg))
-					}
+					issues = append(issues, lintEntry(mergeEntry(defaults, expMap), docs)...)
 				}
 			}
 		}
@@ -305,26 +335,143 @@ func lintFile(path string) ([]string, int, error) {
 	return issues, docs, nil
 }
 
+// Name prefixes. The file carries one short name; the mode chooses the prefix.
+const (
+	prefixDynamic = "experiment-dyn-"
+	prefixSynced  = "experiment-syn-"
+)
+
+// renderedName returns the name an entry gets in the given mode. The short name
+// must not carry a prefix, because expo adds the one that matches the mode.
+func renderedName(short, mode string) (string, error) {
+	if short == "" {
+		return "", fmt.Errorf("name is required")
+	}
+	if strings.HasPrefix(short, prefixDynamic) || strings.HasPrefix(short, prefixSynced) {
+		return "", fmt.Errorf("name %q must not include the %s or %s prefix; expo adds it from mode",
+			short, prefixDynamic, prefixSynced)
+	}
+	if mode == modeSynced {
+		return prefixSynced + short, nil
+	}
+	return prefixDynamic + short, nil
+}
+
+// lintEntry checks one merged short-format entry, the n-th experiment of its
+// file. Issues are labelled with the rendered name, or "experiment n" when
+// the entry has no name.
+func lintEntry(merged map[string]any, n int) []string {
+	exp, issues := mapToExperiment(merged, "")
+	issues = append(issues, validateExperiment(&exp)...)
+	label := exp.Name
+	if label == "" {
+		label = fmt.Sprintf("experiment %d", n)
+	}
+	out := make([]string, 0, len(issues))
+	for _, msg := range issues {
+		out = append(out, formatIssue(label, msg))
+	}
+	return out
+}
+
+// withoutKey returns a copy of m without key.
+func withoutKey(m map[string]any, key string) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		if k != key {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// isExperimentEntry reports whether a top-level map is meant as a short
+// experiment file: it has a globals block or at least one experiment key.
+// Such a map is then checked strictly, so a misspelled key is reported.
+func isExperimentEntry(m map[string]any) bool {
+	if _, ok := m[keyGlobals]; ok {
+		return true
+	}
+	for key := range m {
+		if entryKeys[key] {
+			return true
+		}
+	}
+	return false
+}
+
+// entryKeys holds the keys an experiment entry may carry: the JSON names of
+// ApplyFile's fields, the embedded spec included. expo apply decodes entries
+// into ApplyFile strictly, so lint accepts exactly the keys that apply does.
+var entryKeys = jsonFieldNames(reflect.TypeFor[ApplyFile]())
+
+// jsonFieldNames returns the JSON names of a struct type's fields, descending
+// into embedded structs.
+func jsonFieldNames(t reflect.Type) map[string]bool {
+	keys := make(map[string]bool)
+	for f := range t.Fields() {
+		if f.Anonymous {
+			maps.Copy(keys, jsonFieldNames(f.Type))
+			continue
+		}
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name != "" && name != "-" {
+			keys[name] = true
+		}
+	}
+	return keys
+}
+
 // mapToExperiment converts a Helm values experiment map to an Experiment struct,
 // merging experiment-specific values with global defaults.
 // Defaults are applied for: workloadType, traffic, trafficPercent, replicas, mode.
-func mapToExperiment(m map[string]any, globalMode string) experimentalv1.Experiment {
+func mapToExperiment(m map[string]any, globalMode string) (experimentalv1.Experiment, []string) {
 	exp := experimentalv1.Experiment{}
-
-	if name, ok := m["name"].(string); ok {
-		exp.Name = name
+	var issues []string
+	for _, key := range slices.Sorted(maps.Keys(withoutChartOnly(m))) {
+		if !entryKeys[key] {
+			issues = append(issues, fmt.Sprintf("unknown key %q", key))
+		}
 	}
-	if branch, ok := m["branch"].(string); ok {
-		exp.Spec.Branch = branch
-	}
 
-	// Apply mode: experiment override > global default > "synced"
+	// Apply mode: experiment override > global default > "dynamic", as in expo
+	// apply and the chart. The mode is read first, because it chooses the prefix
+	// of the rendered name.
 	mode := globalMode
 	if modeVal, ok := m["mode"].(string); ok {
 		mode = modeVal
 	}
 	if mode == "" {
-		mode = modeSynced
+		mode = modeDynamic
+	}
+
+	name, hasName := m[keyName].(string)
+	if !hasName {
+		// Without a name, the short name comes from the branch, as in expo
+		// apply and the Helm chart.
+		if branch, ok := m[keyBranch].(string); ok && branch != "" {
+			name, hasName = shortNameFromBranch(branch), true
+		}
+	}
+	if hasName {
+		// A rejected name is kept as written, so the only issue reported is the
+		// prefix error rather than a cascade of name errors.
+		exp.Name = name
+		if rendered, err := renderedName(name, mode); err != nil {
+			issues = append(issues, err.Error())
+		} else {
+			exp.Name = rendered
+		}
+	}
+	if branch, ok := m["branch"].(string); ok {
+		exp.Spec.Branch = branch
+	}
+	if raw, ok := m["clusters"].([]any); ok {
+		for _, c := range raw {
+			if name, ok := c.(string); ok {
+				exp.Spec.TargetClusters = append(exp.Spec.TargetClusters, name)
+			}
+		}
 	}
 	if exp.Labels == nil {
 		exp.Labels = make(map[string]string)
@@ -369,7 +516,27 @@ func mapToExperiment(m map[string]any, globalMode string) experimentalv1.Experim
 		exp.Spec.TTL = &ttl
 	}
 
-	return exp
+	// The remaining spec keys are decoded as the CRD names them, so lint checks
+	// the same fields that expo apply and the chart use.
+	var rest experimentalv1.ExperimentSpec
+	if data, err := json.Marshal(withoutChartOnly(m)); err != nil {
+		issues = append(issues, fmt.Sprintf("failed to encode entry: %v", err))
+	} else if err := json.Unmarshal(data, &rest); err != nil {
+		issues = append(issues, fmt.Sprintf("failed to decode spec fields: %v", err))
+	}
+	exp.Spec.Image = rest.Image
+	exp.Spec.BaselineSelector = rest.BaselineSelector
+	exp.Spec.Config = rest.Config
+	exp.Spec.Match = rest.Match
+	exp.Spec.Enabled = rest.Enabled
+	exp.Spec.DisableOnMerge = rest.DisableOnMerge
+	exp.Spec.GitProvider = rest.GitProvider
+	exp.Spec.GitWebhookSecret = rest.GitWebhookSecret
+	if len(exp.Spec.TargetClusters) == 0 {
+		exp.Spec.TargetClusters = rest.TargetClusters
+	}
+
+	return exp, issues
 }
 
 // decodeMap decodes a native Experiment CR map into an Experiment. It goes
@@ -395,7 +562,25 @@ func validateExperiment(exp *experimentalv1.Experiment) []string {
 	issues = append(issues, validateModeRules(exp, mode)...)
 	issues = append(issues, validateRequiredFields(exp, mode)...)
 	issues = append(issues, validateSpecValues(exp)...)
+	issues = append(issues, validateBackendFields(exp)...)
 	return issues
+}
+
+// lintTrafficBackend is the --traffic-backend value of the running lint.
+var lintTrafficBackend string
+
+// validateBackendFields reports split fields that the target backend cannot
+// honor. With --traffic-backend they are errors, as admission rejects them;
+// without it, the cluster is unknown, so a field not every backend honors is a
+// warning.
+func validateBackendFields(exp *experimentalv1.Experiment) []string {
+	msgs := experimentalv1.UnsupportedSplitFields(&exp.Spec, lintTrafficBackend)
+	if lintTrafficBackend == "" {
+		for i := range msgs {
+			msgs[i] = warningPrefix + msgs[i]
+		}
+	}
+	return msgs
 }
 
 // experimentMode returns the mode passed in by the parser through the "_mode"
@@ -458,9 +643,9 @@ func validateRequiredFields(exp *experimentalv1.Experiment, mode string) []strin
 	}
 
 	// For dynamic mode (or unspecified), validate naming convention (experiment-dyn-*)
-	if mode != modeSynced && !strings.HasPrefix(exp.Name, "experiment-dyn-") {
+	if exp.Name != "" && mode != modeSynced && !strings.HasPrefix(exp.Name, "experiment-dyn-") {
 		issues = append(issues, fmt.Sprintf(
-			"spec.name must follow convention: experiment-dyn-* (e.g., experiment-dyn-checkout-v2), got: %s",
+			"metadata.name must follow convention: experiment-dyn-* (e.g., experiment-dyn-checkout-v2), got: %s",
 			exp.Name))
 	}
 

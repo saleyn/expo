@@ -1,0 +1,21 @@
+# Several experiments in one file, with shared defaults in globals.
+# Apply with: expo apply -f payments-sprint.yaml
+globals:
+  mode: dynamic
+  namespace: staging
+experiments:
+  - name: payment-retry
+    branch: feature/payment-retry
+    replicas: 2
+    traffic: split
+    trafficPercent: 5
+    host: payments.example.com
+    clusters:
+      - staging-eu
+    ttl: 7d
+
+  - name: payment-idempotency
+    branch: feature/payment-idempotency
+    replicas: 1
+    traffic: none
+    ttl: 7d

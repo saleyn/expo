@@ -1,0 +1,22 @@
+---
+# Source: expo-experiments/templates/dynamic.yaml
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-oauth2-integration
+  namespace: production
+spec:
+  branch: feature/oauth2-providers
+  config:
+    AUTH_PROVIDER: oauth2
+    CORS_ENABLED: "true"
+    LOG_LEVEL: debug
+    OAUTH2_DISCOVERY_URL: https://auth.example.com/.well-known/openid-configuration
+    OAUTH2_PROVIDER_ID: my-provider
+    SESSION_TIMEOUT: "3600"
+  disableOnMerge: true
+  enabled: true
+  replicas: 1
+  traffic: none
+  ttl: 3d
+  workloadType: Deployment

@@ -1,0 +1,6 @@
+# Explicit name and namespace. The name gets the experiment-dyn- prefix.
+# Apply with: expo apply -f named-and-namespaced.yaml
+name: checkout-beta
+namespace: staging
+branch: feature/checkout-v2
+traffic: none

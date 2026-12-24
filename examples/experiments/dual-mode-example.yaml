@@ -23,7 +23,7 @@ experiments:
 
   # Dynamic mode: Expo manages this
   # Live traffic dial, TTL-based cleanup, imperative control
-  - name: experiment-dyn-payment-retry-dynamic
+  - name: payment-retry-dynamic
     branch: feature/payment-retry
     mode: dynamic                       # Explicitly Expo-managed
     replicas: 2

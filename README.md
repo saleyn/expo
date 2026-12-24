@@ -128,7 +128,7 @@ To build from source instead, see the [CLI Reference](docs/cli.md).
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: feature-checkout-v2
+  name: experiment-dyn-checkout-v2
   namespace: production
 spec:
   branch: feature/checkout-v2
@@ -142,7 +142,7 @@ Apply it:
 ```bash
 kubectl apply -f experiment.yaml
 kubectl get experiments
-kubectl describe experiment feature-checkout-v2
+kubectl describe experiment experiment-dyn-checkout-v2
 ```
 
 ## Development
@@ -193,25 +193,25 @@ Deleting the CRD also deletes every `Experiment` in the cluster.
 ### Monitor Experiment Status
 ```bash
 kubectl get experiments
-kubectl describe experiment feature-checkout-v2
+kubectl describe experiment experiment-dyn-checkout-v2
 kubectl logs -l experiment=true -f
 ```
 
 ### Adjust Traffic (Canary Mode)
 ```bash
-kubectl patch experiment feature-checkout-v2 --type merge \
+kubectl patch experiment experiment-dyn-checkout-v2 --type merge \
   -p '{"spec":{"traffic":"split","trafficPercent":10}}'
 ```
 
 ### Increase Traffic
 ```bash
-kubectl patch experiment feature-checkout-v2 --type merge \
+kubectl patch experiment experiment-dyn-checkout-v2 --type merge \
   -p '{"spec":{"trafficPercent":25}}'
 ```
 
 ### Disable Experiment
 ```bash
-kubectl patch experiment feature-checkout-v2 --type merge \
+kubectl patch experiment experiment-dyn-checkout-v2 --type merge \
   -p '{"spec":{"enabled":false}}'
 ```
 
@@ -271,7 +271,8 @@ expo lint examples/experiments/dual-mode-example.yaml
 ```
 
 Mode is checked only in the Helm-values form (`globals.mode` and
-`experiments[].mode`).
+`experiments[].mode`). Shared defaults for every experiment can live in
+`config/globals.yaml`; see the [Experiment File Reference](docs/experiment-file.md).
 
 **Dynamic Mode** (Expo owns the lifecycle):
 ```yaml
@@ -281,6 +282,7 @@ metadata:
   name: experiment-dyn-checkout-v2
 spec:
   branch: feature/checkout
+  workloadType: Deployment
   replicas: 2
   traffic: split
   trafficPercent: 10

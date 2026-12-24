@@ -1,0 +1,33 @@
+name: Import cached images into k3d
+description: Pulls the images in a list with podman, caches them as tar files, and imports them into a k3d cluster.
+inputs:
+  list:
+    description: Path to a file with one image reference per line (# starts a comment)
+    required: true
+  cluster:
+    description: k3d cluster name
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Restore image archives
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/images
+        key: images-${{ hashFiles(inputs.list, '.github/ci-versions.env') }}-v1
+
+    - name: Pull and import images
+      shell: bash
+      run: |
+        set -euo pipefail
+        dir="$RUNNER_TEMP/images"
+        mkdir -p "$dir"
+        while IFS= read -r ref || [ -n "$ref" ]; do
+          case "$ref" in ''|\#*) continue ;; esac
+          file="$dir/$(echo "$ref" | tr '/:@' '___').tar"
+          if [ ! -s "$file" ]; then
+            podman pull "$ref"
+            podman save -o "$file" "$ref"
+          fi
+          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d image import "$file" -c "${{ inputs.cluster }}"
+        done < "${{ inputs.list }}"

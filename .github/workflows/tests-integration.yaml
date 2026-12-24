@@ -65,6 +65,18 @@ jobs:
           ./_build/expo lint examples/experiments/dual-mode-example.yaml
           ./_build/expo lint examples/experiments/dual-mode-warnings.yaml
 
+      - name: Install Helm and kubeconform
+        uses: ./.github/actions/cached-tools
+        with:
+          helm: 'true'
+          kubeconform: 'true'
+
+      - name: Check the Helm chart, its golden outputs and rendered schemas
+        run: |
+          make chart-check
+          make chart-golden
+          make chart-schema
+
       - name: Verify example YAML contains correct modes
         run: |
           grep -q "mode: synced" examples/experiments/dual-mode-example.yaml && echo "✓ Synced-mode declared in example"
@@ -93,13 +105,14 @@ jobs:
           cache: true
 
       - name: Install k3d
-        run: |
-          curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+        uses: ./.github/actions/cached-tools
+        with:
+          k3d: 'true'
 
       - name: Set up Podman
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y podman
+        uses: ./.github/actions/cached-apt
+        with:
+          packages: podman skopeo
 
       - name: Start rootful Podman service
         # k3s needs cgroup controllers that rootless podman cannot delegate, so the cluster
@@ -125,8 +138,6 @@ jobs:
 
       - name: Convert the amd64 image for k3d
         run: |
-          sudo apt-get update
-          sudo apt-get install -y skopeo
           skopeo copy --override-os linux --override-arch amd64 \
             "oci-archive:/tmp/images/expo-oci.tar" \
             "docker-archive:/tmp/images/expo.tar:localhost:5000/expo:${{ github.sha }}"
@@ -166,6 +177,14 @@ jobs:
       - name: Wait for cluster readiness
         run: |
           kubectl wait --for=condition=Ready node --all --timeout=300s
+
+      - name: Cache build tools
+        # _build holds the envtest, kustomize and controller-gen binaries that make
+        # downloads. Keyed like the lint job's cache, so the two share it.
+        uses: actions/cache@v4
+        with:
+          path: _build
+          key: bin-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', '.custom-gcl.yml', 'Makefile') }}
 
       - name: Deploy controller
         run: |
@@ -227,13 +246,14 @@ jobs:
           cache: true
 
       - name: Install k3d
-        run: |
-          curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+        uses: ./.github/actions/cached-tools
+        with:
+          k3d: 'true'
 
       - name: Set up Podman
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y podman
+        uses: ./.github/actions/cached-apt
+        with:
+          packages: podman skopeo
 
       - name: Start rootful Podman service
         # k3s needs cgroup controllers that rootless podman cannot delegate, so the cluster
@@ -259,8 +279,6 @@ jobs:
 
       - name: Convert the amd64 image for k3d
         run: |
-          sudo apt-get update
-          sudo apt-get install -y skopeo
           skopeo copy --override-os linux --override-arch amd64 \
             "oci-archive:/tmp/images/expo-oci.tar" \
             "docker-archive:/tmp/images/expo.tar:localhost:5000/expo:${{ github.sha }}"
@@ -292,6 +310,20 @@ jobs:
         run: |
           sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d image import /tmp/images/expo.tar -c expo-e2e
 
+      - name: Import cached test images
+        uses: ./.github/actions/cluster-images
+        with:
+          list: test/e2e/images-nginx.txt
+          cluster: expo-e2e
+
+      - name: Cache build tools
+        # _build holds the envtest, kustomize and controller-gen binaries that make
+        # downloads. Keyed like the lint job's cache, so the two share it.
+        uses: actions/cache@v4
+        with:
+          path: _build
+          key: bin-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', '.custom-gcl.yml', 'Makefile') }}
+
       - name: Deploy controller
         run: |
           make deploy IMG=localhost:5000/expo:${{ github.sha }}
@@ -299,7 +331,8 @@ jobs:
             deployment/expo-controller-manager -n expo-system
 
       - name: Run e2e tests
-        run: E2E_EXTERNAL_CLUSTER=true go test -tags=e2e ./test/e2e/ -v -ginkgo.v -timeout 20m
+        # The gateway specs need Envoy Gateway and run in gateway-e2e-tests.
+        run: E2E_EXTERNAL_CLUSTER=true go test -tags=e2e ./test/e2e/ -v -ginkgo.v -ginkgo.label-filter='!gateway' -timeout 20m
         timeout-minutes: 20
 
 
@@ -307,6 +340,144 @@ jobs:
         if: always()
         run: |
           sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d cluster delete expo-e2e || true
+          sudo pkill -f "podman system service --time=0 unix:///run/podman/podman.sock" || true
+
+  gateway-e2e-tests:
+    name: Gateway End-to-End Tests
+    runs-on: ubuntu-latest
+    # Runs alongside the other jobs: each job has its own runner and cluster.
+    needs: build-image
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26'
+          cache: true
+
+      - name: Install k3d and Helm
+        uses: ./.github/actions/cached-tools
+        with:
+          k3d: 'true'
+          helm: 'true'
+
+      - name: Set up Podman
+        uses: ./.github/actions/cached-apt
+        with:
+          packages: podman skopeo
+
+      - name: Start rootful Podman service
+        # k3s needs cgroup controllers that rootless podman cannot delegate, so the cluster
+        # runs on rootful podman, as in test/run-k3d-tests.sh.
+        run: |
+          sudo podman system service --time=0 unix:///run/podman/podman.sock > "$RUNNER_TEMP/podman-service.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            sudo test -S /run/podman/podman.sock && break
+            sleep 1
+          done
+          if ! sudo test -S /run/podman/podman.sock; then
+            cat "$RUNNER_TEMP/podman-service.log"
+            echo "ERROR: podman API socket did not appear"
+            exit 1
+          fi
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+
+      - name: Download image archive
+        uses: actions/download-artifact@v4
+        with:
+          name: expo-image-oci
+          path: /tmp/images
+
+      - name: Convert the amd64 image for k3d
+        run: |
+          skopeo copy --override-os linux --override-arch amd64 \
+            "oci-archive:/tmp/images/expo-oci.tar" \
+            "docker-archive:/tmp/images/expo.tar:localhost:5000/expo:${{ github.sha }}"
+
+      - name: Load image
+        run: |
+          sudo podman load -i /tmp/images/expo.tar
+
+      - name: Create k3d cluster for gateway e2e
+        timeout-minutes: 8
+        run: |
+          # Same flags as expo-e2e above; Traefik stays off so the only gateway is Envoy Gateway.
+          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d cluster create expo-gateway \
+            --agents=2 \
+            --servers=1 \
+            --no-lb \
+            --k3s-arg "--kubelet-arg=feature-gates=KubeletInUserNamespace=true@all:*" \
+            --k3s-arg "--disable=metrics-server@server:*" \
+            --k3s-arg "--disable=traefik@server:*" \
+            --kubeconfig-update-default=false \
+            --kubeconfig-switch-context=false \
+            --wait --timeout 5m
+          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d kubeconfig get expo-gateway > "$RUNNER_TEMP/kubeconfig"
+
+      - name: Import controller image into cluster
+        run: |
+          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d image import /tmp/images/expo.tar -c expo-gateway
+
+      - name: Import cached test images
+        uses: ./.github/actions/cluster-images
+        with:
+          list: test/e2e/images-gateway.txt
+          cluster: expo-gateway
+
+      - name: Cache build tools
+        # _build holds the envtest, kustomize and controller-gen binaries that make
+        # downloads. Keyed like the lint job's cache, so the two share it.
+        uses: actions/cache@v4
+        with:
+          path: _build
+          key: bin-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', '.custom-gcl.yml', 'Makefile') }}
+
+      - name: Install Envoy Gateway
+        # Envoy Gateway also installs the Gateway API CRDs, which the controller needs
+        # at startup on the gateway backend.
+        run: |
+          . .github/ci-versions.env
+          helm install eg oci://docker.io/envoyproxy/gateway-helm --version "$ENVOY_GATEWAY_VERSION" \
+            --namespace envoy-gateway-system --create-namespace --wait --timeout 10m
+          kubectl wait --for=condition=Available deployment/envoy-gateway -n envoy-gateway-system --timeout=300s
+
+      - name: Deploy controller with the gateway backend
+        run: |
+          make deploy IMG=localhost:5000/expo:${{ github.sha }}
+          # The Deployment controller updates the object during rollout, so a replace can
+          # lose a race with a conflict. Each try re-reads the object.
+          replaced=false
+          for _ in 1 2 3 4 5; do
+            if kubectl get deployment expo-controller-manager -n expo-system -o yaml |
+              sed "s/--traffic-backend=nginx/--traffic-backend=gateway/" |
+              kubectl replace -f -; then
+              replaced=true
+              break
+            fi
+            sleep 3
+          done
+          $replaced || { echo "ERROR: could not set --traffic-backend=gateway"; exit 1; }
+          kubectl rollout status deployment/expo-controller-manager -n expo-system --timeout=300s
+          kubectl logs -n expo-system deployment/expo-controller-manager | grep 'Resolved traffic backend'
+
+      - name: Run gateway e2e tests
+        run: E2E_EXTERNAL_CLUSTER=true go test -tags=e2e ./test/e2e/ -v -ginkgo.v -ginkgo.label-filter=gateway -timeout 20m
+        timeout-minutes: 20
+
+      - name: Collect cluster state on failure
+        if: failure()
+        run: |
+          kubectl get gateways,httproutes -A -o wide || true
+          kubectl get pods -n envoy-gateway-system || true
+          kubectl logs -n expo-system deployment/expo-controller-manager --tail=100 || true
+
+      - name: Cleanup cluster
+        if: always()
+        run: |
+          sudo env DOCKER_HOST=unix:///run/podman/podman.sock k3d cluster delete expo-gateway || true
           sudo pkill -f "podman system service --time=0 unix:///run/podman/podman.sock" || true
 
   lint:
@@ -387,6 +558,7 @@ jobs:
       - validate-clusters
       - integration-tests
       - e2e-tests
+      - gateway-e2e-tests
     if: always()
     steps:
       - name: Determine build status

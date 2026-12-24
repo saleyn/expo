@@ -94,6 +94,14 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 		))
 	}
 
+	// Split fields that the manager's traffic backend cannot honor. The manager
+	// always sets the backend; an unset one is the default, nginx.
+	backend := experimentalv1.GetTrafficBackend()
+	if backend == "" {
+		backend = experimentalv1.TrafficBackendNginx
+	}
+	allErrors = append(allErrors, experimentalv1.UnsupportedSplitFields(&exp.Spec, backend)...)
+
 	// 4. Validate workload type
 	if exp.Spec.WorkloadType != experimentalv1.WorkloadTypeDeployment &&
 		exp.Spec.WorkloadType != experimentalv1.WorkloadTypeStatefulSet {

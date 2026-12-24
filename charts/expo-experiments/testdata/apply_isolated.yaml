@@ -1,0 +1,16 @@
+---
+# Source: expo-experiments/templates/dynamic.yaml
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-payment-retry
+  namespace: default
+spec:
+  branch: feature/payment-retry
+  config:
+    LOG_LEVEL: debug
+  enabled: true
+  replicas: 2
+  traffic: none
+  ttl: 3d
+  workloadType: Deployment

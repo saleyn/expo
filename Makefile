@@ -90,6 +90,10 @@ K3D_PODMAN_SOCKET ?= /run/podman/podman.sock
 test-k3d: ## Run e2e tests on a k3d cluster; the cluster is deleted when the run ends.
 	@./test/run-k3d-tests.sh $(K3D_CLUSTER) $(K3D_IMG) true
 
+.PHONY: test-k3d-gateway
+test-k3d-gateway: ## Run the gateway traffic e2e specs on a k3d cluster with Envoy Gateway; the cluster is deleted when the run ends.
+	@TRAFFIC_BACKEND=gateway ./test/run-k3d-tests.sh $(K3D_CLUSTER) $(K3D_IMG) true
+
 .PHONY: test-k3d-keep
 test-k3d-keep: ## Run e2e tests on a k3d cluster and keep the cluster for debugging.
 	@./test/run-k3d-tests.sh $(K3D_CLUSTER) $(K3D_IMG) false
@@ -326,3 +330,108 @@ endef
 define gomodver
 $(shell go list -m -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' $(1) 2>/dev/null)
 endef
+
+HELM ?= helm
+CHART_DIR ?= charts/expo-experiments
+CHART_INPUTS ?= examples/experiments/dual-mode-example.yaml examples/experiments/dual-mode-warnings.yaml $(wildcard examples/apply/*.yaml)
+CHART_GLOBALS ?= examples/config/globals.yaml
+CHART_REPO_DIR ?= examples/experiment-repo
+CHART_REPO_INPUTS ?= $(wildcard $(CHART_REPO_DIR)/experiments/*/*.yaml)
+CHART_REPO_GLOBALS ?= $(CHART_REPO_DIR)/config/globals.yaml
+# Each case is <globals file>,<experiment file>: the sample repository has its own globals.
+CHART_CASES = $(foreach f,$(CHART_INPUTS),$(CHART_GLOBALS),$(f)) $(foreach f,$(CHART_REPO_INPUTS),$(CHART_REPO_GLOBALS),$(f))
+CHART_GOLDEN_DIR ?= charts/expo-experiments/testdata
+CHART_RENDER_DIR ?= _build/chart
+
+.PHONY: chart-check
+chart-check: build-cli ## Lint the Helm chart, render it for every example file, and lint those files with expo.
+	$(HELM) lint $(CHART_DIR) --strict
+	@for c in $(CHART_CASES); do \
+		g=$${c%%,*}; f=$${c#*,}; \
+		$(HELM) template check $(CHART_DIR) -f $$g -f $$f > /dev/null || { echo "helm template failed: $$f"; exit 1; }; \
+	done
+	./_build/expo lint $(CHART_INPUTS) $(CHART_REPO_INPUTS) > /dev/null
+
+.PHONY: chart-golden
+chart-golden: ## Fail if the chart output for an example differs from its saved golden file.
+	@mkdir -p $(CHART_RENDER_DIR)
+	@for c in $(CHART_CASES); do \
+		g=$${c%%,*}; f=$${c#*,}; b=$$(echo $${f#examples/} | tr / _); \
+		$(HELM) template check $(CHART_DIR) -f $$g -f $$f > "$(CHART_RENDER_DIR)/$$b" || { echo "helm template failed: $$f"; exit 1; }; \
+		diff -u "$(CHART_GOLDEN_DIR)/$$b" "$(CHART_RENDER_DIR)/$$b" || { echo "golden mismatch: $$f (run make chart-golden-update if the change is intended)"; exit 1; }; \
+	done
+
+.PHONY: chart-golden-update
+chart-golden-update: ## Regenerate the golden files from the current chart output.
+	@mkdir -p $(CHART_GOLDEN_DIR)
+	@for c in $(CHART_CASES); do \
+		g=$${c%%,*}; f=$${c#*,}; b=$$(echo $${f#examples/} | tr / _); \
+		$(HELM) template check $(CHART_DIR) -f $$g -f $$f > "$(CHART_GOLDEN_DIR)/$$b" || { echo "helm template failed: $$f"; exit 1; }; \
+	done
+
+.PHONY: chart-schema
+chart-schema: ## Validate the rendered objects against Kubernetes schemas (needs kubeconform).
+	@mkdir -p $(CHART_RENDER_DIR)
+	@for c in $(CHART_CASES); do \
+		g=$${c%%,*}; f=$${c#*,}; \
+		$(HELM) template check $(CHART_DIR) -f $$g -f $$f > "$(CHART_RENDER_DIR)/schema.yaml" && \
+		kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.30.0 "$(CHART_RENDER_DIR)/schema.yaml" || { echo "schema check failed: $$f"; exit 1; }; \
+	done
+
+.PHONY: controller-chart-check
+controller-chart-check: ## Lint the controller Helm chart (dist/chart), render it for each traffic backend, and validate the output (needs kubeconform)
+	@grep -q '^appVersion: "$(APP_VERSION)"' $(HELM_CHART_DIR)/Chart.yaml || \
+		{ echo "$(HELM_CHART_DIR)/Chart.yaml appVersion must equal VERSION ($(APP_VERSION))"; exit 1; }
+	$(HELM) lint $(HELM_CHART_DIR) --strict
+	@mkdir -p "$(CHART_RENDER_DIR)"
+	@for b in nginx gateway auto; do \
+		$(HELM) template check $(HELM_CHART_DIR) --set manager.trafficBackend=$$b > "$(CHART_RENDER_DIR)/controller.yaml" || exit 1; \
+		grep -q -- "--traffic-backend=$$b" "$(CHART_RENDER_DIR)/controller.yaml" || { echo "manager args lack --traffic-backend=$$b"; exit 1; }; \
+		kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.30.0 "$(CHART_RENDER_DIR)/controller.yaml" || exit 1; \
+	done
+	@if $(HELM) template check $(HELM_CHART_DIR) --set manager.trafficBackend=istio > /dev/null 2>&1; then \
+		echo "an unknown manager.trafficBackend must fail the render"; exit 1; \
+	fi
+
+##@ Helm Deployment
+
+## Helm binary to use for deploying the chart (must be on PATH)
+## Namespace to deploy the Helm release
+HELM_NAMESPACE ?= expo-system
+## Name of the Helm release
+HELM_RELEASE ?= experiment-k8s-controller
+## Path to the Helm chart directory
+HELM_CHART_DIR ?= dist/chart
+## Additional arguments to pass to helm commands
+HELM_EXTRA_ARGS ?=
+
+.PHONY: helm-deploy
+helm-deploy: ## Deploy manager to the K8s cluster via Helm. Specify an image with IMG.
+	IMG="$(IMG)"; $(HELM) upgrade --install $(HELM_RELEASE) $(HELM_CHART_DIR) \
+		--namespace $(HELM_NAMESPACE) \
+		--create-namespace \
+		--set manager.image.repository=$${IMG%:*} \
+		--set manager.image.tag=$${IMG##*:} \
+		--wait \
+		--timeout 5m \
+		$(HELM_EXTRA_ARGS)
+
+.PHONY: helm-uninstall
+helm-uninstall: ## Uninstall the Helm release from the K8s cluster.
+	$(HELM) uninstall $(HELM_RELEASE) --namespace $(HELM_NAMESPACE)
+
+.PHONY: helm-status
+helm-status: ## Show Helm release status.
+	$(HELM) status $(HELM_RELEASE) --namespace $(HELM_NAMESPACE)
+
+.PHONY: helm-history
+helm-history: ## Show Helm release history.
+	$(HELM) history $(HELM_RELEASE) --namespace $(HELM_NAMESPACE)
+
+.PHONY: helm-rollback
+helm-rollback: ## Rollback to previous Helm release.
+	$(HELM) rollback $(HELM_RELEASE) --namespace $(HELM_NAMESPACE)
+
+.PHONY: update-ci-versions
+update-ci-versions: ## Update the pinned CI tool versions (k3d, Helm 3, kubeconform, Envoy Gateway) to the latest releases.
+	python3 hack/update-ci-versions.py

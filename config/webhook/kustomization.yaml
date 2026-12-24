@@ -1,0 +1,22 @@
+# Opt-in admission webhook for Experiment resources. It needs cert-manager in the cluster.
+# Apply it with the controller: kubectl apply -k config/webhook
+# config/default does not include it, so the default deployment has no admission webhook.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: expo-system
+resources:
+- manifests.yaml
+- service.yaml
+- certificate.yaml
+patches:
+# The generated configuration names the namespace "system"; point it at the deployment.
+- target:
+    kind: ValidatingWebhookConfiguration
+  patch: |-
+    - op: replace
+      path: /webhooks/0/clientConfig/service/namespace
+      value: expo-system
+    - op: add
+      path: /metadata/annotations
+      value:
+        cert-manager.io/inject-ca-from: expo-system/serving-cert

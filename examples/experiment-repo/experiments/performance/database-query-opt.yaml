@@ -1,52 +1,19 @@
-# Platform Team - Database Query Optimization
-#
-# Testing optimized database queries under production load
-# Running in shared pool to validate performance improvements
-#
-# Team: platform-team@company.com
-# Status: Production testing
-# Created: 2026-12-20
-# Expires: 2026-12-30 (10 days - longer for perf validation)
-
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: database-query-opt
-  namespace: production
-  labels:
-    team: platform
-    component: database
-    phase: production-test
-  annotations:
-    owner: "platform-team@company.com"
-    slack-channel: "#platform-team"
-    dashboard: "https://grafana.internal/d/db-opt"
-    alert-policy: "platform-critical"
-    description: "Database query optimization - production load testing"
-
-spec:
-  branch: feature/db-query-optimization
-
-  # StatefulSet for persistent connections
-  workloadType: StatefulSet
-  replicas: 3  # Multiple replicas for load distribution
-
-  # Shared production pool
-  traffic: all  # Join production traffic pool
-  baselineSelector:  # Required in all mode: the production pods to join
-    app: database-client
-
-  # Longer TTL for extended performance validation
-  ttl: 10d
-
-  config:
-    DB_OPTIMIZATION_ENABLED: "true"
-    DB_QUERY_CACHE_TTL: "300"
-    DB_CONNECTION_POOL_SIZE: "50"
-    DB_SLOW_QUERY_THRESHOLD_MS: "100"
-    DB_PROFILE_QUERIES: "true"
-    LOG_LEVEL: info
-    ENVIRONMENT: production
-
-  enabled: true
-  disableOnMerge: false  # Manual merge - keep running for more data
+# Platform team: database query optimization under production load.
+# Git owns this one (mode: synced): it runs until the file is removed, so it
+# has no ttl, and it joins the production pool of pods labelled app=database-client.
+# Owner: platform-team@company.com, #platform-team
+name: database-query-opt
+branch: feature/db-query-optimization
+mode: synced
+workloadType: StatefulSet
+replicas: 3
+traffic: all
+baselineSelector:
+  app: database-client
+config:
+  DB_OPTIMIZATION_ENABLED: "true"
+  DB_QUERY_CACHE_TTL: "300"
+  DB_CONNECTION_POOL_SIZE: "50"
+  DB_SLOW_QUERY_THRESHOLD_MS: "100"
+  DB_PROFILE_QUERIES: "true"
+  LOG_LEVEL: info

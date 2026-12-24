@@ -1,0 +1,468 @@
+# Architecture
+
+This page describes how Expo is built: its parts, how an experiment moves
+through them, and the design decisions behind each one. It is written for
+contributors and for operators who need to know what the controller does in
+their cluster. For the fields of the API, see the [API reference](api.md); for
+the experiment file, see the [Experiment file reference](experiment-file.md).
+
+## What Expo does
+
+Expo runs a feature branch next to production in the same cluster. An
+`Experiment` resource names the branch and how much production traffic it may
+see. The controller creates the branch's workload, and routes no traffic to it,
+a weighted share of a host's traffic, or a place in the production pool. When
+the experiment ends, because it was disabled, its TTL expired, its branch was
+merged or deleted, or it was deleted, the controller removes what it created and
+undoes any change it made to production routing.
+
+## Components
+
+```mermaid
+flowchart LR
+  dev([Developer or CI])
+  git[(Git repository<br/>experiment files)]
+  provider([Git provider<br/>GitHub, GitLab, Gitea])
+
+  subgraph client[Client side]
+    cli[expo CLI<br/>lint, apply, list,<br/>set-traffic, disable]
+    gitops[GitOps tool<br/>for example Argo CD]
+    chart[expo-experiments<br/>Helm chart]
+  end
+
+  subgraph cluster[Kubernetes cluster]
+    api[(API server<br/>Experiment CRD)]
+    synced[Synced workloads<br/>experiment-syn-NAME]
+    subgraph manager[Expo controller manager]
+      hook[Git webhook server]
+      rec[Experiment reconciler]
+      router{{Traffic router<br/>nginx or gateway}}
+    end
+    owned[Owned objects<br/>ConfigMap, Deployment or StatefulSet,<br/>Service, canary Ingress]
+    route[Production HTTPRoute<br/>gateway backend only]
+  end
+
+  dev --> cli
+  dev --> git
+  git --> gitops --> chart
+  cli -->|apply| api
+  chart -->|dynamic| api
+  chart -->|synced| synced
+  api -->|watch| rec
+  rec --> owned
+  rec --> router
+  router --> owned
+  router -->|weights| route
+  provider -->|events| hook
+  hook -->|disable| api
+```
+
+| Component | Where | Role |
+|---|---|---|
+| `Experiment` CRD | `api/v1` | The API: spec (branch, workload, traffic, lifecycle) and status (phase, conditions) |
+| Experiment reconciler | `internal/controller` | Turns each Experiment into its workload and routing, and removes them when it ends |
+| Traffic router | `internal/controller/traffic_router.go`, `canary.go`, `gateway_router.go` | The data plane behind split mode, chosen once per manager |
+| Git webhook server | `internal/webhook` | Disables experiments when their branch is deleted or merged |
+| `expo` CLI | `cmd/exp` | Lints and applies experiment files, and drives running experiments |
+| `expo-experiments` chart | `charts/expo-experiments` | Renders experiment files for GitOps |
+| Controller packaging | `config/` (kustomize), `dist/chart` (Helm) | Installs the CRD, RBAC and manager |
+
+The controller is one Go binary (`cmd/main.go`) built on controller-runtime. It
+runs the reconciler and, when `--git-webhook-addr` is set, the git webhook
+server, in the same process. Leader election keeps one active replica.
+
+## Two ways to run an experiment
+
+An experiment file can be applied in one of two modes. The mode decides who owns
+the running experiment.
+
+```mermaid
+flowchart TB
+  file[Experiment file<br/>short format]
+  file --> mode{mode}
+  mode -- dynamic --> exp[Experiment resource<br/>experiment-dyn-NAME]
+  exp --> ctrl[Expo controller<br/>owns workload and routing;<br/>live traffic dial, TTL, webhook cleanup]
+  mode -- synced --> objs[Deployment or StatefulSet, Service,<br/>canary Ingress<br/>experiment-syn-NAME]
+  objs --> gitowned[Git owns them;<br/>the GitOps tool syncs and prunes]
+```
+
+- **Dynamic** entries become `Experiment` resources, through `expo apply` or the
+  chart. The controller owns everything that follows, so traffic can be changed
+  live (`expo set-traffic`), and TTL, merge and branch-deletion cleanup apply.
+- **Synced** entries are rendered by the chart straight into workloads and
+  routing, with no `Experiment` resource. Git is the source of truth, and the
+  controller is not involved. `expo apply` refuses synced entries.
+
+The name in the file is a short name. The mode adds the prefix, so the same
+short name becomes `experiment-dyn-NAME` or `experiment-syn-NAME`, and a file
+never carries a prefix itself. See
+[Dual-mode templating](helm-templating-dual-mode.md).
+
+## The reconcile loop
+
+The reconciler watches Experiments and the objects they own. Each pass reads
+the Experiment, works out the desired state in memory, applies it, and writes
+the status once at the end.
+
+```mermaid
+flowchart TD
+  start([Reconcile]) --> get{Experiment<br/>exists?}
+  get -- no --> gone[Undo split routing<br/>left on production routes]
+  get -- yes --> enabled{enabled?}
+  enabled -- no --> cleanup[Phase Disabled;<br/>delete workload and ConfigMap,<br/>undo routing, delete Service]
+  enabled -- yes --> ttl{TTL<br/>expired?}
+  ttl -- yes --> disable[Set enabled: false]
+  ttl -- no --> validate[Validate cluster names,<br/>target cluster, traffic mode,<br/>baseline selector]
+  validate -- invalid --> failed[Phase Failed,<br/>SpecValid False]
+  validate -- not this cluster --> skip([Skip])
+  validate -- valid --> legacy[Delete objects under<br/>legacy names]
+  legacy --> cm[Apply ConfigMap]
+  cm --> wl[Apply Deployment<br/>or StatefulSet]
+  wl --> mode{traffic}
+  mode -- none --> undo1[Undo split routing]
+  mode -- all --> undo2[Undo split routing;<br/>pods carry baseline labels]
+  mode -- split --> conflict{host used by<br/>another split?}
+  conflict -- yes --> cfail[Phase Failed,<br/>CanaryConflict]
+  conflict -- no --> svc[Apply Service] --> route[Router: weight the host]
+  undo1 & undo2 & route --> running[Phase Running,<br/>Ready condition]
+  running --> requeue([Requeue at TTL expiry])
+```
+
+Design choices in the loop:
+
+- **One status write per pass.** The reconciler keeps the status in memory and
+  writes it once (`persistStatus`), and only when it changed. The exception is
+  disabling, which records the `Disabled` phase first so the status is final
+  before the objects go.
+- **Server-side apply with a skip.** Owned objects are written with server-side
+  apply under the field owner `expo-controller`. The reconciler remembers the
+  hash of each object it applied and the resourceVersion it got back
+  (`applied_state.go`), and skips an apply when neither changed. A steady
+  experiment costs no writes.
+- **Filtered cache.** The manager caches only Deployments, StatefulSets,
+  ConfigMaps, Services and Ingresses that carry the label `experiment=true`
+  (`cache.go`), instead of every object of those kinds in the cluster. Baseline
+  pods are read straight from the API server, metadata only where possible, so
+  there is no cluster-wide Pod cache.
+- **Generation-based triggers.** Experiment events trigger a pass only when the
+  spec's generation changes, so the controller's own status writes do not
+  retrigger it. Changes to owned objects always do.
+- **Spec errors wait; routing errors retry.** A spec problem found in
+  validation (unknown cluster, missing baseline pods, a host conflict) sets
+  `Failed` with a condition and waits for the next change. An error while
+  applying objects or routing, including a `TrafficConfigError` such as no
+  `HTTPRoute` for the host, is returned and retried with backoff; on the gateway
+  backend, a change to a route for the host also triggers a pass.
+
+### Conditions and phases
+
+The status carries the phase and five conditions: `ControllerActive`,
+`SpecValid`, `ResourcesCreated`, `TrafficRouted` and `Ready`, each with a reason
+and message. `Ready` is true when the others are. The [API
+reference](api.md#status-conditions) lists every reason.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Pending: created
+  Pending --> Running: resources and routing in place
+  Pending --> Failed: invalid spec or routing error
+  Failed --> Running: next pass succeeds
+  Running --> Failed: routing or workload error
+  Pending --> Disabled: enabled false
+  Running --> Disabled: enabled false, TTL, merge or branch deleted
+  Failed --> Disabled: enabled false
+  Disabled --> Running: enabled true again
+  Disabled --> [*]: deleted
+  Running --> [*]: deleted
+```
+
+## Objects an experiment owns
+
+| Object | Name | When |
+|---|---|---|
+| ConfigMap | `NAME-config` | `config` is set; mounted at `/etc/config` |
+| Deployment or StatefulSet | `NAME` | Always, from `workloadType` |
+| Service | `NAME-svc` | Split mode; port 80 to container port 8080 |
+| Ingress | `NAME-canary` | Split mode on the nginx backend |
+
+`NAME` is the Experiment's name, which already starts with `experiment-dyn-`.
+Every owned object has a controller owner reference to the Experiment, so
+Kubernetes deletes them with it, and carries the labels
+`app.kubernetes.io/managed-by`, `experiment: "true"` and `experiment-name: NAME`.
+Earlier releases named the ConfigMap, Service and Ingress with a doubled
+`experiment-` prefix; the reconciler deletes such objects when the Experiment
+controls them.
+
+**The workload.** With `baselineSelector`, the experiment copies the pod spec of
+a running production pod, minus what Kubernetes filled in (node, priority,
+injected token volume), and runs `image` in it when set. Without one it runs a
+single container with `image`, or an image derived from the branch. In all mode
+the pods also carry the baseline's labels, so production Services select them.
+
+## Traffic routing
+
+| Mode | Experiment pods get | How |
+|---|---|---|
+| `none` | No user traffic | Nothing is routed; reach the pods directly for testing |
+| `split` | `trafficPercent` of a host's requests, plus requests matching `match` | The traffic router |
+| `all` | A share of the production Service, in proportion to pod count | The pods carry the baseline labels |
+
+### The traffic router
+
+Split mode depends on the cluster's data plane, but the experiment file does
+not. The reconciler creates the experiment Service itself, because every
+backend routes to it, and hands the weighting to a `TrafficRouter`:
+
+```go
+type TrafficRouter interface {
+    Name() string
+    ReconcileSplit(ctx context.Context, exp *Experiment) error
+    CleanupSplit(ctx context.Context, exp *Experiment) error
+}
+```
+
+The operator picks the router for the whole manager with `--traffic-backend`
+(`nginx`, `gateway` or `auto`), resolved once at startup. The backend is a fact
+about the cluster, not about the experiment, so it is not an Experiment field:
+the same file runs on any cluster. The resolved backend is logged and named in
+each split experiment's `TrafficRouted` message.
+
+```mermaid
+flowchart LR
+  exp[Split experiment<br/>host, trafficPercent, match]
+  exp --> svc[Experiment Service<br/>NAME-svc]
+  exp --> r{--traffic-backend}
+  r -- nginx --> ing[Canary Ingress NAME-canary<br/>canary-weight, by-header, by-cookie]
+  ing -. ingress-nginx merges with .-> prodIng[Production Ingress<br/>for host]
+  r -- gateway --> hr[Production HTTPRoute for host<br/>experiment added as a weighted backend]
+  ing --> svc
+  hr --> svc
+```
+
+**nginx.** A canary Ingress for the host whose only backend is the experiment
+Service. ingress-nginx merges it with the production Ingress for the same host
+and applies the weight and the header and cookie rules.
+
+**gateway.** Gateway API has no canary merge, and it gives a tie between two
+routes for the same host and path to the older route. A separate experiment
+route would receive nothing. So the gateway router edits the production
+`HTTPRoute` that serves the host:
+
+```mermaid
+flowchart LR
+  subgraph before[Before]
+    b1[rule: PathPrefix /<br/>prod weight 1]
+  end
+  subgraph after[With trafficPercent 10 and a header match]
+    a1[rule: PathPrefix /<br/>prod weight 90<br/>NAME-svc weight 10]
+    a2[rule expo-NAME-0:<br/>PathPrefix / and the header<br/>NAME-svc]
+  end
+  before -- ReconcileSplit --> after
+  after -- CleanupSplit --> before
+```
+
+- In every rule with backends, each production weight `w` becomes
+  `w × (100 − p)` and the experiment Service is added at `p × W`, where `W` is
+  the rule's total. The experiment gets `p`% of each rule and production keeps
+  its ratios.
+- `match` adds one rule per weighted rule, named `expo-NAME-n`, that copies the
+  rule's matches and adds the header (or a `Cookie` regular expression), so
+  Gateway API prefers it for matching requests.
+- The original weights go into the route's `expo.aleynikov.org/split`
+  annotation. `CleanupSplit` removes the experiment's backends and rules and
+  restores those weights, except in a rule someone else rewrote meanwhile.
+- Every pass undoes the experiment's change and applies the current spec, so a
+  new weight replaces the old one and an unchanged spec writes nothing. Writes
+  use the route's resourceVersion and retry on conflict.
+- The controller never creates or deletes a route. It watches `HTTPRoute`s only
+  on the gateway backend, so clusters without Gateway API never touch the type.
+
+**One experiment per host.** Two split experiments on one host would fight over
+the same weight. The reconciler refuses the second one by comparing Experiment
+specs, before any router runs, so the rule is the same on every backend.
+
+**Fields one backend cannot honor.** If a split field is ever added that only
+one backend supports, it is listed in `api/v1.BackendSpecificFields`. The
+reconciler, the admission validator and `expo lint --traffic-backend` then
+reject it on the other backend, instead of silently ignoring it. The list is
+empty today.
+
+## Experiment lifecycle
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Dev as Developer
+  participant Git as Git provider
+  participant Hook as Git webhook server
+  participant API as API server
+  participant Rec as Reconciler
+  participant DP as Data plane
+
+  Dev->>API: expo apply (Experiment, split 5%)
+  API-->>Rec: Experiment created
+  Rec->>API: ConfigMap, Deployment, Service
+  Rec->>DP: Canary Ingress, or weights on HTTPRoute
+  Rec->>API: status Running, Ready
+  Dev->>API: expo set-traffic --percent 25
+  API-->>Rec: spec changed
+  Rec->>DP: weight 25
+  Git->>Hook: pull request merged (signed)
+  Hook->>API: enabled: false (disableOnMerge)
+  API-->>Rec: spec changed
+  Rec->>DP: remove canary, or restore HTTPRoute
+  Rec->>API: delete workload, Service, ConfigMap
+  Rec->>API: status Disabled
+```
+
+An experiment ends in one of these ways, and every one of them goes through the
+same cleanup:
+
+| Trigger | What sets it |
+|---|---|
+| `enabled: false` | `expo disable`, a patch, or GitOps |
+| TTL expiry | The reconciler, which requeues itself for the expiry time |
+| Branch deleted | The git webhook server, on a push event that deletes the branch |
+| Pull request merged | The git webhook server, when `disableOnMerge` is set |
+| Experiment deleted | Kubernetes deletes the owned objects through owner references; the reconciler undoes any change to a production `HTTPRoute`, which the experiment does not own |
+
+**The git webhook server.** It listens on `--git-webhook-addr` with one path per
+provider (`/webhook/github`, `/webhook/gitlab`, `/webhook/gitea`). Each request
+is authenticated with the provider's signature or token, using a secret from an
+environment variable that comes from a Kubernetes Secret. It only ever disables
+experiments; it never creates one.
+
+## Multi-cluster targeting
+
+One experiment file can be applied to several clusters. `targetClusters` lists
+the clusters that should run it, and each controller compares the list with its
+own name, from the `CLUSTER_NAME` environment variable or the `cluster-name` key
+of the `expo-system/cluster-info` ConfigMap. A controller outside the list skips
+the experiment. With `--valid-cluster-names`, a name outside the configured set
+is a spec error, so a typo does not silently match no cluster.
+
+## Validation layers
+
+Each layer catches what it can see, as early as possible.
+
+| Layer | Runs | Catches |
+|---|---|---|
+| `expo lint` | Before commit or in CI | Unknown keys, name prefixes, mode, required fields, durations, split without host, all without baselineSelector; warnings for settings that have no effect |
+| `expo apply` | Before the write | Unknown keys, `apiVersion` or `kind` in the file, missing branch, name prefixes, mode, `clusters` with `targetClusters`; refuses synced entries |
+| Chart render | `helm template`, GitOps sync | Name prefixes, mode, split without host, all without baselineSelector |
+| CRD schema | API server | Types, enums, ranges |
+| Reconciler | Every pass | Cluster names and targeting, baseline pods present, host conflicts, fields the backend cannot honor, routing limits |
+
+The admission validator (`internal/webhook/admission.go`) runs the same spec
+checks at admission time. The manager serves it at `/validate-experiment` on the
+webhook port, but only when a serving certificate is mounted. The
+`ValidatingWebhookConfiguration` is opt-in: `kubectl apply -k config/webhook`
+installs it with cert-manager. It is not part of `config/default`. Until it is
+applied, the reconciler's checks are the only cluster-side defense.
+
+## Deployment
+
+```mermaid
+flowchart LR
+  subgraph install[Install paths]
+    kz[kustomize<br/>config/default]
+    helm[Helm<br/>dist/chart]
+  end
+  kz & helm --> ns[expo-system namespace]
+  ns --> mgr[Deployment expo-controller-manager<br/>leader election, health probes,<br/>metrics over HTTPS]
+  ns --> rbac[ClusterRole manager-role<br/>Experiments, workloads, Services,<br/>Ingresses, HTTPRoutes]
+  kz & helm --> crd[CRD experiments.expo.aleynikov.org]
+```
+
+Both install paths deploy the same manager, RBAC and CRD; the Helm chart is
+generated from the kustomize output by the kubebuilder Helm plugin. The manager
+needs RBAC for the objects it owns and, for the gateway backend, `get`, `list`,
+`watch`, `update` and `patch` on `httproutes`, but not `create` or `delete`. When
+metrics are enabled, it serves them over HTTPS with authentication, including
+the `expo_build_info` gauge.
+See [Deployment](deployment.md).
+
+## Repository map
+
+| Path | Contents |
+|---|---|
+| `api/v1` | `Experiment` types, constants, shared validation helpers |
+| `internal/controller` | Reconciler, traffic routers, cache options, baseline handling |
+| `internal/webhook` | Git webhook server, event handlers, admission validator |
+| `cmd/main.go` | Manager entry point and flags |
+| `cmd/exp` | `expo` CLI |
+| `charts/expo-experiments` | Chart that renders experiment files |
+| `dist/chart` | Chart that installs the controller |
+| `config/` | Kustomize configuration: CRD, RBAC, manager, samples |
+| `test/e2e` | End-to-end specs that run on a k3d cluster, on either traffic backend |
+| `openspec/` | Specifications and change proposals |
+
+## Design decisions
+
+Each entry gives the choice, the reason, and what it costs.
+
+**One traffic router per cluster, selected at startup.** `--traffic-backend` is
+resolved once, and `auto` uses discovery. The data plane is a property of the
+cluster, so every Experiment in it uses the same one. Choosing per Experiment
+would let one file mean different things on different clusters, the same
+divergence the field guard exists to prevent. The cost is a restart to change
+backends.
+
+**The gateway router edits the production HTTPRoute.** A separate experiment
+route would receive no traffic. Gateway API breaks ties between equal routes in
+favour of the older one, and the production route is older. Editing its weights
+and rules makes the split work with any conforming implementation. The cost is
+that Expo now writes to an object it does not own, so it keeps a record of the
+original state (the `expo.aleynikov.org/split` annotation) and restores it
+exactly when the experiment ends. A GitOps tool that reverts the route has to
+ignore those fields.
+
+**The restore is conditional.** Restore puts a weight back only when the
+experiment's backend is still present and the rule count matches the record.
+If another writer changed the route, Expo leaves that change alone instead of
+overwriting it.
+
+**A deleted Experiment still restores the route.** The reconciler gets a
+NotFound for the object, but the production route is not owned, so Kubernetes
+garbage collection cannot clean it up. The reconciler therefore runs the
+router's cleanup with the name and namespace it still has.
+
+**Owned objects are named from the Experiment.** `<name>-config`, `-svc` and
+`-canary` cannot collide across experiments, because the names already start
+with `experiment-dyn-`. Earlier releases doubled that prefix, so the reconciler
+deletes objects under the old names when it adopts an Experiment.
+
+**Unsupported fields are rejected, not ignored.** A field that one backend does
+not honour is an error on that backend: `expo lint` reports it, admission
+refuses it (when enabled), and the reconciler does not write anything. Silently
+ignoring it would make the same file behave differently on each cluster. The
+cost is that a new backend-specific field must be listed in
+`BackendSpecificFields` to be checked.
+
+**Admission is opt-in and requires a certificate.** Admission validation
+catches invalid Experiments before they are stored, but it adds a dependency on
+cert-manager, and with `failurePolicy: Fail` a stopped webhook blocks every
+Experiment write. Default installs therefore leave it out. The server only
+starts when a serving certificate is mounted, because without one it cannot
+start, and that would stop the manager.
+
+**The experiment image repository is a flag.** Experiments that set no
+`spec.image` run the project image for their branch. The repository is a flag
+(`--experiment-image-repository`) with the previous value as its default, so
+other registries need no code change.
+
+## Known limitations
+
+- **Stickiness.** Neither backend keeps a user on one side of a split; each
+  request is chosen independently. Use `match` to pin known clients.
+- **Edge only.** The split weights requests entering through `host`. Calls
+  between services are not weighted.
+- **A percentage inside a match** (for example 5% of requests with a header)
+  is not supported on either backend.
+- **Admission validation is opt-in.** It needs cert-manager and
+  `config/webhook`, as described under [Validation layers](#validation-layers).
+  Its failure policy is `Fail`, so while the webhook is down, Experiments cannot
+  be created or updated.
+- **GitOps and the gateway backend.** A GitOps tool that manages the production
+  `HTTPRoute` must ignore its rules, or it reverts the experiment's weights. See
+  [Traffic backends](api.md#traffic-backends).

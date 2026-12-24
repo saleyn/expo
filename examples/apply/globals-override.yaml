@@ -1,0 +1,16 @@
+# Overrides examples/config/globals.yaml for this file: replicas and config are
+# set here, and each entry can override them again.
+# Apply with: expo apply -f globals-override.yaml
+globals:
+  replicas: 2
+  config:
+    LOG_LEVEL: debug
+
+experiments:
+  - name: checkout-debug
+    branch: feature/checkout-debug
+  - name: checkout-quiet
+    branch: feature/checkout-quiet
+    replicas: 3
+    config:
+      LOG_LEVEL: warn

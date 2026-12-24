@@ -8,6 +8,61 @@ and namespace. Validate a file before applying it:
 expo lint examples/experiments/canary-experiment.yaml
 ```
 
+## Short experiment files (`expo apply`)
+
+`expo apply -f <file>` takes the short format: the spec fields at the top level,
+with no `apiVersion`, `kind`, or `experiment-dyn-` prefix. Expo fills those in.
+Each file below can be checked with `expo apply -f <file> --dry-run`.
+
+### Canary, from a short file
+
+```yaml
+--8<-- "examples/apply/canary.yaml"
+```
+
+### Isolated, with config
+
+```yaml
+--8<-- "examples/apply/isolated.yaml"
+```
+
+### Shared pool
+
+```yaml
+--8<-- "examples/apply/shared-pool.yaml"
+```
+
+### Explicit name and namespace
+
+```yaml
+--8<-- "examples/apply/named-and-namespaced.yaml"
+```
+
+## Shared globals and overrides
+
+`examples/config/globals.yaml` holds defaults for the examples. `expo apply` and
+`expo lint` find it automatically for files under `examples/`. Helm reads it with
+`-f`. The override file sets `replicas` and `config` for its entries, and each
+entry can override them again:
+
+```yaml
+--8<-- "examples/config/globals.yaml"
+```
+
+```yaml
+--8<-- "examples/apply/globals-override.yaml"
+```
+
+## Several experiments in one file
+
+A short file can list several experiments under `experiments:`, with shared
+defaults in `globals:`. `expo apply` creates all of them, or none if one entry is
+invalid.
+
+```yaml
+--8<-- "examples/apply/payments-sprint.yaml"
+```
+
 ## Isolated experiment
 
 `traffic: none`: the experiment runs with no user traffic. Use it to test a
@@ -80,37 +135,61 @@ The same values file with settings that `expo lint` accepts but warns about.
 
 ## GitOps layout
 
-One experiment in a repository that Argo CD syncs, from the example
-experiment repository.
+The example experiment repository, `examples/experiment-repo`, keeps one short
+experiment file per experiment, in a folder per team, with shared defaults in
+`config/globals.yaml`. An Argo CD ApplicationSet renders each file with the
+`expo-experiments` chart. See its
+[README](https://github.com/saleyn/expo/blob/main/examples/experiment-repo/README.md).
+
+The shared defaults:
+
+```yaml
+--8<-- "examples/experiment-repo/config/globals.yaml"
+```
+
+One experiment, a 10% canary whose name comes from its branch:
 
 ```yaml
 --8<-- "examples/experiment-repo/experiments/checkout/payment-gateway-v2.yaml"
 ```
 
+The ApplicationSet, which creates one Argo CD Application per experiment file:
+
+```yaml
+--8<-- "examples/experiment-repo/argocd/applicationset.yaml"
+```
+
 ## Rejected by validation
 
-These files are meant to fail `expo lint`. They show the errors the validator
-reports, so you can recognize them.
+These files are invalid. Each one is rejected at a different stage, and the
+stage is listed under the file name:
 
-??? example "invalid-traffic.yaml"
+- `expo lint` rejects `invalid-name.yaml` and `invalid-traffic.yaml`.
+- The admission webhook rejects `invalid-cluster.yaml` when the controller has a
+  cluster list. Lint cannot check cluster names, because it has no cluster list.
+- The controller rejects `invalid-baseline.yaml` at reconcile time. Lint cannot
+  check it, because it has no view of the production pods. The experiment
+  reports `SpecValid=false` with reason `BaselineSelectorError`.
+
+??? example "invalid-traffic.yaml (expo lint)"
 
     ```yaml
     --8<-- "examples/experiments/invalid-traffic.yaml"
     ```
 
-??? example "invalid-baseline.yaml"
+??? example "invalid-baseline.yaml (controller, at reconcile time)"
 
     ```yaml
     --8<-- "examples/experiments/invalid-baseline.yaml"
     ```
 
-??? example "invalid-name.yaml"
+??? example "invalid-name.yaml (expo lint)"
 
     ```yaml
     --8<-- "examples/experiments/invalid-name.yaml"
     ```
 
-??? example "invalid-cluster.yaml"
+??? example "invalid-cluster.yaml (admission webhook)"
 
     ```yaml
     --8<-- "examples/experiments/invalid-cluster.yaml"

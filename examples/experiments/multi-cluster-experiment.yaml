@@ -39,7 +39,7 @@ spec:
 #
 # Resources created on matching clusters only:
 # - StatefulSet: experiment-dyn-new-auth-us-west (on us-west-1, us-west-2)
-# - ConfigMap: experiment-experiment-dyn-new-auth-us-west-config (on us-west-1, us-west-2)
+# - ConfigMap: experiment-dyn-new-auth-us-west-config (on us-west-1, us-west-2)
 # - Service and Ingress: (on us-west-1, us-west-2)
 #
 # Resources NOT created on other clusters:

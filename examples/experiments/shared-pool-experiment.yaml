@@ -45,7 +45,7 @@ spec:
 #
 # Resources created:
 # - Deployment: experiment-dyn-db-optimization-pool
-# - ConfigMap: experiment-experiment-dyn-db-optimization-pool-config
+# - ConfigMap: experiment-dyn-db-optimization-pool-config
 # - Service: None (uses production service)
 # - Ingress: None (uses production ingress)
 #

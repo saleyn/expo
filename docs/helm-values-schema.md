@@ -4,34 +4,45 @@ This document describes the Helm values schema for declaring experiments that ca
 
 ## Overview
 
-Teams declare experiments in a Helm values file (typically `experiments/globals.yaml` and `experiments/*.yaml` as described in the [article](https://aleynikov.org/blog/2026-12-19-experimentation-pods.md)). Each experiment MUST include a `mode` field that determines how Helm renders it:
+This page covers the values file for the Helm chart. The complete key list for
+both the values file and `expo apply` is in the [Experiment File Reference](experiment-file.md).
+
+Teams declare experiments in a Helm values file, typically `experiments/*.yaml`, as described in the [article](https://aleynikov.org/blog/2026-12-19-experimentation-pods.md). Each experiment may set a `mode` field that determines how Helm renders it. When it is unset, the mode comes from `globals.mode`, and then from the default, `dynamic`:
 
 - **`mode: synced`** → renders as plain Kubernetes objects (Deployment, Service, Ingress) for ArgoCD to sync declaratively
 - **`mode: dynamic`** → renders as an `Experiment` CR for Expo to reconcile with live traffic dial and TTL
 
 ## Globals
 
-The `experiments/globals.yaml` file sets defaults for all experiments:
+The shared `config/globals.yaml` file sets defaults for all experiments. Its
+values use the same `globals:` block as an experiment file. A `globals` block in
+an experiment file overrides these values for that file, and an entry's own
+keys override both:
 
 ```yaml
-# experiments/globals.yaml
-registry: ghcr.io/my-org/my-app
-defaultReplicas: 1
-containerPort: 8080
-traffic: none
-trafficPercent: 10
-workloadType: Deployment
-mode: synced                # Default mode for all experiments (can be overridden per-experiment)
-clusters:
-  - staging-eu
-  - staging-us
-  - production
+# config/globals.yaml
+globals:
+  registry: ghcr.io/my-org/my-app   # chart only
+  defaultReplicas: 1                # chart only
+  containerPort: 8080               # chart only
+  traffic: none
+  trafficPercent: 10
+  workloadType: Deployment
+  mode: synced                      # Default mode for all experiments (can be overridden per-experiment)
+  clusters:
+    - staging-eu
+    - staging-us
+    - production
 ```
+
+`expo apply` and `expo lint` find this file by walking up from each experiment
+file, or take `--globals <path>`. Helm reads it with `-f config/globals.yaml`
+before the experiment file. The chart-only keys are ignored by `expo apply`.
 
 **Mode default selection:**
 - If your cluster uses **a GitOps tool** (ArgoCD, Flux, Kargo, etc.), set `mode: synced` in globals (safest, declarative, Git is source of truth)
 - If your cluster uses **Expo only** (no GitOps tool), set `mode: dynamic` in globals (live dial, TTL-based cleanup, imperative control)
-- If unspecified, defaults to `synced` (safest)
+- If unspecified, defaults to `dynamic`, the same default as `expo apply`
 
 ## Experiment Schema
 
@@ -44,7 +55,7 @@ Each experiment in an `experiments/*.yaml` file MUST include:
 
 ### Mode Field
 
-- **`mode`** (enum: `synced`, `dynamic`, default: from globals or `synced`): Determines how this experiment is rendered and managed. Inherits the default from `globals.yaml`, or falls back to `synced` if not specified anywhere. Set to `synced` for GitOps-managed experiments (Git is source of truth, any GitOps tool works). Set to `dynamic` to enable live traffic dial and TTL-based auto-cleanup via Expo. Can be overridden per-experiment.
+- **`mode`** (enum: `synced`, `dynamic`, default: from globals or `dynamic`): Determines how this experiment is rendered and managed. Inherits the default from the `globals` block, or falls back to `dynamic` if not specified anywhere. Set to `synced` for GitOps-managed experiments (Git is source of truth, any GitOps tool works). Set to `dynamic` to enable live traffic dial and TTL-based auto-cleanup via Expo. Can be overridden per-experiment.
 
 ### Optional Fields
 
@@ -57,7 +68,7 @@ Each experiment in an `experiments/*.yaml` file MUST include:
 - **`enabled`** (boolean, default: true): Whether the experiment is active
 - **`ttl`** (string, optional, e.g., `"7d"`, `"48h"`): Time-to-live for the experiment (dynamic mode only)
 - **`targetClusters`** (array of strings, optional): List of cluster names where the experiment runs
-- **`image`** (string, optional): Container image URI. If omitted, derived from registry + branch
+- **`image`** (string, optional): Container image URI. If omitted, the chart uses `globals.registry` with the branch as the tag, and each `/` in the branch becomes `-`. The chart fails if neither `image` nor `globals.registry` is set
 
 ## Mode-Specific Behavior
 
@@ -234,7 +245,7 @@ Teams can add JSON schema validation to their Helm chart to validate the mode fi
           "mode": {
             "type": "string",
             "enum": ["synced", "dynamic"],
-            "default": "synced"
+            "default": "dynamic"
           },
           "replicas": {
             "type": "integer",
@@ -287,18 +298,22 @@ sources:
 
 The `expo lint` command validates the mode field and warns about mode-incompatible settings:
 
-```bash
-# Valid: synced mode with no dynamic-only fields
-expo lint experiments/checkout-v2.yaml
-# Output: ✓ checkout-v2 is valid
+```console
+$ expo lint experiments/checkout-v2.yaml      # valid synced entry
+✓ experiments/checkout-v2.yaml (1 experiment(s)) - OK
 
-# Warning: synced mode with TTL set (TTL is not used in GitOps mode)
-expo lint experiments/payment.yaml
-# Output: ⚠ payment-retry: spec.ttl is ignored in synced mode (Git owns expiry)
+✓ Validation passed - 1 experiment(s) are valid
 
-# Error: invalid mode
-expo lint experiments/broken.yaml
-# Output: ✗ broken: spec.mode must be synced or dynamic, got "invalid"
+$ expo lint experiments/payment.yaml          # synced entry with ttl: warning, exit 0
+✓ experiments/payment.yaml (1 experiment(s)) - OK
+    warning: experiment-syn-payment-retry: spec.ttl is ignored in synced mode (Git owns expiry, not Expo)
+
+✓ Validation passed - 1 experiment(s) are valid
+
+$ expo lint experiments/broken.yaml           # invalid mode: error, exit 1
+✗ experiments/broken.yaml
+    experiment-dyn-broken: spec.mode must be synced or dynamic, got "invalid"
+Error: lint failed: 1 issue(s) in 1 experiment(s)
 ```
 
 See [CLI Reference](cli.md) for details on `expo lint` and `expo create --dry-run`.

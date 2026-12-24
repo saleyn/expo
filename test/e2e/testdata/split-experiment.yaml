@@ -1,0 +1,17 @@
+# One split experiment that both traffic backends run unchanged. The nginx specs
+# (traffic_test.go) and the gateway specs (gateway_traffic_test.go) apply this
+# file as it is and measure the same 20% share; nothing in it names a backend.
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: split-exp
+  namespace: traffic-test
+spec:
+  branch: main
+  workloadType: Deployment
+  replicas: 1
+  traffic: split
+  trafficPercent: 20
+  host: traffic.example.test
+  baselineSelector:
+    app: traffic-prod

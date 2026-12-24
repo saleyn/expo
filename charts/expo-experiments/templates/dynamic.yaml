@@ -1,0 +1,50 @@
+{{- /*
+Dynamic entries become Experiment resources. The Expo controller reconciles
+them, so trafficPercent, ttl and enabled stay live. The name is
+experiment-dyn-<name>.
+*/ -}}
+{{- $globals := .Values.globals | default dict -}}
+{{- range fromJsonArray (include "expo.entries" .) -}}
+{{- /* Entry keys win over globals; the chart-only keys are dropped. */ -}}
+{{- $e := merge (deepCopy .) (omit $globals "name" "branch" "registry" "defaultReplicas" "containerPort") -}}
+{{- $mode := include "expo.mode" (dict "entry" $e "globals" $globals) -}}
+{{- if eq $mode "dynamic" -}}
+{{- if not $e.branch -}}{{- fail "every experiment needs a branch" -}}{{- end -}}
+{{- $short := include "expo.shortName" $e -}}
+{{- $ns := $e.namespace | default $globals.namespace | default $.Release.Namespace -}}
+{{- $replicas := $e.replicas | default $globals.defaultReplicas | default 1 -}}
+{{- $traffic := $e.traffic | default "none" -}}
+{{- if and (eq $traffic "split") (not $e.host) -}}
+{{- fail (printf "experiment %q: traffic split needs a host" $short) -}}
+{{- end -}}
+{{- if and (eq $traffic "all") (not $e.baselineSelector) -}}
+{{- fail (printf "experiment %q: traffic all needs a baselineSelector" $short) -}}
+{{- end -}}
+{{- $spec := dict
+    "branch" $e.branch
+    "workloadType" ($e.workloadType | default "Deployment")
+    "replicas" $replicas
+    "traffic" ($e.traffic | default "none")
+    "enabled" (eq (include "expo.enabled" $e) "true") -}}
+{{- if hasKey $e "trafficPercent" -}}{{- $_ := set $spec "trafficPercent" $e.trafficPercent -}}{{- end -}}
+{{- with $e.host -}}{{- $_ := set $spec "host" . -}}{{- end -}}
+{{- with $e.ttl -}}{{- $_ := set $spec "ttl" . -}}{{- end -}}
+{{- with $e.config -}}{{- $_ := set $spec "config" . -}}{{- end -}}
+{{- with $e.clusters -}}{{- $_ := set $spec "targetClusters" . -}}{{- end -}}
+{{- with $e.targetClusters -}}{{- $_ := set $spec "targetClusters" . -}}{{- end -}}
+{{- with $e.baselineSelector -}}{{- $_ := set $spec "baselineSelector" . -}}{{- end -}}
+{{- with $e.match -}}{{- $_ := set $spec "match" . -}}{{- end -}}
+{{- with $e.image -}}{{- $_ := set $spec "image" . -}}{{- end -}}
+{{- if hasKey $e "disableOnMerge" -}}{{- $_ := set $spec "disableOnMerge" $e.disableOnMerge -}}{{- end -}}
+{{- with $e.gitProvider -}}{{- $_ := set $spec "gitProvider" . -}}{{- end -}}
+{{- with $e.gitWebhookSecret -}}{{- $_ := set $spec "gitWebhookSecret" . -}}{{- end }}
+---
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-{{ $short }}
+  namespace: {{ $ns }}
+spec:
+{{- toYaml $spec | nindent 2 }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,123 @@
+{{- /*
+Synced entries become plain Kubernetes objects for a GitOps tool to apply: a
+workload, a Service, and for split traffic a canary Ingress. The name is
+experiment-syn-<name>, and ttl does not apply, because Git owns the lifetime.
+*/ -}}
+{{- $globals := .Values.globals | default dict -}}
+{{- range fromJsonArray (include "expo.entries" .) -}}
+{{- /* Entry keys win over globals; the chart-only keys are dropped. */ -}}
+{{- $e := merge (deepCopy .) (omit $globals "name" "branch" "registry" "defaultReplicas" "containerPort") -}}
+{{- $mode := include "expo.mode" (dict "entry" $e "globals" $globals) -}}
+{{- if and (eq $mode "synced") (eq (include "expo.enabled" $e) "true") -}}
+{{- if not $e.branch -}}{{- fail "every experiment needs a branch" -}}{{- end -}}
+{{- $short := include "expo.shortName" $e -}}
+{{- $full := printf "experiment-syn-%s" $short -}}
+{{- $ns := $e.namespace | default $globals.namespace | default $.Release.Namespace -}}
+{{- $replicas := $e.replicas | default $globals.defaultReplicas | default 1 -}}
+{{- $port := $globals.containerPort | default 8080 -}}
+{{- $kind := $e.workloadType | default "Deployment" -}}
+{{- $traffic := $e.traffic | default "none" -}}
+{{- $image := include "expo.image" (dict "entry" $e "globals" $globals "name" $short) -}}
+{{- if and (eq $traffic "all") (not $e.baselineSelector) -}}
+{{- fail (printf "experiment %q: traffic all needs a baselineSelector" $short) -}}
+{{- end -}}
+{{- if and (eq $traffic "split") (not $e.host) -}}
+{{- fail (printf "experiment %q: traffic split needs a host" $short) -}}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: {{ $kind }}
+metadata:
+  name: {{ $full }}
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/managed-by: gitops
+    experiment: "true"
+    experiment-name: {{ $full }}
+spec:
+  replicas: {{ $replicas }}
+{{- if eq $kind "StatefulSet" }}
+  serviceName: {{ $full }}-svc
+{{- end }}
+  selector:
+    matchLabels:
+      experiment-name: {{ $full }}
+  template:
+    metadata:
+      labels:
+        experiment: "true"
+        experiment-name: {{ $full }}
+{{- if eq $traffic "all" }}
+{{- range $k, $v := $e.baselineSelector }}
+        {{ $k }}: {{ $v | quote }}
+{{- end }}
+{{- end }}
+    spec:
+      containers:
+      - name: experiment
+        image: {{ $image }}
+        ports:
+        - containerPort: {{ $port }}
+{{- with $e.config }}
+        env:
+{{- range $k, $v := . }}
+        - name: {{ $k }}
+          value: {{ $v | quote }}
+{{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-svc
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/managed-by: gitops
+    experiment: "true"
+    experiment-name: {{ $full }}
+spec:
+  selector:
+    experiment-name: {{ $full }}
+  ports:
+  - port: 80
+    targetPort: {{ $port }}
+{{- if eq $traffic "split" }}
+{{- $weight := 1 }}
+{{- if hasKey $e "trafficPercent" }}{{- $weight = $e.trafficPercent }}{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $full }}-canary
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/managed-by: gitops
+    experiment: "true"
+    experiment-name: {{ $full }}
+  annotations:
+    nginx.ingress.kubernetes.io/canary: "true"
+    nginx.ingress.kubernetes.io/canary-weight: {{ $weight | quote }}
+{{- with $e.match }}
+{{- with .header }}
+    nginx.ingress.kubernetes.io/canary-by-header: {{ .name | quote }}
+    nginx.ingress.kubernetes.io/canary-by-header-value: {{ .value | quote }}
+{{- end }}
+{{- with .cookie }}
+    nginx.ingress.kubernetes.io/canary-by-cookie: {{ . | quote }}
+{{- end }}
+{{- end }}
+spec:
+  rules:
+  - host: {{ $e.host | quote }}
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: {{ $full }}-svc
+            port:
+              number: 80
+{{- end }}
+{{- end }}
+{{- end }}

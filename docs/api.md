@@ -24,8 +24,11 @@ routing and automatic cleanup.
 ### Optional Fields
 
 #### Deployment Configuration
-- **image** (string): Container image URI. If omitted, derived from registry +
-  branch name as `ghcr.io/org/app:branch-name`
+- **image** (string): Container image URI. If omitted, the controller uses
+  `ghcr.io/saleyn/experiment-k8s-controller:<branch>`, where each `/` in the
+  branch becomes `-`: `feature/checkout-v2` gives `...:feature-checkout-v2`. The
+  Helm chart uses `globals.registry` with the same `/`-to-`-` rule. See
+  [Experiment File Reference](experiment-file.md#image)
 - **replicas** (integer, default: 1): Number of pod replicas
 - **config** (map): Configuration as key-value pairs, mounted to pods as
   ConfigMap
@@ -33,8 +36,9 @@ routing and automatic cleanup.
 #### Traffic Control
 - **traffic** (string, default: `none`): Traffic routing mode
   - `none`: Experiment pods isolated (no user traffic)
-  - `split`: Manual canary via weighted Ingress (requires `trafficPercent` and
-    `host`)
+  - `split`: Manual canary through the cluster's traffic backend, an
+    ingress-nginx canary Ingress or a Gateway API `HTTPRoute` (requires `host`;
+    see [traffic backends](#traffic-backends))
   - `all`: Experiment pods join production Service pool (requires
     `baselineSelector`)
 - **trafficPercent** (integer, range: 0-100): Percentage of traffic for split
@@ -63,7 +67,7 @@ routing and automatic cleanup.
   labelled `experiment` are never treated as baseline pods
 - **targetClusters** ([]string): Clusters where experiment runs (empty = all
   clusters)
-- **host** (string): Hostname for split mode canary Ingress
+- **host** (string): Hostname that split mode weights; the production Ingress or `HTTPRoute` must serve it
 
 #### Lifecycle Management
 - **enabled** (boolean, default: true): Whether experiment is active. Set to
@@ -147,11 +151,11 @@ experiment's traffic mode.
 | Field | Value |
 |-------|-------|
 | **True (none mode)** | No routing needed; condition satisfied immediately |
-| **True (split/all)** | Service and Ingress created; traffic is routed |
+| **True (split/all)** | Service and routing in place; traffic is routed. In split mode the message names the backend, for example `(backend: gateway)` |
 | **False (pending)** | Waiting for routing configuration to complete |
 | **False (error)** | Traffic routing failed or conflicts detected |
-| **Reason** | One of: `NoTrafficMode`, `CanaryConflict`, `TrafficError`, `TrafficReady` |
-| **Watch For** | TrafficRouted=false with reason `CanaryConflict` → another experiment is using the same host |
+| **Reason** | One of: `NoTrafficMode`, `CanaryConflict`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
+| **Watch For** | TrafficRouted=false with reason `CanaryConflict` → another experiment is using the same host. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example no `HTTPRoute` lists its host under the gateway backend |
 
 ### Ready
 
@@ -209,7 +213,7 @@ Message              no pods found matching baseline selector: map[app:nonexiste
 Name                 TrafficRouted
 Status               False
 Reason               CanaryConflict
-Message              Host api.example.com already in use by experiment feature-checkout-v1
+Message              Host api.example.com already in use by experiment experiment-dyn-checkout-v1
 ```
 
 ## Examples
@@ -220,15 +224,16 @@ Message              Host api.example.com already in use by experiment feature-c
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: feature-checkout-v2
+  name: experiment-dyn-checkout-v2
   namespace: production
 spec:
   branch: feature/checkout-v2
   workloadType: Deployment
 ```
 
-**Result:** 1 replica of `feature-checkout-v2` branch, no user traffic,
-auto-cleanup in 7 days (default TTL).
+**Result:** 1 replica of the `feature/checkout-v2` branch, no user traffic.
+There is no expiry: `ttl` is optional and not set here, so the experiment
+stays until you disable it or delete it.
 
 ### Experiment with Configuration
 
@@ -236,7 +241,7 @@ auto-cleanup in 7 days (default TTL).
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: feature-payment-retry
+  name: experiment-dyn-payment-retry
 spec:
   branch: feature/payment-retry
   workloadType: Deployment
@@ -255,7 +260,7 @@ spec:
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: feature-checkout-canary
+  name: experiment-dyn-checkout-canary
 spec:
   branch: feature/checkout-v2
   workloadType: Deployment
@@ -275,7 +280,7 @@ spec:
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: db-schema-migration
+  name: experiment-dyn-db-schema-migration
 spec:
   branch: feature/db-migration
   workloadType: StatefulSet
@@ -293,7 +298,7 @@ spec:
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
-  name: perf-test
+  name: experiment-dyn-perf-test
 spec:
   branch: feature/perf-optimization
   workloadType: Deployment
@@ -318,7 +323,8 @@ clusters.
 
 ### Mode: `split` (Manual Canary)
 
-- Creates experiment Service and canary Ingress with weighted routing
+- Creates the experiment Service and weights the host's traffic through the
+  cluster's [traffic backend](#traffic-backends)
 - Requires `host` field (hostname for routing)
 - Only one experiment can use `split` per hostname
 - `trafficPercent` sets the weight (range 0-100); when unset, the weight is 1%
@@ -364,22 +370,18 @@ clusters.
   ingress-nginx canary annotations allow one weight and one set of match rules,
   and the weight is checked only after the rules. Use `trafficPercent: 0` with
   `match` when you need the pinned-only form.
-- **Options for a percentage of matched requests (not implemented):**
-  1. Move split mode to the Gateway API. A rule that matches the header lists
-     two weighted backends, for example the experiment at 5 and production at 95,
-     and the default rule carries the plain weight for everyone else. This needs
-     a Gateway API implementation in the cluster, such as Envoy Gateway, NGINX
-     Gateway Fabric, Istio or Traefik, and a different setup for the e2e tests.
-  2. Keep the current mode and add a separate option, for example `matchPercent`,
-     that is implemented only on the Gateway API path. Users pick the behavior
-     per experiment, and the ingress-nginx behavior stays as documented above.
-  3. Do not add it, and document the current semantics only.
+- **Options for a percentage of matched requests (not implemented):** the
+  gateway backend could express it, because a Gateway API rule that matches the
+  header can list two weighted backends. A field for it, for example
+  `matchPercent`, would work only under that backend, so admission and
+  `expo lint --traffic-backend nginx` would reject it on ingress-nginx clusters
+  rather than ignore it. No such field exists yet.
 
   Deterministic per-user routing is a separate question. Neither ingress-nginx
   nor Gateway API weights are sticky: each request is chosen independently. A
   user-stable split needs a consistent hash on a stable key, such as a user or
   session header, which Envoy-based gateways support and ingress-nginx does not.
-- **The split happens at the edge only.** The canary Ingress weights requests
+- **The split happens at the edge only.** The traffic backend weights requests
   that enter through `host`. Calls the experiment makes to other services, and
   calls other services make to the experiment, are not weighted: they go to
   production unless the other side is also serving the experiment. A contract
@@ -391,14 +393,104 @@ clusters.
 
 ```bash
 # Start canary
-kubectl patch experiment feature-checkout-v2 --type merge -p '{"spec":{"traffic":"split","trafficPercent":5}}'
+kubectl patch experiment experiment-dyn-checkout-v2 --type merge -p '{"spec":{"traffic":"split","trafficPercent":5}}'
 
 # Increase traffic
-kubectl patch experiment feature-checkout-v2 --type merge -p '{"spec":{"trafficPercent":25}}'
+kubectl patch experiment experiment-dyn-checkout-v2 --type merge -p '{"spec":{"trafficPercent":25}}'
 
 # Stop canary
-kubectl patch experiment feature-checkout-v2 --type merge -p '{"spec":{"traffic":"none"}}'
+kubectl patch experiment experiment-dyn-checkout-v2 --type merge -p '{"spec":{"traffic":"none"}}'
 ```
+
+Switching away from split, to `none` or `all`, removes the experiment's
+routing: the canary Ingress is deleted, or the `HTTPRoute` is restored.
+
+#### Traffic backends
+
+The cluster operator picks how split mode is realized, with the manager's
+`--traffic-backend` flag. The experiment file is the same on every backend:
+`traffic`, `trafficPercent`, `host` and `match` mean the same thing, and no
+field names a backend.
+
+| Backend | What the controller does | Prerequisites |
+|---|---|---|
+| `nginx` (default) | Creates a canary Ingress `<name>-canary` with ingress-nginx canary annotations. ingress-nginx merges it with the production Ingress for `host`. | ingress-nginx, and a production Ingress for `host` |
+| `gateway` | Adds the experiment Service to the production `HTTPRoute` for `host`, and restores the route when the experiment stops. It never creates or deletes a route. | Gateway API CRDs, a Gateway implementation, and exactly one `HTTPRoute` in the experiment's namespace that lists `host` in `spec.hostnames` |
+| `auto` | Resolves once at startup to `gateway` when the cluster serves `HTTPRoute` (`gateway.networking.k8s.io/v1`), and to `nginx` otherwise. The resolved backend is in the manager log and the `TrafficRouted` message. | |
+
+An explicit `--traffic-backend=gateway` on a cluster without the `HTTPRoute`
+kind stops the manager at startup.
+
+**How the gateway backend changes the route.** Gateway API sends a request to
+the older route when two routes match it equally, so a separate experiment route
+would get no traffic. The controller edits the production route instead:
+
+- In each rule with backends, every production weight `w` becomes
+  `w × (100 − trafficPercent)` and the experiment Service is added at
+  `trafficPercent × W`, where `W` is the sum of the production weights. The
+  experiment gets `trafficPercent`% of every path the route serves, as with the
+  nginx canary, and production backends keep their ratios. Redirect rules are
+  left alone.
+- `match` adds, for each weighted rule, a rule named `expo-<name>-<n>` that
+  copies the rule's matches with the header added and routes only to the
+  experiment. The copy has one more header match, so Gateway API prefers it for
+  matching requests.
+- The original weights are recorded in the route's
+  `expo.aleynikov.org/split` annotation. When the experiment is disabled,
+  expires, is deleted or leaves split mode, the controller removes its backends
+  and rules and restores those weights. A rule that someone else rewrote in the
+  meantime keeps their version.
+
+Gateway API caps a weight at 1,000,000 and a route at 16 rules. A rule whose
+weights already sum above 10,000, or a match block that would need more than 16
+rules, is reported as `TrafficConfigError` and the route is not changed.
+
+The cookie rule becomes a `Cookie` header match with a regular expression for
+`<cookie>=always`. Regular-expression header matching is Extended support in
+Gateway API, so check that your implementation supports it before relying on
+`match.cookie`. Exact header matches and weights are Core support.
+
+**GitOps.** The controller edits a route it does not own. A GitOps tool that
+manages the production route with self-heal reverts the experiment's weights,
+and the controller re-applies them. Tell the tool to ignore the route's rules,
+for example in Argo CD:
+
+```yaml
+spec:
+  ignoreDifferences:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      jsonPointers:
+        - /spec/rules
+        - /metadata/annotations/expo.aleynikov.org~1split
+  syncPolicy:
+    syncOptions:
+      - RespectIgnoreDifferences=true
+```
+
+**Switching backends.** Disable running split experiments first, or let them
+expire. Each backend undoes only its own routing.
+
+Example: the experiment below runs unchanged on either backend.
+
+```yaml
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-checkout-v2
+  namespace: production
+spec:
+  branch: feature/checkout-v2
+  workloadType: Deployment
+  traffic: split
+  trafficPercent: 10
+  host: api.example.com
+```
+
+Under `nginx` it produces the Ingress `experiment-dyn-checkout-v2-canary` with
+`canary-weight: "10"`. Under `gateway`, with a production route that sends
+`api.example.com` to one Service, that rule becomes the production Service at
+weight 90 and `experiment-dyn-checkout-v2-svc` at weight 10.
 
 ### Mode: `all` (Shared Pool)
 
@@ -533,9 +625,14 @@ Common causes:
 
 ### Traffic not routing (split mode)
 
-- Verify `host` field matches Ingress domain
+- Verify `host` field matches the production Ingress or `HTTPRoute` hostname
 - Check only one experiment uses `split` per host
 - Confirm pods pass readiness probe
+- Check which backend the manager runs: the `TrafficRouted` message names it
+- Under the gateway backend, a `TrafficConfigError` names the problem: no
+  `HTTPRoute` lists the host, several do, or the route's weights or rule count
+  are past Gateway API limits. List the candidates with
+  `kubectl get httproute -n <namespace> -o custom-columns=NAME:.metadata.name,HOSTS:.spec.hostnames`
 
 ### High pod restart rate
 

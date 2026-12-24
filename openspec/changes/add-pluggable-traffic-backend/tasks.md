@@ -50,7 +50,7 @@
   namespace, and `ignoreDifferences` on its rules under GitOps), and that the
   experiment file is identical; verify the documented example applies unchanged
   on both backends
-- [ ] 6.3 Add an e2e path that stands up a Gateway implementation with a
+- [x] 6.3 Add an e2e path that stands up a Gateway implementation with a
   production `HTTPRoute` and asserts a `split` Experiment weights it and that
   disabling restores it, alongside the existing ingress-nginx path; verify both
   e2e paths pass in CI

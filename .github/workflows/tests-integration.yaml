@@ -338,11 +338,32 @@ jobs:
           go-version: '1.26'
           cache: true
 
+      - name: Restore k3d and Helm binaries
+        # Keyed on the pinned versions, so a version change downloads again.
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/tools
+          key: tools-k3d-v5.9.0-helm-v3.17.3-linux-amd64
+
       - name: Install k3d and Helm
         run: |
-          curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
-          go install helm.sh/helm/v3/cmd/helm@v3.17.3
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools"
+          if [ ! -x "$tools/k3d" ]; then
+            curl -fsSL -o "$tools/k3d" \
+              https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64
+            chmod +x "$tools/k3d"
+          fi
+          if [ ! -x "$tools/helm" ]; then
+            curl -fsSL -o "$tools/helm.tar.gz" https://get.helm.sh/helm-v3.17.3-linux-amd64.tar.gz
+            curl -fsSL -o "$tools/helm.tar.gz.sha256sum" https://get.helm.sh/helm-v3.17.3-linux-amd64.tar.gz.sha256sum
+            (cd "$tools" && echo "$(cut -d' ' -f1 helm.tar.gz.sha256sum)  helm.tar.gz" | sha256sum -c -)
+            tar -xzf "$tools/helm.tar.gz" -C "$tools" --strip-components=1 linux-amd64/helm
+            rm -f "$tools/helm.tar.gz" "$tools/helm.tar.gz.sha256sum"
+          fi
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/k3d" version
+          "$tools/helm" version --short
 
       - name: Set up Podman
         run: |

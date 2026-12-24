@@ -9,7 +9,7 @@
 
 - [x] 2.1 Implement `ExperimentCollector` (`Describe`/`Collect`) that lists Experiments from the manager cache and emits `expo_experiment_info`, `expo_experiment_condition`, `expo_experiment_traffic_percent` (split only), `expo_experiment_pods_ready`, and `expo_experiment_pods_desired`; verify a unit test with a fake cache asserts one `info` series per experiment and correct condition/percent/readiness values; the reconciler writes `status.podsReady` from the owned workload so the readiness gauges have a source
 - [x] 2.2 Verify the collector emits no series for a deleted experiment and no `traffic_percent` series for `none`/`all` experiments; verify a unit test covers both absence cases
-- [ ] 2.3 Register the collector on `metrics.Registry` in `cmd/main.go` using the manager's cache reader; verify the manager starts and the endpoint exposes `expo_experiment_info`
+- [x] 2.3 Register the collector on `metrics.Registry` in `cmd/main.go` using the manager's cache reader; verify the manager starts and the endpoint exposes `expo_experiment_info`. Registered in `cmd/main.go`; `test/e2e/metrics_test.go` scrapes `expo_experiment_info` from the live endpoint
 
 ## 3. Lifecycle counter emission
 
@@ -28,4 +28,4 @@
 
 ## 6. Integration verification
 
-- [ ] 6.1 In an envtest/k3d run, create a mix of `none`/`split`/`all` experiments, trigger a TTL disable, and scrape the live endpoint; verify the `expo_experiment_info` counts, the split `traffic_percent`, and the `auto_disables_total{reason="ttl"}` increment all appear as specified
+- [x] 6.1 In an envtest/k3d run, create a mix of `none`/`split`/`all` experiments, trigger a TTL disable, and scrape the live endpoint; verify the `expo_experiment_info` counts, the split `traffic_percent`, and the `auto_disables_total{reason="ttl"}` increment all appear as specified. `test/e2e/metrics_test.go` does this through a port-forward with the service-account token, and also checks the pod gauges and that a deleted experiment leaves no series; passed in `make test-k3d` (36 of 36 specs)

@@ -11,7 +11,7 @@ runs:
       uses: actions/cache@v4
       with:
         path: ${{ runner.temp }}/apt-archives
-        key: apt-${{ runner.os }}-${{ replace(inputs.packages, ' ', '-') }}-v1
+        key: apt-${{ runner.os }}-${{ inputs.packages }}-v1
 
     - name: Install packages
       shell: bash

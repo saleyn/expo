@@ -546,6 +546,10 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 				}, updated)
 				return updated.Status.TrafficServing
 			}, 10*time.Second, 1*time.Second).Should(Equal("15%"))
+			routed := metaFindCondition(updated.Status.Conditions, experimentalv1.ConditionTrafficRouted)
+			Expect(routed).NotTo(BeNil())
+			Expect(routed.Message).To(ContainSubstring("(backend: nginx)"),
+				"the resolved backend is visible on the experiment")
 
 			By("Adjusting traffic percentage live to 50%")
 			newPercent := int32(50)

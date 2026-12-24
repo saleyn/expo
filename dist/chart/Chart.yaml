@@ -1,0 +1,14 @@
+apiVersion: v2
+name: experiment-k8s-controller
+description: Installs the Expo controller, which runs feature branches as Experiments beside production
+type: application
+
+version: 0.1.0
+appVersion: "0.1.3"  # Must equal VERSION; make controller-chart-check enforces it
+
+keywords:
+  - kubernetes
+  - operator
+
+annotations:
+  kubebuilder.io/generated-by: kubebuilder

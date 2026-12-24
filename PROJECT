@@ -6,6 +6,10 @@ cliVersion: 4.16.0
 domain: expo.aleynikov.org
 layout:
 - go.kubebuilder.io/v4
+plugins:
+  helm.kubebuilder.io/v2-alpha:
+    manifests: dist/install.yaml
+    output: dist
 projectName: experiment-k8s-controller
 repo: github.com/saleyn/experiment-k8s-controller
 resources:

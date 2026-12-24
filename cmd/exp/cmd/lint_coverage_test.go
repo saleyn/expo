@@ -17,6 +17,7 @@ limitations under the License.
 package cmd
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -358,5 +359,64 @@ func TestLintFileRejectsMisspelledTopLevelKeys(t *testing.T) {
 				t.Fatalf("expected %q, got %v", tc.want, issues)
 			}
 		})
+	}
+}
+
+func TestLintBackendSpecificFields(t *testing.T) {
+	saved := experimentalv1.BackendSpecificFields
+	t.Cleanup(func() {
+		experimentalv1.BackendSpecificFields = saved
+		lintTrafficBackend = ""
+	})
+	experimentalv1.BackendSpecificFields = []experimentalv1.BackendSpecificField{{
+		Path:     "spec.match.cookie",
+		Backends: []string{experimentalv1.TrafficBackendGateway},
+		IsSet: func(spec *experimentalv1.ExperimentSpec) bool {
+			return spec.Match != nil && spec.Match.Cookie != nil
+		},
+	}}
+	path := writeTempYAML(t, `
+branch: feature/cookie
+traffic: split
+host: api.example.com
+match:
+  cookie: canary
+`)
+	for _, tc := range []struct {
+		backend, want string
+		isError       bool
+	}{
+		{"nginx", "spec.match.cookie is not supported by the nginx traffic backend", true},
+		{"gateway", "", false},
+		{"", "spec.match.cookie is honored only by the gateway traffic backend", false},
+	} {
+		lintTrafficBackend = tc.backend
+		issues, _, err := lintFile(path)
+		if err != nil {
+			t.Fatalf("backend %q: %v", tc.backend, err)
+		}
+		if tc.want == "" {
+			if len(issues) != 0 {
+				t.Fatalf("backend %q: expected no issue, got %v", tc.backend, issues)
+			}
+			continue
+		}
+		if !hasIssueContaining(issues, tc.want) {
+			t.Fatalf("backend %q: expected %q, got %v", tc.backend, tc.want, issues)
+		}
+		if got := len(errorIssues(issues)) > 0; got != tc.isError {
+			t.Fatalf("backend %q: error=%v, want %v (%v)", tc.backend, got, tc.isError, issues)
+		}
+	}
+}
+
+func TestLintRejectsUnknownTrafficBackend(t *testing.T) {
+	t.Cleanup(func() { lintTrafficBackend = "" })
+	cmd := NewLintCmd()
+	cmd.SetArgs([]string{"--traffic-backend", "istio", writeTempYAML(t, "branch: feature/x\n")})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), `unknown traffic backend "istio"`) {
+		t.Fatalf("expected an unknown backend error, got %v", err)
 	}
 }

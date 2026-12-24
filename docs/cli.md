@@ -190,6 +190,7 @@ expo lint experiment.yaml                  # one file
 expo lint experiments/                     # every .yaml file in a directory
 expo lint -R experiments/                  # also subdirectories
 expo lint --globals config/globals.yaml experiments/checkout.yaml
+expo lint --traffic-backend gateway experiments/   # check against one backend
 cat experiment.yaml | expo lint -          # read from stdin
 ```
 
@@ -198,6 +199,12 @@ Lint reads the same file formats as `expo apply` and the Helm chart, and full
 the chart would ignore. A YAML document with no experiment key and no `globals`
 block is not an experiment, so lint skips it. The `--globals` flag overrides the
 nearest `config/globals.yaml`, as it does for `expo apply`.
+
+`--traffic-backend nginx|gateway` names the target cluster's
+[traffic backend](api.md#traffic-backends). A split field that backend cannot
+honor is then an error, as admission would reject it. Without the flag, such a
+field is a warning. No current field is backend-specific, so the flag changes
+nothing yet; it guards fields added later for one backend only.
 
 ### List Experiments
 

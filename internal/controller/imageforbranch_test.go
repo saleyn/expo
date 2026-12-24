@@ -25,8 +25,11 @@ func TestImageForBranch(t *testing.T) {
 		"bugfix/auth/token":   "ghcr.io/saleyn/experiment-k8s-controller:bugfix-auth-token",
 	}
 	for branch, want := range cases {
-		if got := imageForBranch(branch); got != want {
+		if got := imageForBranch(DefaultExperimentImageRepository, branch); got != want {
 			t.Errorf("imageForBranch(%q) = %q, want %q", branch, got, want)
 		}
+	}
+	if got := imageForBranch("registry.example.com/team/app", "feature/x"); got != "registry.example.com/team/app:feature-x" {
+		t.Errorf("custom repository: got %q", got)
 	}
 }

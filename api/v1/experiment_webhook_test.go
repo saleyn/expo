@@ -78,3 +78,61 @@ func TestValidateBaselineSelector(t *testing.T) {
 		})
 	}
 }
+
+// simulateGatewayOnlyCookie registers match.cookie as a field only the gateway
+// backend honors, for the length of a test. No real field is backend-specific yet.
+func simulateGatewayOnlyCookie(t *testing.T) {
+	t.Helper()
+	saved := BackendSpecificFields
+	t.Cleanup(func() { BackendSpecificFields = saved })
+	BackendSpecificFields = []BackendSpecificField{{
+		Path:     "spec.match.cookie",
+		Backends: []string{TrafficBackendGateway},
+		IsSet:    func(spec *ExperimentSpec) bool { return spec.Match != nil && spec.Match.Cookie != nil },
+	}}
+}
+
+func TestUnsupportedSplitFields(t *testing.T) {
+	cookie := "canary"
+	split := &ExperimentSpec{Traffic: TrafficModeSplit, Match: &TrafficMatch{Cookie: &cookie}}
+
+	if got := UnsupportedSplitFields(split, TrafficBackendNginx); len(got) != 0 {
+		t.Fatalf("no field is backend-specific today, got %v", got)
+	}
+
+	simulateGatewayOnlyCookie(t)
+	cases := []struct {
+		name, backend, want string
+		spec                *ExperimentSpec
+	}{
+		{"rejected under nginx", TrafficBackendNginx,
+			"spec.match.cookie is not supported by the nginx traffic backend (supported by: gateway)", split},
+		{"accepted under gateway", TrafficBackendGateway, "", split},
+		{"unknown backend reports it", "", "spec.match.cookie is honored only by the gateway traffic backend", split},
+		{"ignored outside split", TrafficBackendNginx, "",
+			&ExperimentSpec{Traffic: TrafficModeNone, Match: split.Match}},
+		{"unset field passes", TrafficBackendNginx, "", &ExperimentSpec{Traffic: TrafficModeSplit}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := UnsupportedSplitFields(tc.spec, tc.backend)
+			if tc.want == "" {
+				if len(got) != 0 {
+					t.Fatalf("expected no message, got %v", got)
+				}
+				return
+			}
+			if !slices.Equal(got, []string{tc.want}) {
+				t.Fatalf("got %v, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTrafficBackendRegistry(t *testing.T) {
+	t.Cleanup(func() { SetTrafficBackend("") })
+	SetTrafficBackend(TrafficBackendGateway)
+	if got := GetTrafficBackend(); got != TrafficBackendGateway {
+		t.Fatalf("GetTrafficBackend() = %q", got)
+	}
+}

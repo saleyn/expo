@@ -28,17 +28,14 @@ import (
 	"strings"
 	"time"
 
-	admissionv1 "k8s.io/api/admission/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
-// Server handles incoming git webhook events and Kubernetes admission webhooks
+// Server handles incoming git provider webhook events
 type Server struct {
-	mux                *http.ServeMux
-	handlers           map[string]Handler
-	secrets            map[string]string
-	admissionValidator *AdmissionValidator
+	mux      *http.ServeMux
+	handlers map[string]Handler
+	secrets  map[string]string
 }
 
 // Provider names used for handler registration, secrets, and routing.
@@ -132,11 +129,6 @@ func (s *Server) authorize(w http.ResponseWriter, provider string, r *http.Reque
 	return true
 }
 
-// SetAdmissionValidator sets the admission validator for the server
-func (s *Server) SetAdmissionValidator(validator *AdmissionValidator) {
-	s.admissionValidator = validator
-}
-
 // RegisterHandler registers a handler for webhook events
 func (s *Server) RegisterHandler(provider string, handler Handler) {
 	s.handlers[provider] = handler
@@ -147,7 +139,6 @@ func (s *Server) SetupRoutes() {
 	s.mux.HandleFunc("/webhook/github", s.handleGitHub)
 	s.mux.HandleFunc("/webhook/gitlab", s.handleGitLab)
 	s.mux.HandleFunc("/webhook/gitea", s.handleGitea)
-	s.mux.HandleFunc("/validate/experiment", s.handleAdmissionValidation)
 	s.mux.HandleFunc("/health", s.handleHealth)
 }
 
@@ -372,79 +363,6 @@ func (s *Server) handleGitea(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	_, _ = fmt.Fprint(w, "OK")
-}
-
-// handleAdmissionValidation handles Kubernetes admission webhook requests
-func (s *Server) handleAdmissionValidation(w http.ResponseWriter, r *http.Request) {
-	logger := log.Log.WithValues("path", r.URL.Path)
-
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	if s.admissionValidator == nil {
-		logger.Error(nil, "Admission validator not configured")
-		http.Error(w, "Admission validator not configured", http.StatusInternalServerError)
-		return
-	}
-
-	// Read admission review
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		logger.Error(err, "Failed to read request body")
-		http.Error(w, "Failed to read body", http.StatusBadRequest)
-		return
-	}
-	defer func() { _ = r.Body.Close() }()
-
-	var admissionReview admissionv1.AdmissionReview
-	if err := json.Unmarshal(body, &admissionReview); err != nil {
-		logger.Error(err, "Failed to unmarshal admission review")
-		http.Error(w, "Failed to unmarshal admission review", http.StatusBadRequest)
-		return
-	}
-
-	logger = logger.WithValues(
-		"operation", admissionReview.Request.Operation,
-		"resource", admissionReview.Request.Resource.Resource,
-		"name", admissionReview.Request.Name,
-	)
-
-	// Validate based on resource type
-	var admissionResponse *admissionv1.AdmissionResponse
-	if admissionReview.Request.Resource.Resource == "experiments" {
-		admissionResponse = s.admissionValidator.ValidateExperiment(&admissionReview)
-	} else {
-		logger.Info("Unknown resource type", "resource", admissionReview.Request.Resource.Resource)
-		admissionResponse = &admissionv1.AdmissionResponse{
-			Allowed: true,
-			Result: &metav1.Status{
-				Message: "Resource type not validated",
-			},
-		}
-	}
-
-	// Set the UID from the request
-	admissionResponse.UID = admissionReview.Request.UID
-
-	// Create response review
-	responseReview := admissionv1.AdmissionReview{
-		TypeMeta: admissionReview.TypeMeta,
-		Response: admissionResponse,
-	}
-
-	// Send response
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(responseReview); err != nil {
-		logger.Error(err, "Failed to encode response")
-	}
-
-	if admissionResponse.Allowed {
-		logger.Info("Admission allowed")
-	} else {
-		logger.Info("Admission denied", "reason", admissionResponse.Result.Message)
-	}
 }
 
 // VerifySignature verifies webhook signature

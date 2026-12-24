@@ -13,8 +13,9 @@ weighted so that:
 
 The weighted routing is realized by the active backend: the `nginx` backend
 creates a canary Ingress using ingress-nginx canary annotations (e.g.,
-`nginx.ingress.kubernetes.io/canary: true`); the `gateway` backend creates a
-Gateway API `HTTPRoute` with weighted `backendRefs`. The backend is chosen by
+`nginx.ingress.kubernetes.io/canary: true`); the `gateway` backend adds the
+experiment Service as a weighted `backendRef` to the production Gateway API
+`HTTPRoute` for the host. The backend is chosen by
 the operator and does not change the experiment file. See the `traffic-backend`
 capability.
 
@@ -22,8 +23,8 @@ capability.
 - **WHEN** an Experiment with `traffic: split`, `trafficPercent: 10`, and `host:
   api.example.com` is created
 - **THEN** the active backend creates weighted routing for that host (a canary
-  Ingress named `experiment-<name>-canary` with weight 10 under `nginx`, or an
-  `HTTPRoute` with experiment weight ~10% under `gateway`)
+  Ingress named `<name>-canary` with weight 10 under `nginx`, or a 10% experiment
+  weight on the production `HTTPRoute` under `gateway`)
 - **AND** 10% of requests to `api.example.com` are routed to the experiment
   Service
 - **AND** 90% are routed to the production Service
@@ -36,8 +37,8 @@ capability.
 
 #### Scenario: Traffic percentage returns to production on disablement
 - **WHEN** an Experiment with `traffic: split` is disabled (enabled: false)
-- **THEN** the routing object the active backend created (canary Ingress or
-  `HTTPRoute`) is removed
+- **THEN** the routing the active backend set up is undone (the canary Ingress
+  is deleted, or the production `HTTPRoute` is restored)
 - **AND** all traffic flows to the production Service
 
 ### Requirement: Canary Ingress requires explicit host for multi-experiment isolation

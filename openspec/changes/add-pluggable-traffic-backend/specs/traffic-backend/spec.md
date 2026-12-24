@@ -24,7 +24,7 @@ The experiment file format SHALL be identical for every backend: no field of
 
 #### Scenario: Operator sets the backend at install time
 - **WHEN** the controller is started with the backend set to `gateway`
-- **THEN** all `split` experiments in the cluster are realized as Gateway API
+- **THEN** all `split` experiments in the cluster are realized on Gateway API
   routes
 - **AND** changing the setting does not require editing any Experiment
 
@@ -42,44 +42,91 @@ canary weight, and `match` SHALL set the canary header/cookie annotations.
   annotations
 - **AND** no Gateway API object is created
 
-### Requirement: `gateway` backend realizes split via weighted HTTPRoute
+### Requirement: `gateway` backend realizes split on the production HTTPRoute
 
 When the active backend is `gateway`, the controller SHALL realize `split` mode
-by creating the experiment Service and an `HTTPRoute` that attaches to the
-operator-configured parent `Gateway` and lists weighted `backendRefs` for the
-experiment and production Services. `trafficPercent` SHALL set the experiment
-backend weight relative to the production backend, and `match` SHALL set the
-route's header/cookie matches.
+by adding the experiment Service as a weighted backend to every rule of the
+existing `HTTPRoute` for the experiment's `host`, at `trafficPercent` percent of
+each rule, and SHALL NOT create a separate route. `match` SHALL add rules to
+that route sending matching requests to the experiment Service.
 
-#### Scenario: HTTPRoute is created on the gateway backend
+#### Scenario: Production route is weighted on the gateway backend
 - **WHEN** a `split` Experiment with `host: api.example.com` and
-  `trafficPercent: 10` is reconciled under the `gateway` backend
-- **THEN** an `HTTPRoute` for that host is created attached to the configured
-  parent Gateway
-- **AND** its backendRefs weight the experiment Service to ~10% and the
-  production Service to ~90%
-- **AND** no canary Ingress is created
+  `trafficPercent: 10` is reconciled under the `gateway` backend, and one
+  `HTTPRoute` in its namespace lists `api.example.com` in `spec.hostnames`
+- **THEN** each rule of that route weights the experiment Service to 10% and its
+  production backends to 90% in total
+- **AND** no other `HTTPRoute` and no canary Ingress is created
 
-#### Scenario: Gateway backend needs operator-supplied cluster facts
-- **WHEN** the `gateway` backend is active but no parent Gateway or production
-  backend is configured
-- **THEN** the controller reports a clear configuration error on the Experiment
-  status and does not create a partial route
+#### Scenario: trafficPercent change re-weights the route
+- **WHEN** the Experiment's `trafficPercent` changes from 10 to 25
+- **THEN** the route's rules weight the experiment Service to 25%
+
+#### Scenario: Header match sends matching requests to the experiment
+- **WHEN** the Experiment sets `match.header` `{name: X-Canary, value: "true"}`
+- **THEN** requests to the host with `X-Canary: true` reach the experiment
+  Service on every path the route serves
+- **AND** other requests follow the weights
+
+### Requirement: Gateway backend finds exactly one production route
+
+The controller SHALL use the `HTTPRoute` in the experiment's namespace whose
+`spec.hostnames` contains the experiment's `host`. If there is no such route, or
+more than one, the controller SHALL report a configuration error on the
+Experiment status naming the host, and SHALL NOT change any route.
+
+#### Scenario: No route serves the host
+- **WHEN** the `gateway` backend is active and no `HTTPRoute` in the namespace
+  lists the experiment's host
+- **THEN** the Experiment reports `TrafficRouted=False` with a message naming the
+  host
+- **AND** no route is modified
+
+#### Scenario: Several routes serve the host
+- **WHEN** two `HTTPRoute`s in the namespace list the experiment's host
+- **THEN** the Experiment reports `TrafficRouted=False` naming both routes
+- **AND** neither route is modified
+
+### Requirement: Gateway backend restores the production route
+
+When a `split` Experiment under the `gateway` backend is disabled, expires, is
+deleted, or leaves `split` mode, the controller SHALL remove the experiment's
+backends and rules from the production route and restore the weights it changed,
+leaving the route as it was before the experiment. A rule that another writer
+changed in the meantime SHALL be left as that writer left it.
+
+#### Scenario: Route is restored on disable
+- **WHEN** a `split` Experiment that weighted a production route is disabled
+- **THEN** the route has no backend or rule that refers to the experiment
+  Service
+- **AND** each rule's production weights equal their values before the
+  experiment
+
+#### Scenario: Restoration is idempotent
+- **WHEN** cleanup runs again after the route was already restored, or after the
+  route was deleted
+- **THEN** it succeeds without changing anything
 
 ### Requirement: `auto` selects a backend from the cluster
 
 When the backend is `auto`, the controller SHALL use the `gateway` backend when
-the Gateway API CRDs and a usable parent Gateway are present, and otherwise fall
-back to the `nginx` backend. The resolved backend SHALL be observable.
+the cluster serves the Gateway API `HTTPRoute` kind (`gateway.networking.k8s.io/v1`),
+and otherwise fall back to the `nginx` backend. The choice SHALL be made once at
+startup, and the resolved backend SHALL be observable in the manager log and in
+the `TrafficRouted` condition of `split` Experiments.
 
 #### Scenario: Auto resolves to gateway when available
-- **WHEN** the backend is `auto` and the cluster has the Gateway API CRDs and a
-  usable parent Gateway
-- **THEN** `split` experiments are realized as `HTTPRoute`s
+- **WHEN** the backend is `auto` and the cluster serves the `HTTPRoute` kind
+- **THEN** `split` experiments are realized on production `HTTPRoute`s
 
 #### Scenario: Auto falls back to nginx
 - **WHEN** the backend is `auto` and the Gateway API CRDs are absent
 - **THEN** `split` experiments are realized as canary Ingresses
+
+#### Scenario: Explicit gateway without the CRDs fails at startup
+- **WHEN** the backend is `gateway` and the cluster does not serve the
+  `HTTPRoute` kind
+- **THEN** the manager exits at startup with an error naming the missing kind
 
 ### Requirement: Fields no backend can honor are rejected
 

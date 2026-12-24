@@ -32,3 +32,9 @@ go.work
 
 # Claude Code user-specific tools and state
 .claude/
+
+# Built by make build-installer from config/default, and by release.yaml for each
+# tag, which attaches it to the release. Not committed: a copy in git would go
+# stale against the tag. dist/chart is committed; the Helm plugin reads
+# dist/install.yaml to regenerate it.
+dist/install.yaml

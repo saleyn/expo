@@ -20,7 +20,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -29,9 +28,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	admissionv1 "k8s.io/api/admission/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // recordingHandler is a Handler that records calls and returns configured
@@ -128,15 +124,8 @@ func TestVerifySignature(t *testing.T) {
 	}
 }
 
-func TestRegisterHandlerAndAdmissionValidator(t *testing.T) {
+func TestRegisterHandler(t *testing.T) {
 	s := NewServer()
-	if s.admissionValidator != nil {
-		t.Fatal("new server should have no admission validator")
-	}
-	s.SetAdmissionValidator(NewAdmissionValidator([]string{"staging-eu"}))
-	if s.admissionValidator == nil {
-		t.Fatal("SetAdmissionValidator did not set the validator")
-	}
 	h := &recordingHandler{}
 	s.RegisterHandler("github", h)
 	if s.handlers["github"] != h {
@@ -321,83 +310,6 @@ func TestGiteaWebhook(t *testing.T) {
 			}
 		})
 	}
-}
-
-func admissionRequest(t *testing.T, resource string) []byte {
-	t.Helper()
-	review := admissionv1.AdmissionReview{
-		TypeMeta: metav1.TypeMeta{Kind: "AdmissionReview", APIVersion: "admission.k8s.io/v1"},
-		Request: &admissionv1.AdmissionRequest{
-			UID:       "uid-1",
-			Operation: admissionv1.Create,
-			Resource:  metav1.GroupVersionResource{Group: "expo.aleynikov.org", Version: "v1", Resource: resource},
-			Name:      testExperimentName,
-		},
-	}
-	body, err := json.Marshal(review)
-	if err != nil {
-		t.Fatalf("marshal admission review: %v", err)
-	}
-	return body
-}
-
-func TestAdmissionValidationEndpoint(t *testing.T) {
-	t.Run(testNameMethodNotAllowed, func(t *testing.T) {
-		s := newTestServer("", nil)
-		s.SetAdmissionValidator(NewAdmissionValidator([]string{}))
-		expectStatus(t, serve(t, s, httptest.NewRequest(http.MethodGet, "/validate/experiment", nil)), http.StatusMethodNotAllowed)
-	})
-
-	t.Run("validator not configured", func(t *testing.T) {
-		s := newTestServer("", nil)
-		req := httptest.NewRequest(http.MethodPost, "/validate/experiment", strings.NewReader("{}"))
-		expectStatus(t, serve(t, s, req), http.StatusInternalServerError)
-	})
-
-	t.Run("invalid body", func(t *testing.T) {
-		s := newTestServer("", nil)
-		s.SetAdmissionValidator(NewAdmissionValidator([]string{}))
-		req := httptest.NewRequest(http.MethodPost, "/validate/experiment", strings.NewReader("{"))
-		expectStatus(t, serve(t, s, req), http.StatusBadRequest)
-	})
-
-	t.Run("experiment is validated and UID echoed", func(t *testing.T) {
-		s := newTestServer("", nil)
-		s.SetAdmissionValidator(NewAdmissionValidator([]string{}))
-		req := httptest.NewRequest(http.MethodPost, "/validate/experiment", strings.NewReader(string(admissionRequest(t, "experiments"))))
-		rec := serve(t, s, req)
-		expectStatus(t, rec, http.StatusOK)
-		if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
-			t.Errorf("Content-Type = %q, want application/json", ct)
-		}
-
-		var out admissionv1.AdmissionReview
-		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-			t.Fatalf("decode response: %v", err)
-		}
-		if out.Response == nil {
-			t.Fatal("response missing")
-		}
-		if out.Response.UID != "uid-1" {
-			t.Errorf("response UID = %q, want uid-1", out.Response.UID)
-		}
-	})
-
-	t.Run("other resources are allowed", func(t *testing.T) {
-		s := newTestServer("", nil)
-		s.SetAdmissionValidator(NewAdmissionValidator([]string{}))
-		req := httptest.NewRequest(http.MethodPost, "/validate/experiment", strings.NewReader(string(admissionRequest(t, "pods"))))
-		rec := serve(t, s, req)
-		expectStatus(t, rec, http.StatusOK)
-
-		var out admissionv1.AdmissionReview
-		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-			t.Fatalf("decode response: %v", err)
-		}
-		if out.Response == nil || !out.Response.Allowed {
-			t.Errorf("non-experiment resource should be allowed, got %+v", out.Response)
-		}
-	})
 }
 
 func TestWebhookRejectsWhenSecretNotConfigured(t *testing.T) {

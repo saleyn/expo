@@ -1,0 +1,44 @@
+name: Test Chart
+
+# Checks the controller's Helm chart (dist/chart): lint, render for every traffic
+# backend, and validate the rendered objects. Deploying the controller on a
+# cluster is covered by the k3d integration tests.
+on:
+  push:
+    paths:
+      - 'dist/chart/**'
+      - 'Makefile'
+      - '.github/workflows/test-chart.yml'
+  pull_request:
+    paths:
+      - 'dist/chart/**'
+      - 'Makefile'
+      - '.github/workflows/test-chart.yml'
+
+permissions: {}
+
+jobs:
+  controller-chart:
+    permissions:
+      contents: read
+    name: Check controller chart
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install Helm and kubeconform
+        run: |
+          go install helm.sh/helm/v3/cmd/helm@v3.17.3
+          go install github.com/yannh/kubeconform/cmd/kubeconform@v0.6.7
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Lint, render and validate the chart for each traffic backend
+        run: make controller-chart-check

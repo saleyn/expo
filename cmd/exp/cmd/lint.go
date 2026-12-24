@@ -82,6 +82,8 @@ Example:
 
 	cmd.Flags().BoolP("recursive", "R", false, "Recurse into subdirectories when a path is a directory")
 	cmd.Flags().String("globals", "", "Globals file; default is the nearest config/globals.yaml")
+	cmd.Flags().String("traffic-backend", "", "Traffic backend of the target cluster (nginx or gateway); "+
+		"without it, split fields that not every backend honors are warnings")
 
 	return cmd
 }
@@ -89,6 +91,13 @@ Example:
 func runLint(cmd *cobra.Command, args []string) error {
 	recursive, _ := cmd.Flags().GetBool("recursive")
 	globalsFlag, _ := cmd.Flags().GetString("globals")
+	lintTrafficBackend, _ = cmd.Flags().GetString("traffic-backend")
+	switch lintTrafficBackend {
+	case "", experimentalv1.TrafficBackendNginx, experimentalv1.TrafficBackendGateway:
+	default:
+		return fmt.Errorf("unknown traffic backend %q: use %s or %s", lintTrafficBackend,
+			experimentalv1.TrafficBackendNginx, experimentalv1.TrafficBackendGateway)
+	}
 
 	paths, err := resolveLintPaths(args, recursive)
 	if err != nil {
@@ -554,7 +563,25 @@ func validateExperiment(exp *experimentalv1.Experiment) []string {
 	issues = append(issues, validateModeRules(exp, mode)...)
 	issues = append(issues, validateRequiredFields(exp, mode)...)
 	issues = append(issues, validateSpecValues(exp)...)
+	issues = append(issues, validateBackendFields(exp)...)
 	return issues
+}
+
+// lintTrafficBackend is the --traffic-backend value of the running lint.
+var lintTrafficBackend string
+
+// validateBackendFields reports split fields that the target backend cannot
+// honor. With --traffic-backend they are errors, as admission rejects them;
+// without it, the cluster is unknown, so a field not every backend honors is a
+// warning.
+func validateBackendFields(exp *experimentalv1.Experiment) []string {
+	msgs := experimentalv1.UnsupportedSplitFields(&exp.Spec, lintTrafficBackend)
+	if lintTrafficBackend == "" {
+		for i := range msgs {
+			msgs[i] = warningPrefix + msgs[i]
+		}
+	}
+	return msgs
 }
 
 // experimentMode returns the mode passed in by the parser through the "_mode"

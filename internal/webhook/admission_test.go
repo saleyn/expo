@@ -17,6 +17,7 @@ package webhook
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	admissionv1 "k8s.io/api/admission/v1"
@@ -351,4 +352,55 @@ func contains(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+func TestAdmissionValidator_RejectsBackendSpecificFields(t *testing.T) {
+	saved := experimentalv1.BackendSpecificFields
+	t.Cleanup(func() {
+		experimentalv1.BackendSpecificFields = saved
+		experimentalv1.SetTrafficBackend("")
+	})
+	experimentalv1.BackendSpecificFields = []experimentalv1.BackendSpecificField{{
+		Path:     "spec.match.cookie",
+		Backends: []string{experimentalv1.TrafficBackendGateway},
+		IsSet: func(spec *experimentalv1.ExperimentSpec) bool {
+			return spec.Match != nil && spec.Match.Cookie != nil
+		},
+	}}
+
+	cookie := "canary"
+	host := "api.example.com"
+	exp := &experimentalv1.Experiment{
+		ObjectMeta: metav1.ObjectMeta{Name: testExperimentName, Namespace: testNamespace},
+		Spec: experimentalv1.ExperimentSpec{
+			Branch:       testBranch,
+			WorkloadType: experimentalv1.WorkloadTypeDeployment,
+			Traffic:      experimentalv1.TrafficModeSplit,
+			Host:         &host,
+			Match:        &experimentalv1.TrafficMatch{Cookie: &cookie},
+		},
+	}
+	expJSON, _ := json.Marshal(exp)
+	ar := &admissionv1.AdmissionReview{Request: &admissionv1.AdmissionRequest{
+		Operation: admissionv1.Create, Name: testExperimentName, Namespace: testNamespace,
+		Object: runtime.RawExtension{Raw: expJSON},
+	}}
+
+	for _, tc := range []struct {
+		backend string
+		allowed bool
+	}{
+		{"", false}, // unset is the default backend, nginx
+		{experimentalv1.TrafficBackendNginx, false},
+		{experimentalv1.TrafficBackendGateway, true},
+	} {
+		experimentalv1.SetTrafficBackend(tc.backend)
+		resp := NewAdmissionValidator(nil).ValidateExperiment(ar)
+		if resp.Allowed != tc.allowed {
+			t.Fatalf("backend %q: allowed=%v, want %v (%s)", tc.backend, resp.Allowed, tc.allowed, resp.Result.Message)
+		}
+		if !tc.allowed && !strings.Contains(resp.Result.Message, "not supported by the nginx traffic backend") {
+			t.Fatalf("backend %q: message must name the field and backend, got %q", tc.backend, resp.Result.Message)
+		}
+	}
 }

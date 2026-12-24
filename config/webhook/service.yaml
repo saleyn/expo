@@ -1,0 +1,15 @@
+# Serves the admission webhook (/validate-experiment) on the manager's webhook port.
+apiVersion: v1
+kind: Service
+metadata:
+  name: webhook-service
+  namespace: system
+spec:
+  ports:
+  - name: https
+    port: 443
+    protocol: TCP
+    targetPort: 8443
+  selector:
+    control-plane: controller-manager
+    app.kubernetes.io/name: expo-controller-manager

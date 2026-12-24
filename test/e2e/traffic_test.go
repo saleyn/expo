@@ -75,107 +75,80 @@ func (c backendCounts) String() string {
 		c.prod, c.exp, c.other, c.failed, 100*c.expShare())
 }
 
-var _ = Describe("Traffic distribution through ingress-nginx", Ordered, func() {
-	var (
-		portForward *exec.Cmd
-		baseURL     string
-		httpClient  = &http.Client{Timeout: 5 * time.Second}
-	)
+// splitExperimentFile is one split experiment that both traffic backends run
+// unchanged: the nginx and gateway specs apply this same file and measure the
+// same share.
+const (
+	splitExperimentFile = "test/e2e/testdata/split-experiment.yaml"
+	splitExperimentName = "split-exp"
+)
 
-	kubectl := func(args ...string) string {
-		GinkgoHelper()
-		out, err := utils.Run(exec.Command("kubectl", args...))
+// freshConnClient opens a new connection for every request, so each request is
+// routed on its own and no connection reuse can bias a measured share.
+func freshConnClient() *http.Client {
+	return &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+}
+
+// sampleHost sends n requests for trafficHost to baseURL and counts which pods
+// answered: production pods are named traffic-prod-*, experiment pods
+// <expName>-*. decorate, when set, adds headers or cookies to each request.
+func sampleHost(client *http.Client, baseURL string, n int, expName string, decorate func(*http.Request)) backendCounts {
+	GinkgoHelper()
+	var c backendCounts
+	for range n {
+		req, err := http.NewRequest(http.MethodGet, baseURL+"/hostname", nil)
 		Expect(err).NotTo(HaveOccurred())
-		return out
-	}
-
-	apply := func(yaml string) {
-		GinkgoHelper()
-		cmd := exec.Command("kubectl", "apply", "-f", "-")
-		cmd.Stdin = strings.NewReader(yaml)
-		_, err := utils.Run(cmd)
-		Expect(err).NotTo(HaveOccurred())
-	}
-
-	// sample sends n requests for trafficHost and counts which pods answered:
-	// production pods are named traffic-prod-*, experiment pods <expName>-*.
-	sampleWith := func(n int, expName string, decorate func(*http.Request)) backendCounts {
-		var c backendCounts
-		for range n {
-			req, err := http.NewRequest(http.MethodGet, baseURL+"/hostname", nil)
-			Expect(err).NotTo(HaveOccurred())
-			req.Host = trafficHost
-			if decorate != nil {
-				decorate(req)
-			}
-			resp, err := httpClient.Do(req)
-			if err != nil {
-				c.failed++
-				continue
-			}
-			body, err := io.ReadAll(resp.Body)
-			_ = resp.Body.Close()
-			if err != nil || resp.StatusCode != http.StatusOK {
-				c.failed++
-				continue
-			}
-			switch name := strings.TrimSpace(string(body)); {
-			case strings.HasPrefix(name, trafficProdName+"-"):
-				c.prod++
-			case expName != "" && strings.HasPrefix(name, expName+"-"):
-				c.exp++
-			default:
-				c.other++
-			}
+		req.Host = trafficHost
+		if decorate != nil {
+			decorate(req)
 		}
-		return c
+		resp, err := client.Do(req)
+		if err != nil {
+			c.failed++
+			continue
+		}
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK {
+			c.failed++
+			continue
+		}
+		switch name := strings.TrimSpace(string(body)); {
+		case strings.HasPrefix(name, trafficProdName+"-"):
+			c.prod++
+		case expName != "" && strings.HasPrefix(name, expName+"-"):
+			c.exp++
+		default:
+			c.other++
+		}
 	}
-	sample := func(n int, expName string) backendCounts {
-		return sampleWith(n, expName, nil)
-	}
+	return c
+}
 
-	// measure waits until the experiment answers at all (ingress-nginx reloads
-	// its configuration a few seconds after an Ingress or endpoint changes),
-	// then takes a full sample and checks the experiment's share of it.
-	measure := func(expName string, low, high float64) {
-		GinkgoHelper()
-		Eventually(func(g Gomega) {
-			warm := sample(100, expName)
-			g.Expect(warm.failed).To(BeZero(), warm.String())
-			g.Expect(warm.expShare()).To(BeNumerically(">=", low), warm.String())
-		}, 90*time.Second, 2*time.Second).Should(Succeed())
+// measureShare waits until the experiment answers at all (the data plane picks
+// up a routing change a few seconds after it), then takes a full sample and
+// checks the experiment's share of it.
+func measureShare(client *http.Client, baseURL, expName string, low, high float64) {
+	GinkgoHelper()
+	Eventually(func(g Gomega) {
+		warm := sampleHost(client, baseURL, 100, expName, nil)
+		g.Expect(warm.failed).To(BeZero(), warm.String())
+		g.Expect(warm.expShare()).To(BeNumerically(">=", low), warm.String())
+	}, 90*time.Second, 2*time.Second).Should(Succeed())
 
-		got := sample(trafficSamples, expName)
-		_, _ = fmt.Fprintf(GinkgoWriter, "Traffic sample for %s: %s\n", expName, got)
-		Expect(got.failed).To(BeZero(), got.String())
-		Expect(got.other).To(BeZero(), got.String())
-		Expect(got.total()).To(Equal(trafficSamples))
-		Expect(got.expShare()).To(BeNumerically(">=", low), got.String())
-		Expect(got.expShare()).To(BeNumerically("<=", high), got.String())
-	}
+	got := sampleHost(client, baseURL, trafficSamples, expName, nil)
+	_, _ = fmt.Fprintf(GinkgoWriter, "Traffic sample for %s: %s\n", expName, got)
+	Expect(got.failed).To(BeZero(), got.String())
+	Expect(got.other).To(BeZero(), got.String())
+	Expect(got.total()).To(Equal(trafficSamples))
+	Expect(got.expShare()).To(BeNumerically(">=", low), got.String())
+	Expect(got.expShare()).To(BeNumerically("<=", high), got.String())
+}
 
-	BeforeAll(func() {
-		By("installing ingress-nginx")
-		kubectl("apply", "-f", ingressNginxManifest)
-		kubectl("rollout", "status", "-n", ingressNginxNS, "deployment/ingress-nginx-controller", "--timeout=300s")
-		// The admission jobs set ttlSecondsAfterFinished: 0, so they are deleted as
-		// soon as they finish and cannot be waited on by name. The patch job's result
-		// is the webhook's CA bundle, which the API server needs before it accepts
-		// Ingress changes (failurePolicy: Fail), so wait for that instead.
-		Eventually(func() string {
-			out, _ := utils.Run(exec.Command("kubectl", "get", "validatingwebhookconfiguration",
-				"ingress-nginx-admission", "-o", "jsonpath={.webhooks[0].clientConfig.caBundle}"))
-			return strings.TrimSpace(out)
-		}, 300*time.Second, 2*time.Second).ShouldNot(BeEmpty(), "ingress-nginx admission CA bundle")
-		// Expo's canary Ingress names no class, so nginx must be the default
-		// class when the experiments below create theirs. The test clusters run
-		// without Traefik, so no other class competes.
-		kubectl("annotate", "ingressclass", "nginx", "--overwrite",
-			"ingressclass.kubernetes.io/is-default-class=true")
-
-		By("deploying the production backend, Service and Ingress")
-		kubectl("create", "ns", trafficNamespace)
-		apply(fmt.Sprintf(`
+// prodBackendYAML is the production Deployment and Service that both traffic
+// backends route to. Experiments copy its pod template through baselineSelector.
+func prodBackendYAML() string {
+	return fmt.Sprintf(`
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -213,7 +186,75 @@ spec:
   ports:
   - port: 80
     targetPort: 8080
----
+`, trafficProdName, trafficNamespace, agnhostImage)
+}
+
+// waitForExperimentDeployment waits until the experiment's Deployment rolls out.
+func waitForExperimentDeployment(name string) {
+	GinkgoHelper()
+	Eventually(func() error {
+		_, err := utils.Run(exec.Command("kubectl", "rollout", "status", "-n", trafficNamespace,
+			"deployment/"+name, "--timeout=10s"))
+		return err
+	}, 300*time.Second, 5*time.Second).Should(Succeed())
+}
+
+var _ = Describe("Traffic distribution through ingress-nginx", Ordered, func() {
+	var (
+		portForward *exec.Cmd
+		baseURL     string
+		httpClient  = &http.Client{Timeout: 5 * time.Second}
+	)
+
+	kubectl := func(args ...string) string {
+		GinkgoHelper()
+		out, err := utils.Run(exec.Command("kubectl", args...))
+		Expect(err).NotTo(HaveOccurred())
+		return out
+	}
+
+	apply := func(yaml string) {
+		GinkgoHelper()
+		cmd := exec.Command("kubectl", "apply", "-f", "-")
+		cmd.Stdin = strings.NewReader(yaml)
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred())
+	}
+
+	sampleWith := func(n int, expName string, decorate func(*http.Request)) backendCounts {
+		return sampleHost(httpClient, baseURL, n, expName, decorate)
+	}
+	sample := func(n int, expName string) backendCounts {
+		return sampleWith(n, expName, nil)
+	}
+	measure := func(expName string, low, high float64) {
+		GinkgoHelper()
+		measureShare(httpClient, baseURL, expName, low, high)
+	}
+
+	BeforeAll(func() {
+		By("installing ingress-nginx")
+		kubectl("apply", "-f", ingressNginxManifest)
+		kubectl("rollout", "status", "-n", ingressNginxNS, "deployment/ingress-nginx-controller", "--timeout=300s")
+		// The admission jobs set ttlSecondsAfterFinished: 0, so they are deleted as
+		// soon as they finish and cannot be waited on by name. The patch job's result
+		// is the webhook's CA bundle, which the API server needs before it accepts
+		// Ingress changes (failurePolicy: Fail), so wait for that instead.
+		Eventually(func() string {
+			out, _ := utils.Run(exec.Command("kubectl", "get", "validatingwebhookconfiguration",
+				"ingress-nginx-admission", "-o", "jsonpath={.webhooks[0].clientConfig.caBundle}"))
+			return strings.TrimSpace(out)
+		}, 300*time.Second, 2*time.Second).ShouldNot(BeEmpty(), "ingress-nginx admission CA bundle")
+		// Expo's canary Ingress names no class, so nginx must be the default
+		// class when the experiments below create theirs. The test clusters run
+		// without Traefik, so no other class competes.
+		kubectl("annotate", "ingressclass", "nginx", "--overwrite",
+			"ingressclass.kubernetes.io/is-default-class=true")
+
+		By("deploying the production backend, Service and Ingress")
+		kubectl("create", "ns", trafficNamespace)
+		apply(prodBackendYAML())
+		apply(fmt.Sprintf(`
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -222,7 +263,7 @@ metadata:
 spec:
   ingressClassName: nginx
   rules:
-  - host: %[4]s
+  - host: %[3]s
     http:
       paths:
       - path: /
@@ -232,7 +273,7 @@ spec:
             name: %[1]s
             port:
               number: 80
-`, trafficProdName, trafficNamespace, agnhostImage, trafficHost))
+`, trafficProdName, trafficNamespace, trafficHost))
 		kubectl("rollout", "status", "-n", trafficNamespace, "deployment/"+trafficProdName, "--timeout=300s")
 
 		By("forwarding a local port to the ingress-nginx controller")
@@ -267,6 +308,22 @@ spec:
 		// webhook, which would otherwise reject every later Ingress change.
 		_, _ = utils.Run(exec.Command("kubectl", "delete", "-f", ingressNginxManifest,
 			"--ignore-not-found=true", "--timeout=180s"))
+	})
+
+	It("should route the shared split experiment file's weight over fresh connections", func() {
+		By("applying " + splitExperimentFile + ", the same file the gateway backend runs")
+		kubectl("apply", "-f", splitExperimentFile)
+		waitForExperimentDeployment(splitExperimentName)
+
+		By("measuring 20% over fresh connections")
+		measureShare(freshConnClient(), baseURL, splitExperimentName, 0.15, 0.25)
+
+		By("deleting the experiment")
+		kubectl("delete", "-f", splitExperimentFile)
+		Eventually(func(g Gomega) {
+			c := sample(100, splitExperimentName)
+			g.Expect(c.prod).To(Equal(100), c.String())
+		}, 90*time.Second, 2*time.Second).Should(Succeed())
 	})
 
 	It("should send the canary weight's share of requests to the experiment in split mode", func() {

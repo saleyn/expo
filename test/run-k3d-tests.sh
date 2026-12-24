@@ -8,12 +8,18 @@
 # invoking user. Nothing outside this run is changed.
 #
 # Usage: test/run-k3d-tests.sh [CLUSTER_NAME] [IMAGE] [CLEANUP=true|false]
+#
+# TRAFFIC_BACKEND=gateway installs Envoy Gateway, runs the controller with
+# --traffic-backend=gateway and runs only the specs labelled gateway. The default,
+# nginx, runs every other spec.
 
 set -euo pipefail
 
 CLUSTER_NAME="${1:-expo-test}"
 IMG="${2:-localhost/expo:k3d}"
 CLEANUP="${3:-true}"
+TRAFFIC_BACKEND="${TRAFFIC_BACKEND:-nginx}"
+ENVOY_GATEWAY_VERSION="${ENVOY_GATEWAY_VERSION:-1.10.1}"
 
 PODMAN_SOCKET="/run/podman/podman.sock"
 DOCKER_HOST_VALUE="unix://${PODMAN_SOCKET}"
@@ -27,6 +33,7 @@ echo "=================================================="
 echo "Cluster:  ${CLUSTER_NAME}"
 echo "Image:    ${IMG}"
 echo "Cleanup:  ${CLEANUP}"
+echo "Backend:  ${TRAFFIC_BACKEND}"
 echo "=================================================="
 
 # k3d talks to the rootful podman API socket.
@@ -36,7 +43,16 @@ k3d_root() {
 
 check_deps() {
   local dep
-  for dep in k3d kubectl podman go sudo; do
+  local deps=(k3d kubectl podman go sudo)
+  case "${TRAFFIC_BACKEND}" in
+    nginx) ;;
+    gateway) deps+=(helm) ;;
+    *)
+      echo "ERROR: TRAFFIC_BACKEND must be nginx or gateway, got ${TRAFFIC_BACKEND}"
+      exit 1
+      ;;
+  esac
+  for dep in "${deps[@]}"; do
     if ! command -v "$dep" &> /dev/null; then
       echo "ERROR: ${dep} is not installed"
       exit 1
@@ -99,19 +115,48 @@ build_and_import_image() {
   k3d_root image import "${WORKDIR}/controller.tar" -c "${CLUSTER_NAME}"
 }
 
+# The gateway backend needs the HTTPRoute kind before the controller starts, so
+# Envoy Gateway, which brings the Gateway API CRDs, is installed first.
+install_gateway() {
+  [ "${TRAFFIC_BACKEND}" = "gateway" ] || return 0
+  echo ""
+  echo "🌐 Installing Envoy Gateway ${ENVOY_GATEWAY_VERSION}..."
+  helm install eg oci://docker.io/envoyproxy/gateway-helm --version "${ENVOY_GATEWAY_VERSION}" \
+    --namespace envoy-gateway-system --create-namespace --wait --timeout 10m
+  kubectl wait --for=condition=Available deployment/envoy-gateway -n envoy-gateway-system --timeout=300s
+}
+
 deploy_controller() {
   echo ""
-  echo "4️⃣  Deploying controller..."
+  echo "4️⃣  Deploying controller (traffic backend: ${TRAFFIC_BACKEND})..."
   make install
   make deploy IMG="${IMG}"
+  if [ "${TRAFFIC_BACKEND}" != "nginx" ]; then
+    # The Deployment controller updates the object while it rolls out, so a
+    # replace can lose the race with a conflict. Each try re-reads the object.
+    replaced=false
+    for _ in 1 2 3 4 5; do
+      if kubectl get deployment expo-controller-manager -n expo-system -o yaml |
+        sed "s/--traffic-backend=nginx/--traffic-backend=${TRAFFIC_BACKEND}/" |
+        kubectl replace -f -; then
+        replaced=true
+        break
+      fi
+      sleep 3
+    done
+    ${replaced} || { echo "ERROR: could not set --traffic-backend=${TRAFFIC_BACKEND}"; return 1; }
+  fi
   kubectl rollout status deployment/expo-controller-manager -n expo-system --timeout=300s
   kubectl get deployment -n expo-system
+  kubectl logs -n expo-system deployment/expo-controller-manager | grep 'Resolved traffic backend' || true
 }
 
 run_tests() {
   echo ""
   echo "5️⃣  Running e2e tests against the cluster..."
-  E2E_EXTERNAL_CLUSTER=true go test -v -tags=e2e ./test/e2e/ -ginkgo.v -timeout 20m
+  local filter='!gateway'
+  [ "${TRAFFIC_BACKEND}" = "gateway" ] && filter='gateway'
+  E2E_EXTERNAL_CLUSTER=true go test -v -tags=e2e ./test/e2e/ -ginkgo.v -ginkgo.label-filter="${filter}" -timeout 20m
 }
 
 cleanup() {
@@ -142,6 +187,7 @@ main() {
   start_podman_service
   create_cluster
   build_and_import_image
+  install_gateway
   deploy_controller
 
   local result=0

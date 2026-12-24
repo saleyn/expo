@@ -66,6 +66,8 @@ spec:
           - --metrics-bind-address=:8080
           - --webhook-port=8443
           - --git-webhook-addr=:8444
+          # Data plane for split traffic: nginx, gateway or auto. See docs/api.md.
+          - --traffic-backend=nginx
         image: controller:latest
         imagePullPolicy: IfNotPresent
         name: manager

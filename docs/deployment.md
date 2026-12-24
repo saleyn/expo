@@ -7,7 +7,8 @@ This guide covers deploying Expo to production Kubernetes clusters with high ava
 - Kubernetes 1.20+
 - kubectl configured with cluster access
 - RBAC permissions to create cluster-wide resources
-- (Optional) NGINX Ingress Controller for traffic modes
+- (Optional, for split traffic) ingress-nginx, or the Gateway API CRDs with a
+  Gateway implementation; see [Choose the Traffic Backend](#4-choose-the-traffic-backend-optional)
 
 ## Quick Start
 
@@ -19,11 +20,24 @@ kubectl apply -f config/crd/bases/expo.aleynikov.org_experiments.yaml
 
 ### 2. Deploy Controller
 
-Deploy with HA (leader election):
+Install the controller with kustomize or with Helm. Both deploy the same
+manager, RBAC and CRD; pick the one your cluster tooling uses.
+
+**Kustomize** (manifests in `config/`, edited in place or through overlays):
 
 ```bash
 kubectl apply -f config/manager/manager.yaml
 ```
+
+**Helm** (chart in `dist/chart`, configured through values):
+
+```bash
+helm install expo dist/chart --namespace expo-system --create-namespace
+```
+
+The chart installs `ghcr.io/saleyn/expo` at the chart's `appVersion`. Set
+`manager.image.tag` for another release, or `make helm-deploy IMG=<image>` from
+a checkout.
 
 Verify deployment:
 
@@ -42,6 +56,40 @@ This name is used for:
 - Cluster targeting in experiments
 - Logging and debugging
 - Webhook event filtering
+
+### 4. Choose the Traffic Backend (Optional)
+
+Split traffic runs on ingress-nginx by default. To weight Gateway API
+`HTTPRoute`s instead, set the manager's `--traffic-backend` flag.
+
+With kustomize, edit the flag in `config/manager/manager.yaml`:
+
+```yaml
+        args:
+          - --leader-elect
+          - --traffic-backend=gateway   # nginx (default), gateway or auto
+```
+
+With Helm, set the `manager.trafficBackend` value:
+
+```bash
+helm upgrade --install expo dist/chart --namespace expo-system \
+  --set manager.trafficBackend=gateway
+```
+
+The chart refuses any value other than `nginx`, `gateway` or `auto`.
+
+`auto` picks `gateway` when the cluster serves `HTTPRoute`, and `nginx`
+otherwise. The manager logs the backend it resolved at startup:
+
+```bash
+kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager | grep 'Resolved traffic backend'
+```
+
+Experiment files do not change between backends. The gateway backend's
+prerequisites, and how it edits the production route, are in
+[Traffic backends](api.md#traffic-backends). Disable running split experiments
+before switching backends.
 
 ## High Availability Setup
 
@@ -192,7 +240,23 @@ kubectl apply -f invalid-cluster.yaml
 
 **To allow experiments on any cluster**, omit the cluster validation configuration or leave the list empty.
 
-### 4. Configure Git Provider Webhook
+### 4. Enable Admission Validation
+
+The admission webhook checks each Experiment when it is created or updated, and
+the API server rejects an invalid one before it is stored. It is not part of the
+default deployment, because it needs cert-manager in the cluster:
+
+```bash
+kubectl apply -k config/webhook
+```
+
+This creates a self-signed Issuer and a serving Certificate, stored in the
+`webhook-server-cert` Secret that the controller already mounts, and a
+ValidatingWebhookConfiguration named `experiments.expo.aleynikov.org` that
+cert-manager fills with the CA. Experiments must then be named `experiment-dyn-*`,
+and split experiments must set `host`, as the rules in [api.md](api.md) describe.
+
+### 5. Configure Git Provider Webhook
 
 See [webhook-setup.md](webhook-setup.md) for provider-specific configuration.
 

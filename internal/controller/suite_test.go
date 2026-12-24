@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	experimentalv1 "github.com/saleyn/expo/api/v1"
 	// +kubebuilder:scaffold:imports
@@ -62,6 +63,9 @@ var _ = BeforeSuite(func() {
 	var err error
 	err = experimentalv1.AddToScheme(scheme.Scheme)
 	Expect(err).NotTo(HaveOccurred())
+	// The gateway router specs install the HTTPRoute CRD themselves; the
+	// manager below starts without it, as on a cluster without Gateway API.
+	Expect(gatewayv1.Install(scheme.Scheme)).To(Succeed())
 
 	// +kubebuilder:scaffold:scheme
 

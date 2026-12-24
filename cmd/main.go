@@ -21,6 +21,7 @@ import (
 	"crypto/tls"
 	"flag"
 	"os"
+	"path/filepath"
 	"strings"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
@@ -30,6 +31,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/client-go/discovery"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
@@ -39,6 +41,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
+	ctrladmission "sigs.k8s.io/controller-runtime/pkg/webhook/admission"
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	experimentalv1 "github.com/saleyn/expo/api/v1"
 	"github.com/saleyn/expo/internal/controller"
@@ -68,6 +72,9 @@ func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 
 	utilruntime.Must(experimentalv1.AddToScheme(scheme))
+	// Registering the type costs nothing when the cluster lacks the CRD; only
+	// the gateway backend reads or watches HTTPRoutes.
+	utilruntime.Must(gatewayv1.Install(scheme))
 	// +kubebuilder:scaffold:scheme
 }
 
@@ -79,6 +86,8 @@ func main() {
 	var webhookPort int
 	var gitWebhookAddr string
 	var validClusterNames string
+	var trafficBackend string
+	var experimentImageRepository string
 	var enableLeaderElection bool
 	var probeAddr string
 	var secureMetrics bool
@@ -112,6 +121,11 @@ func main() {
 			"Secrets come from GITHUB_WEBHOOK_SECRET, GITLAB_WEBHOOK_SECRET and GITEA_WEBHOOK_SECRET.")
 	flag.StringVar(&validClusterNames, "valid-cluster-names", "",
 		"Comma-separated names of the clusters Experiments may target. Empty accepts any name.")
+	flag.StringVar(&trafficBackend, "traffic-backend", controller.TrafficBackendNginx,
+		"Data plane for split traffic: nginx (canary Ingress), gateway (weights on the production "+
+			"Gateway API HTTPRoute for the host) or auto (gateway when the cluster serves HTTPRoute, else nginx).")
+	flag.StringVar(&experimentImageRepository, "experiment-image-repository", controller.DefaultExperimentImageRepository,
+		"Image repository of experiments that set no spec.image; the branch is the tag, with each / as -.")
 	flag.Parse()
 
 	if validClusterNames != "" {
@@ -157,6 +171,17 @@ func main() {
 
 	webhookServer := webhook.NewServer(webhookServerOptions)
 
+	// Serve the admission validator on the webhook server, so the API server rejects an
+	// invalid Experiment before it is stored. A ValidatingWebhookConfiguration routes
+	// requests here; see config/webhook.
+	if webhookPort != -1 {
+		webhookServer.Register("/validate-experiment", &ctrladmission.Webhook{
+			Handler: &gitwebhook.ExperimentAdmissionHandler{
+				Validator: gitwebhook.NewAdmissionValidator(experimentalv1.GetValidClusterNames()),
+			},
+		})
+	}
+
 	// Metrics endpoint is enabled in 'config/default/kustomization.yaml'. The Metrics options configure the server.
 	// More info:
 	// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.0/pkg/metrics/server
@@ -192,7 +217,24 @@ func main() {
 		metricsServerOptions.KeyName = metricsCertKey
 	}
 
-	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
+	restConfig := ctrl.GetConfigOrDie()
+
+	// The backend decides what the manager watches, so it is resolved once,
+	// before the manager is built.
+	disc, err := discovery.NewDiscoveryClientForConfig(restConfig)
+	if err != nil {
+		setupLog.Error(err, "Failed to create discovery client")
+		os.Exit(1)
+	}
+	backend, err := controller.ResolveTrafficBackend(trafficBackend, disc)
+	if err != nil {
+		setupLog.Error(err, "Failed to resolve traffic backend", "requested", trafficBackend)
+		os.Exit(1)
+	}
+	experimentalv1.SetTrafficBackend(backend)
+	setupLog.Info("Resolved traffic backend", "requested", trafficBackend, "backend", backend)
+
+	mgr, err := ctrl.NewManager(restConfig, ctrl.Options{
 		Scheme:                 scheme,
 		Cache:                  controller.CacheOptions(),
 		Metrics:                metricsServerOptions,
@@ -211,10 +253,24 @@ func main() {
 		os.Exit(1)
 	}
 
+	// The manager starts the webhook server only when it is requested, and no
+	// controller-runtime webhook builder requests it here. Request it so the
+	// admission handler is served on the webhook port. The server cannot start
+	// without a serving certificate, so without one admission stays off.
+	if webhookPort != -1 {
+		if webhookCertsPresent(webhookCertPath, webhookCertName, webhookCertKey) {
+			mgr.GetWebhookServer()
+		} else {
+			setupLog.Info("Admission webhook is off: no serving certificate", "certPath", webhookCertPath)
+		}
+	}
+
 	if err := (&controller.ExperimentReconciler{
-		Client:    mgr.GetClient(),
-		Scheme:    mgr.GetScheme(),
-		APIReader: mgr.GetAPIReader(),
+		Client:          mgr.GetClient(),
+		Scheme:          mgr.GetScheme(),
+		APIReader:       mgr.GetAPIReader(),
+		TrafficBackend:  backend,
+		ImageRepository: experimentImageRepository,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "experiment")
 		os.Exit(1)
@@ -270,4 +326,16 @@ func setupGitWebhookServer(mgr manager.Manager, addr string) {
 		setupLog.Error(err, "Unable to add git webhook server to manager")
 		os.Exit(1)
 	}
+}
+
+// webhookCertsPresent reports whether the webhook server finds its serving
+// certificate and key. An empty dir means the controller-runtime default, the
+// same directory the server reads when it is not configured.
+func webhookCertsPresent(dir, certName, keyName string) bool {
+	if dir == "" {
+		dir = filepath.Join(os.TempDir(), "k8s-webhook-server", "serving-certs")
+	}
+	_, errCert := os.Stat(filepath.Join(dir, certName))
+	_, errKey := os.Stat(filepath.Join(dir, keyName))
+	return errCert == nil && errKey == nil
 }

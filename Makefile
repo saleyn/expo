@@ -90,6 +90,10 @@ K3D_PODMAN_SOCKET ?= /run/podman/podman.sock
 test-k3d: ## Run e2e tests on a k3d cluster; the cluster is deleted when the run ends.
 	@./test/run-k3d-tests.sh $(K3D_CLUSTER) $(K3D_IMG) true
 
+.PHONY: test-k3d-gateway
+test-k3d-gateway: ## Run the gateway traffic e2e specs on a k3d cluster with Envoy Gateway; the cluster is deleted when the run ends.
+	@TRAFFIC_BACKEND=gateway ./test/run-k3d-tests.sh $(K3D_CLUSTER) $(K3D_IMG) true
+
 .PHONY: test-k3d-keep
 test-k3d-keep: ## Run e2e tests on a k3d cluster and keep the cluster for debugging.
 	@./test/run-k3d-tests.sh $(K3D_CLUSTER) $(K3D_IMG) false
@@ -373,3 +377,57 @@ chart-schema: ## Validate the rendered objects against Kubernetes schemas (needs
 		$(HELM) template check $(CHART_DIR) -f $$g -f $$f > "$(CHART_RENDER_DIR)/schema.yaml" && \
 		kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.30.0 "$(CHART_RENDER_DIR)/schema.yaml" || { echo "schema check failed: $$f"; exit 1; }; \
 	done
+
+.PHONY: controller-chart-check
+controller-chart-check: ## Lint the controller Helm chart (dist/chart), render it for each traffic backend, and validate the output (needs kubeconform)
+	@grep -q '^appVersion: "$(APP_VERSION)"' $(HELM_CHART_DIR)/Chart.yaml || \
+		{ echo "$(HELM_CHART_DIR)/Chart.yaml appVersion must equal VERSION ($(APP_VERSION))"; exit 1; }
+	$(HELM) lint $(HELM_CHART_DIR) --strict
+	@mkdir -p "$(CHART_RENDER_DIR)"
+	@for b in nginx gateway auto; do \
+		$(HELM) template check $(HELM_CHART_DIR) --set manager.trafficBackend=$$b > "$(CHART_RENDER_DIR)/controller.yaml" || exit 1; \
+		grep -q -- "--traffic-backend=$$b" "$(CHART_RENDER_DIR)/controller.yaml" || { echo "manager args lack --traffic-backend=$$b"; exit 1; }; \
+		kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.30.0 "$(CHART_RENDER_DIR)/controller.yaml" || exit 1; \
+	done
+	@if $(HELM) template check $(HELM_CHART_DIR) --set manager.trafficBackend=istio > /dev/null 2>&1; then \
+		echo "an unknown manager.trafficBackend must fail the render"; exit 1; \
+	fi
+
+##@ Helm Deployment
+
+## Helm binary to use for deploying the chart (must be on PATH)
+## Namespace to deploy the Helm release
+HELM_NAMESPACE ?= expo-system
+## Name of the Helm release
+HELM_RELEASE ?= experiment-k8s-controller
+## Path to the Helm chart directory
+HELM_CHART_DIR ?= dist/chart
+## Additional arguments to pass to helm commands
+HELM_EXTRA_ARGS ?=
+
+.PHONY: helm-deploy
+helm-deploy: ## Deploy manager to the K8s cluster via Helm. Specify an image with IMG.
+	IMG="$(IMG)"; $(HELM) upgrade --install $(HELM_RELEASE) $(HELM_CHART_DIR) \
+		--namespace $(HELM_NAMESPACE) \
+		--create-namespace \
+		--set manager.image.repository=$${IMG%:*} \
+		--set manager.image.tag=$${IMG##*:} \
+		--wait \
+		--timeout 5m \
+		$(HELM_EXTRA_ARGS)
+
+.PHONY: helm-uninstall
+helm-uninstall: ## Uninstall the Helm release from the K8s cluster.
+	$(HELM) uninstall $(HELM_RELEASE) --namespace $(HELM_NAMESPACE)
+
+.PHONY: helm-status
+helm-status: ## Show Helm release status.
+	$(HELM) status $(HELM_RELEASE) --namespace $(HELM_NAMESPACE)
+
+.PHONY: helm-history
+helm-history: ## Show Helm release history.
+	$(HELM) history $(HELM_RELEASE) --namespace $(HELM_NAMESPACE)
+
+.PHONY: helm-rollback
+helm-rollback: ## Rollback to previous Helm release.
+	$(HELM) rollback $(HELM_RELEASE) --namespace $(HELM_NAMESPACE)

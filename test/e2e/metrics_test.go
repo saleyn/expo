@@ -20,6 +20,7 @@ package e2e
 
 import (
 	"crypto/tls"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -96,44 +97,109 @@ func samplesIn(samples []metricSample, want map[string]string) []metricSample {
 	return out
 }
 
-// ttlDisables returns the value of the TTL auto-disable counter, or 0 before
-// the first disable creates the series.
-func ttlDisables(scrape string) float64 {
-	for _, s := range samplesIn(parseMetric(scrape, "expo_experiment_auto_disables_total"),
-		map[string]string{"reason": "ttl"}) {
-		return s.value
+// ttlDisables returns the TTL auto-disable counter summed over the scrapes of
+// all manager pods. Only the leader counts, and a pod that has not counted
+// yet has no series.
+func ttlDisables(scrapes []string) float64 {
+	var total float64
+	for _, body := range scrapes {
+		for _, s := range samplesIn(parseMetric(body, "expo_experiment_auto_disables_total"),
+			map[string]string{"reason": "ttl"}) {
+			total += s.value
+		}
 	}
-	return 0
+	return total
+}
+
+// fleetSamples returns the samples of the named fleet gauge for the test
+// namespace, from each pod's scrape, in the same order.
+func fleetSamples(scrapes []string, name string, extra map[string]string) [][]metricSample {
+	want := map[string]string{"namespace": metricsTestNamespace}
+	for k, v := range extra {
+		want[k] = v
+	}
+	out := make([][]metricSample, len(scrapes))
+	for i, body := range scrapes {
+		out[i] = samplesIn(parseMetric(body, name), want)
+	}
+	return out
+}
+
+// exporting returns the samples of the pods that export any, and how many pods
+// do. The fleet gauges come from the leader only.
+func exporting(perPod [][]metricSample) ([]metricSample, int) {
+	var all []metricSample
+	pods := 0
+	for _, samples := range perPod {
+		if len(samples) > 0 {
+			pods++
+			all = append(all, samples...)
+		}
+	}
+	return all, pods
+}
+
+// managerPods returns the manager pods that are not shutting down.
+func managerPods() []string {
+	GinkgoHelper()
+	out, err := utils.Run(exec.Command("kubectl", "get", "pods", "-n", namespace,
+		"-l", "control-plane=controller-manager", "-o", "json"))
+	Expect(err).NotTo(HaveOccurred())
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Name              string  `json:"name"`
+				DeletionTimestamp *string `json:"deletionTimestamp"`
+			} `json:"metadata"`
+			Status struct {
+				Phase string `json:"phase"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	Expect(json.Unmarshal([]byte(out), &list)).To(Succeed())
+	var pods []string
+	for _, p := range list.Items {
+		if p.Metadata.DeletionTimestamp == nil && p.Status.Phase == "Running" {
+			pods = append(pods, p.Metadata.Name)
+		}
+	}
+	return pods
 }
 
 var _ = Describe("Expo metrics on the live endpoint", Ordered, func() {
+	// The manager runs more than one replica. Each pod is scraped through its
+	// own port-forward: a Service forward reaches one pod, which may be the
+	// standby, whose counters never move.
 	var (
-		forward *exec.Cmd
-		baseURL string
-		token   string
-		client  = &http.Client{
+		forwards []*exec.Cmd
+		baseURLs []string
+		token    string
+		client   = &http.Client{
 			Timeout: 10 * time.Second,
 			// The metrics server uses a self-signed serving certificate.
 			Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
 		}
 	)
 
-	scrape := func() string {
+	// scrape returns one scrape per manager pod.
+	scrape := func() []string {
 		GinkgoHelper()
-		var body string
-		Eventually(func(g Gomega) {
-			req, err := http.NewRequest(http.MethodGet, baseURL+"/metrics", nil)
-			g.Expect(err).NotTo(HaveOccurred())
-			req.Header.Set("Authorization", "Bearer "+token)
-			resp, err := client.Do(req)
-			g.Expect(err).NotTo(HaveOccurred())
-			defer func() { _ = resp.Body.Close() }()
-			data, err := io.ReadAll(resp.Body)
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(resp.StatusCode).To(Equal(http.StatusOK), string(data))
-			body = string(data)
-		}, 60*time.Second, 2*time.Second).Should(Succeed())
-		return body
+		bodies := make([]string, len(baseURLs))
+		for i, base := range baseURLs {
+			Eventually(func(g Gomega) {
+				req, err := http.NewRequest(http.MethodGet, base+"/metrics", nil)
+				g.Expect(err).NotTo(HaveOccurred())
+				req.Header.Set("Authorization", "Bearer "+token)
+				resp, err := client.Do(req)
+				g.Expect(err).NotTo(HaveOccurred())
+				defer func() { _ = resp.Body.Close() }()
+				data, err := io.ReadAll(resp.Body)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(resp.StatusCode).To(Equal(http.StatusOK), string(data))
+				bodies[i] = string(data)
+			}, 60*time.Second, 2*time.Second).Should(Succeed())
+		}
+		return bodies
 	}
 
 	apply := func(manifest string) {
@@ -197,24 +263,39 @@ spec:
 		Expect(err).NotTo(HaveOccurred())
 		Expect(token).NotTo(BeEmpty())
 
-		By("forwarding a local port to the metrics Service")
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		By("waiting for the manager rollout, so no replica is shutting down")
+		_, err = utils.Run(exec.Command("kubectl", "rollout", "status", "deployment/expo-controller-manager",
+			"-n", namespace, "--timeout=180s"))
 		Expect(err).NotTo(HaveOccurred())
-		local := listener.Addr().(*net.TCPAddr).Port
-		Expect(listener.Close()).To(Succeed())
-		forward = exec.Command("kubectl", "port-forward", "-n", namespace,
-			"svc/"+metricsServiceName, strconv.Itoa(local)+":8080")
-		forward.Env = os.Environ()
-		forward.Stdout = io.Discard
-		forward.Stderr = GinkgoWriter
-		Expect(forward.Start()).To(Succeed())
-		baseURL = "https://127.0.0.1:" + strconv.Itoa(local)
+		var pods []string
+		Eventually(func() []string {
+			pods = managerPods()
+			return pods
+		}, 120*time.Second, 2*time.Second).ShouldNot(BeEmpty())
+
+		By(fmt.Sprintf("forwarding a local port to each of the %d manager pods", len(pods)))
+		for _, pod := range pods {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			Expect(err).NotTo(HaveOccurred())
+			local := listener.Addr().(*net.TCPAddr).Port
+			Expect(listener.Close()).To(Succeed())
+			cmd := exec.Command("kubectl", "port-forward", "-n", namespace,
+				"pod/"+pod, strconv.Itoa(local)+":8080")
+			cmd.Env = os.Environ()
+			cmd.Stdout = io.Discard
+			cmd.Stderr = GinkgoWriter
+			Expect(cmd.Start()).To(Succeed())
+			forwards = append(forwards, cmd)
+			baseURLs = append(baseURLs, "https://127.0.0.1:"+strconv.Itoa(local))
+		}
 	})
 
 	AfterAll(func() {
-		if forward != nil && forward.Process != nil {
-			_ = forward.Process.Kill()
-			_ = forward.Wait()
+		for _, cmd := range forwards {
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+			}
 		}
 		_, _ = utils.Run(exec.Command("kubectl", "delete", "clusterrolebinding", metricsScrapeBinding,
 			"--ignore-not-found=true"))
@@ -233,10 +314,10 @@ spec:
 			"  traffic: all\n  baselineSelector:\n    app: "+metricsProdName+"\n"))
 		apply(experiment("experiment-dyn-m-ttl", "  traffic: none\n  ttl: 1m\n"))
 
-		By("scraping until every experiment has an info series with its traffic mode")
+		By("scraping until one pod, the leader, exports every experiment with its traffic mode")
 		Eventually(func(g Gomega) {
-			info := samplesIn(parseMetric(scrape(), "expo_experiment_info"),
-				map[string]string{"namespace": metricsTestNamespace})
+			info, pods := exporting(fleetSamples(scrape(), "expo_experiment_info", nil))
+			g.Expect(pods).To(Equal(1), "exactly one replica exports the fleet")
 			traffic := map[string]string{}
 			for _, s := range info {
 				g.Expect(s.value).To(Equal(1.0), "info series are valued 1")
@@ -251,16 +332,15 @@ spec:
 		}, 120*time.Second, 3*time.Second).Should(Succeed())
 
 		By("checking that only the split experiment has a traffic share")
-		percent := samplesIn(parseMetric(scrape(), "expo_experiment_traffic_percent"),
-			map[string]string{"namespace": metricsTestNamespace})
+		percent, _ := exporting(fleetSamples(scrape(), "expo_experiment_traffic_percent", nil))
 		Expect(percent).To(HaveLen(1), "%v", percent)
 		Expect(percent[0].labels["experiment"]).To(Equal("experiment-dyn-m-split"))
 		Expect(percent[0].value).To(Equal(float64(metricsSplitPercent)))
 
 		By("checking that the pod gauges report the desired replica count")
 		Eventually(func(g Gomega) {
-			desired := samplesIn(parseMetric(scrape(), "expo_experiment_pods_desired"),
-				map[string]string{"namespace": metricsTestNamespace, "experiment": "experiment-dyn-m-none"})
+			desired, _ := exporting(fleetSamples(scrape(), "expo_experiment_pods_desired",
+				map[string]string{"experiment": "experiment-dyn-m-none"}))
 			g.Expect(desired).To(HaveLen(1))
 			g.Expect(desired[0].value).To(Equal(1.0))
 		}, 120*time.Second, 3*time.Second).Should(Succeed())
@@ -283,11 +363,11 @@ spec:
 			"-n", metricsTestNamespace, "--wait=true", "--timeout=120s"))
 		Expect(err).NotTo(HaveOccurred())
 		Eventually(func(g Gomega) {
-			body := scrape()
+			scrapes := scrape()
 			for _, name := range []string{"expo_experiment_info", "expo_experiment_condition",
 				"expo_experiment_traffic_percent", "expo_experiment_pods_ready", "expo_experiment_pods_desired"} {
-				g.Expect(samplesIn(parseMetric(body, name),
-					map[string]string{"namespace": metricsTestNamespace})).To(BeEmpty(), name)
+				left, _ := exporting(fleetSamples(scrapes, name, nil))
+				g.Expect(left).To(BeEmpty(), name)
 			}
 		}, 60*time.Second, 3*time.Second).Should(Succeed())
 	})

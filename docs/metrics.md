@@ -15,6 +15,11 @@ already export. They are listed at the end.
 These gauges are read from the manager cache on each scrape. A scrape makes no
 API-server request. A deleted Experiment leaves no series behind.
 
+Only the elected manager replica exports them. Standby replicas export none, so
+each Experiment has one series however many replicas run, and a query that
+counts Experiments needs no deduplication. After a failover the new leader
+takes over the series.
+
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `expo_experiment_info` | gauge | `experiment`, `namespace`, `branch`, `workload`, `traffic`, `phase`, `group` | One series per Experiment, always `1`. Count and group Experiments with it. `group` is the `experimentGroup` of the Experiment, empty when it has none. Join on it to map each experiment to its group. |
@@ -30,6 +35,11 @@ is written.
 ### Lifecycle and webhooks
 
 These counters rise only at the action they count, not on each reconcile.
+
+Each replica keeps its own counts. Auto-disables happen on the leader, while
+webhook and admission requests reach whichever replica the Service picks. Sum
+the counters across pods, as the example queries below do, rather than
+reading one pod.
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|

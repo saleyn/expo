@@ -42,6 +42,11 @@ const listTimeout = 10 * time.Second
 type ExperimentCollector struct {
 	// Reader is the manager's cache reader.
 	Reader client.Reader
+	// Elected, when set, is closed once this replica leads. Until then the
+	// collector emits nothing. Every replica has a cache, so without this
+	// each one would export the whole fleet and a query that counts
+	// Experiments would count each one once per replica. Nil collects always.
+	Elected <-chan struct{}
 }
 
 var (
@@ -83,6 +88,13 @@ func (c *ExperimentCollector) Describe(ch chan<- *prometheus.Desc) {
 // Collect lists the Experiments and emits their series. When the list fails,
 // it emits nothing for this scrape and logs the error.
 func (c *ExperimentCollector) Collect(ch chan<- prometheus.Metric) {
+	if c.Elected != nil {
+		select {
+		case <-c.Elected:
+		default:
+			return // A standby replica; the leader exports the fleet.
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
 	defer cancel()
 

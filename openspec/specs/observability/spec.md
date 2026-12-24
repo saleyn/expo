@@ -27,7 +27,14 @@ State metrics SHALL be produced by listing Experiments from the manager cache at
 scrape time, not by querying the API server, so scraping adds no API-server
 load. Metric labels SHALL use only bounded values (identifiers and closed
 enumerations); error messages, commit SHAs, and other unbounded values SHALL NOT
-be used as label values.
+be used as label values. When the manager runs more than one replica, only the
+elected replica SHALL export the state metrics, so each Experiment has one
+series.
+
+#### Scenario: Only the leader exports fleet state
+- **WHEN** the manager runs two replicas and both are scraped
+- **THEN** the elected replica exports the expo_experiment_* gauges and the
+  standby exports none
 
 #### Scenario: Scraping does not read from the API server
 - **WHEN** the metrics endpoint is scraped repeatedly

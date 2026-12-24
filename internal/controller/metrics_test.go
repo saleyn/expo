@@ -176,3 +176,20 @@ expo_experiment_info{branch="feature/experiment-dyn-checkout",experiment="experi
 		t.Fatal(err)
 	}
 }
+
+// TestExperimentCollectorStandbyEmitsNothing checks that a replica that does not
+// lead exports no fleet series, and exports them once it is elected, so the
+// fleet is counted once however many replicas run.
+func TestExperimentCollectorStandbyEmitsNothing(t *testing.T) {
+	exp := newCollectorExperiment("experiment-dyn-standby", experimentalv1.TrafficModeNone)
+	elected := make(chan struct{})
+	c := &ExperimentCollector{Reader: newFakeCache(t, exp), Elected: elected}
+
+	if n := testutil.CollectAndCount(c); n != 0 {
+		t.Fatalf("standby replica emitted %d series, want 0", n)
+	}
+	close(elected)
+	if n := testutil.CollectAndCount(c, "expo_experiment_info"); n != 1 {
+		t.Fatalf("elected replica emitted %d info series, want 1", n)
+	}
+}

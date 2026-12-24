@@ -300,8 +300,9 @@ func main() {
 
 	// The fleet-state collector reads Experiments from the manager cache on each
 	// scrape. Registering it here, after the controller, keeps its series off
-	// the API server.
-	metrics.Registry.MustRegister(&controller.ExperimentCollector{Reader: mgr.GetCache()})
+	// the API server. Only the elected replica exports them, so each
+	// Experiment has one series however many replicas run.
+	metrics.Registry.MustRegister(&controller.ExperimentCollector{Reader: mgr.GetCache(), Elected: mgr.Elected()})
 	buildInfo.WithLabelValues(version).Set(1)
 	setupLog.Info("Starting manager", "version", version)
 	if gitWebhookAddr != "" {

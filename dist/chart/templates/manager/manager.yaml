@@ -95,6 +95,9 @@ spec:
         {{- fail (printf "manager.trafficBackend must be nginx, gateway or auto, got %q" $backend) }}
         {{- end }}
         - --traffic-backend={{ $backend }}
+        {{- if .Values.manager.groupEdgeIsolation }}
+        - --group-edge-isolation
+        {{- end }}
         {{- range .Values.manager.args }}
         - {{ tpl . $ }}
         {{- end }}

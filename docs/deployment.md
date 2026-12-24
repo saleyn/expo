@@ -49,13 +49,18 @@ kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager
 ### 3. Configure Cluster Name (Optional)
 
 ```bash
-kubectl set data configmap/cluster-info -n expo-system cluster-name=us-west-1
+kubectl create configmap cluster-info -n expo-system \
+  --from-literal=cluster-name=us-west-1
 ```
 
-This name is used for:
-- Cluster targeting in experiments
-- Logging and debugging
-- Webhook event filtering
+The controller takes its name from the `CLUSTER_NAME` environment variable,
+else from the `cluster-name` key of `expo-system/cluster-info`, else uses
+`default-cluster`. The chart fills `CLUSTER_NAME` from that ConfigMap when the
+pod starts, so after changing the name restart the manager:
+`kubectl rollout restart deployment/expo-controller-manager -n expo-system`.
+
+An experiment with `targetClusters` runs only on a controller whose name is in
+that list; the others skip it.
 
 ### 4. Choose the Traffic Backend (Optional)
 
@@ -78,6 +83,10 @@ helm upgrade --install expo dist/chart --namespace expo-system \
 ```
 
 The chart refuses any value other than `nginx`, `gateway` or `auto`.
+
+To share one membership tag across services (`experimentGroup`), also set
+`manager.groupEdgeIsolation=true`. It declares that the edge routes strip
+inbound tags. See [tag propagation](tag-propagation.md).
 
 `auto` picks `gateway` when the cluster serves `HTTPRoute`, and `nginx`
 otherwise. The manager logs the backend it resolved at startup:
@@ -209,26 +218,16 @@ Replace `webhook.example.com` with your domain.
 
 ### 3. Configure Admission Webhook Validation
 
-The admission webhook validates experiment specifications at the Kubernetes API level, including cluster targeting. To enable cluster name validation:
+The admission webhook validates experiment specifications at the Kubernetes API level, including cluster targeting. To restrict `targetClusters` to known names, pass the manager flag `--valid-cluster-names`:
 
 ```bash
-# Create ConfigMap with valid cluster names
-kubectl apply -f - <<EOF
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: webhook-config
-  namespace: expo-system
-data:
-  valid-clusters: |
-    - us-west-1
-    - us-east-1
-    - eu-central-1
-    - ap-southeast-1
-EOF
+helm upgrade --install expo dist/chart --namespace expo-system \
+  --set-json 'manager.args=["--leader-elect","--git-webhook-addr=:8444","--valid-cluster-names=us-west-1,us-east-1,eu-central-1,ap-southeast-1"]'
 ```
 
-The admission webhook will then validate that any `targetClusters` specified in experiments match one of the configured cluster names.
+`manager.args` replaces the chart's default list, so keep its two defaults, as
+above. The webhook then rejects an experiment whose `targetClusters` names a
+cluster outside the list.
 
 **Example validation error:**
 ```
@@ -238,7 +237,7 @@ kubectl apply -f invalid-cluster.yaml
 # Invalid cluster name 'nonexistent'. Valid clusters: us-west-1, us-east-1, eu-central-1, ap-southeast-1
 ```
 
-**To allow experiments on any cluster**, omit the cluster validation configuration or leave the list empty.
+**To allow experiments on any cluster**, leave out `--valid-cluster-names`.
 
 ### 4. Enable Admission Validation
 
@@ -299,20 +298,18 @@ View controller logs:
 # Real-time logs
 kubectl logs -n expo-system -f \
   -l app.kubernetes.io/name=expo-controller-manager
-
-# Debug logging
-kubectl set env deployment/expo-controller-manager \
-  -n expo-system \
-  LOG_LEVEL=debug
 ```
 
-Enable structured logging (JSON):
+The manager logs through zap. Set the level and format with its flags, added
+to `manager.args` beside the chart's defaults:
 
 ```bash
-kubectl set env deployment/expo-controller-manager \
-  -n expo-system \
-  LOG_FORMAT=json
+helm upgrade --install expo dist/chart --namespace expo-system \
+  --set-json 'manager.args=["--leader-elect","--git-webhook-addr=:8444","--zap-log-level=debug","--zap-encoder=json"]'
 ```
+
+`--zap-log-level` takes `debug`, `info`, `error` or a number for more detail;
+`--zap-encoder` takes `json` or `console`.
 
 ## Multi-Cluster Deployment
 
@@ -322,30 +319,37 @@ To deploy across multiple clusters:
 
 ```bash
 # Cluster 1: us-west-1
-kubectl apply -f config/manager/manager.yaml
-kubectl set data configmap/cluster-info -n expo-system cluster-name=us-west-1
+kubectl config use-context us-west-1
+helm upgrade --install expo dist/chart --namespace expo-system --create-namespace
+kubectl create configmap cluster-info -n expo-system \
+  --from-literal=cluster-name=us-west-1
 
 # Cluster 2: eu-central-1
-kubectl apply -f config/manager/manager.yaml
-kubectl set data configmap/cluster-info -n expo-system cluster-name=eu-central-1
+kubectl config use-context eu-central-1
+helm upgrade --install expo dist/chart --namespace expo-system --create-namespace
+kubectl create configmap cluster-info -n expo-system \
+  --from-literal=cluster-name=eu-central-1
 ```
 
-2. **Deploy experiments with cluster targeting**:
+2. **Apply the same experiment file to every cluster**:
 
 ```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-checkout-v2
-spec:
-  branch: feature/checkout-v2
-  workloadType: Deployment
-  targetClusters:
+# checkout-v2.yaml
+branch: feature/checkout-v2
+targetClusters:
   - us-west-1
   - eu-central-1
 ```
 
-Experiments are only created on targeted clusters.
+```bash
+for ctx in us-west-1 eu-central-1 ap-southeast-1; do
+  kubectl config use-context "$ctx"
+  expo apply -f checkout-v2.yaml
+done
+```
+
+The Experiment exists on every cluster, but only the controllers in the
+listed clusters create its workload. The others skip it.
 
 ## Security Hardening
 

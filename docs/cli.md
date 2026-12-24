@@ -203,8 +203,12 @@ nearest `config/globals.yaml`, as it does for `expo apply`.
 `--traffic-backend nginx|gateway` names the target cluster's
 [traffic backend](api.md#traffic-backends). A split field that backend cannot
 honor is then an error, as admission would reject it. Without the flag, such a
-field is a warning. No current field is backend-specific, so the flag changes
-nothing yet; it guards fields added later for one backend only.
+field is a warning. Today that field is `experimentGroup`, which only the
+gateway backend honors: `--traffic-backend nginx` rejects it, and lint without
+the flag warns about it. Lint does not know whether the manager runs with
+`--group-edge-isolation`, so admission can still reject a file that lint passes.
+A synced entry that sets `experimentGroup` gets a warning too, because no
+controller routes on the group in synced mode.
 
 ### List Experiments
 

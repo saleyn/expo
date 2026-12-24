@@ -1,4 +1,5 @@
-# Canary: 5% of traffic through the canary Ingress.
+# Canary: 5% of traffic through the traffic backend (a canary Ingress, or
+# weights on the production HTTPRoute).
 # Apply with: expo apply -f canary.yaml
 branch: feature/checkout-v2
 traffic: split

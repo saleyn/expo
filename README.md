@@ -2,10 +2,10 @@
 Controller](docs/assets/expo-banner.jpg)
 
 [![lint](https://img.shields.io/github/actions/workflow/status/saleyn/expo/lint.yaml?branch=main&label=lint)](https://github.com/saleyn/expo/actions/workflows/lint.yaml)
-[![unit tests](https://img.shields.io/github/actions/workflow/status/saleyn/expo/tests-unit.yaml?branch=main&label=unit%20tests)](https://github.com/saleyn/expo/actions/workflows/tests-unit.yaml)
-[![integration tests](https://img.shields.io/github/actions/workflow/status/saleyn/expo/tests-integration.yaml?branch=main&label=integration%20tests)](https://github.com/saleyn/expo/actions/workflows/tests-integration.yaml)
+[![tests](https://img.shields.io/github/actions/workflow/status/saleyn/expo/tests-unit.yaml?branch=main&label=tests)](https://github.com/saleyn/expo/actions/workflows/tests-unit.yaml)
+[![integration](https://img.shields.io/github/actions/workflow/status/saleyn/expo/tests-integration.yaml?branch=main&label=integration)](https://github.com/saleyn/expo/actions/workflows/tests-integration.yaml)
+[![coverage](https://img.shields.io/codecov/c/github/saleyn/expo/main?label=coverage&logo=codecov)](https://codecov.io/gh/saleyn/expo)
 [![release](https://img.shields.io/github/v/release/saleyn/expo)](https://github.com/saleyn/expo/releases)
-[![coverage](https://codecov.io/gh/saleyn/expo/branch/main/graph/badge.svg)](https://codecov.io/gh/saleyn/expo)
 
 **Expo** is a Kubernetes controller that enables teams to safely test risky
 feature branches in production by running experimental code alongside production
@@ -37,7 +37,9 @@ In **dynamic** mode (`mode: dynamic`), the experiment is an `Experiment`
 resource that Expo reconciles and manages end to end. Both modes can be used
 side by side from one Helm values file, with chart templates that branch on
 `mode` as shown in the [Dual-Mode Guide](docs/helm-templating-dual-mode.md).
-Expo does not ship a Helm chart; the templates are part of your own chart.
+The repository ships two charts: `dist/chart` installs the controller, and
+`charts/expo-experiments` renders experiment files in either mode. You can also
+copy its templates into your own chart.
 
 ## Features
 
@@ -45,11 +47,17 @@ Expo does not ship a Helm chart; the templates are part of your own chart.
   controller reconciliation
 - **Flexible Workloads** - Support for Deployments and StatefulSets
 - **Traffic Control** - Three modes: none (isolated), split (manual canary), all
-  (production pool)
+  (production pool). Split runs on ingress-nginx canary Ingresses or on Gateway
+  API HTTPRoutes, picked by the manager's `--traffic-backend`, and the same
+  experiment file works on both
+- **Multi-Service Experiments** - Experiments that share an `experimentGroup`
+  decide membership once at the edge and carry it through the services a
+  request calls (gateway backend, opt-in)
 - **Configuration** - Per-experiment ConfigMaps with production merging
 - **Auto-Cleanup** - TTL-based expiration and git webhook integration
-- **Observability** - Real-time status, pod readiness, and the share of
-  traffic each experiment serves
+- **Observability** - Real-time status, pod readiness, the share of traffic
+  each experiment serves, and Prometheus metrics (`expo_*`) for the fleet,
+  lifecycle events, Git webhooks and admission reviews
 
 ![Expo - Diagram](docs/assets/expo-diagram.jpg)
 
@@ -124,26 +132,45 @@ To build from source instead, see the [CLI Reference](docs/cli.md).
 
 ### Create Your First Experiment
 
+Write the experiment in Expo's file format. It names the branch and how much
+traffic the experiment gets; Expo fills in the rest. This one runs
+`feature/checkout-v2` in isolation, with no user traffic, for seven days:
+
 ```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-checkout-v2
-  namespace: production
-spec:
-  branch: feature/checkout-v2
-  workloadType: Deployment
-  replicas: 2
-  traffic: none
-  ttl: "7d"
+# checkout-v2.yaml
+branch: feature/checkout-v2
+namespace: production
+replicas: 2
+traffic: none
+ttl: 7d
 ```
 
-Apply it:
+Apply it with the CLI:
+
 ```bash
-kubectl apply -f experiment.yaml
-kubectl get experiments
-kubectl describe experiment experiment-dyn-checkout-v2
+expo apply -f checkout-v2.yaml
+expo list -n production
+kubectl describe experiment experiment-dyn-checkout-v2 -n production
 ```
+
+The name comes from the branch: `feature/checkout-v2` becomes the `Experiment`
+`experiment-dyn-checkout-v2`. To send it real traffic later, change `traffic`
+and apply the file again:
+
+```yaml
+branch: feature/checkout-v2
+namespace: production
+replicas: 2
+traffic: split
+trafficPercent: 5
+host: api.example.com
+ttl: 7d
+```
+
+The [Experiment File Reference](docs/experiment-file.md) lists every key, and
+[`examples/apply/`](examples/apply/) has one file per traffic mode.
+`kubectl apply` also takes the full `Experiment` resource, which the
+[API Reference](docs/api.md) describes.
 
 ## Development
 
@@ -215,6 +242,48 @@ kubectl patch experiment experiment-dyn-checkout-v2 --type merge \
   -p '{"spec":{"enabled":false}}'
 ```
 
+### Pick a Traffic Backend
+
+Split mode runs on ingress-nginx (the default) or on Gateway API. Set the backend
+once, for the manager; experiment files do not change:
+
+```bash
+helm upgrade --install expo dist/chart --namespace expo-system \
+  --set manager.trafficBackend=gateway   # nginx (default), gateway or auto
+```
+
+See [Traffic backends](docs/api.md#traffic-backends) for what each backend
+changes in the cluster.
+
+### Share One Experiment Across Services
+
+On the gateway backend, experiments with the same `experimentGroup` share one
+membership decision: a request selected at the edge reaches the variant of
+every service in the group that it calls. It is opt-in, and it needs the
+manager flag and an edge and an internal route per host:
+
+```bash
+helm upgrade --install expo dist/chart --namespace expo-system \
+  -f examples/tag-propagation/values.yaml
+kubectl apply -f examples/tag-propagation/edge-routes.yaml \
+  -f examples/tag-propagation/internal-routes.yaml
+expo apply -f examples/tag-propagation/experiments.yaml
+```
+
+The [Tag Propagation guide](docs/tag-propagation.md) walks through it.
+
+### Watch the Metrics
+
+The manager's metrics endpoint serves `expo_*` series next to the
+controller-runtime ones. For example, the share of traffic each split
+experiment is set to serve:
+
+```promql
+expo_experiment_traffic_percent
+```
+
+[Metrics](docs/metrics.md) lists every series, with example queries and alerts.
+
 ### Lint Experiment Manifests
 
 Validate manifests locally before they reach the cluster. `expo lint` applies the
@@ -267,46 +336,44 @@ experiments:
 Validate synced-mode experiments:
 ```bash
 expo lint examples/experiments/dual-mode-example.yaml
-# Warns (exit 0) if a synced experiment sets ttl, or a trafficPercent other than the default 1
+# Warns (exit 0) if a synced experiment sets ttl or experimentGroup, or a
+# trafficPercent other than the default 1
 ```
 
 Mode is checked only in the Helm-values form (`globals.mode` and
 `experiments[].mode`). Shared defaults for every experiment can live in
 `config/globals.yaml`; see the [Experiment File Reference](docs/experiment-file.md).
 
-**Dynamic Mode** (Expo owns the lifecycle):
+**Dynamic Mode** (Expo owns the lifecycle) uses the same file format, with
+`mode: dynamic`:
 ```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-checkout-v2
-spec:
-  branch: feature/checkout
-  workloadType: Deployment
-  replicas: 2
-  traffic: split
-  trafficPercent: 10
-  host: api.example.com
-  ttl: "7d"  # Auto-cleanup supported in dynamic mode
+globals:
+  registry: ghcr.io/my-org/my-app
+
+experiments:
+  - name: checkout-v2
+    branch: feature/checkout
+    mode: dynamic
+    replicas: 2
+    traffic: split
+    trafficPercent: 10
+    host: api.example.com
+    ttl: 7d          # Auto-disables after 7 days; dynamic mode only
 ```
 
-`Experiment` CRs have no `mode` field, so lint does not check mode on them. The
-example below is a dynamic-mode experiment in CR form:
-
+Apply it with the CLI, or let the chart render it. Either way the entry becomes
+the `Experiment` `experiment-dyn-checkout-v2`, whose traffic and TTL stay live:
 ```bash
-expo lint - <<EOF
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-checkout-v2
-spec:
-  branch: feature/checkout
-  traffic: split
-  trafficPercent: 10
-  host: api.example.com
-  ttl: "7d"
-EOF
+expo lint experiments/checkout-v2.yaml
+expo apply -f experiments/checkout-v2.yaml --dry-run   # print the Experiment
+expo apply -f experiments/checkout-v2.yaml
+expo set-traffic checkout-v2 --mode split --percent 25
 ```
+
+One file can hold synced and dynamic entries side by side, as
+[`examples/experiments/dual-mode-example.yaml`](examples/experiments/dual-mode-example.yaml)
+does. The chart renders both. `expo apply` takes dynamic entries only: it
+rejects a file with a synced entry, which belongs to the chart.
 
 For comprehensive mode comparison and when to use each, see [Dual-Mode
 Guide](docs/helm-templating-dual-mode.md) and [Best
@@ -321,20 +388,29 @@ Practices](docs/best-practices.md#dual-mode-experiments-synced-vs-dynamic).
 - **[CLI Reference](docs/cli.md)** - Command-line tool usage and examples
 
 **Reference & Learning:**
-- **[API Reference](docs/api.md)** - Complete CRD specification
+- **[Architecture](docs/architecture.md)** - Components, the reconcile loop and
+  traffic routing
+- **[API Reference](docs/api.md)** - Complete CRD specification, including the
+  traffic backends
+- **[Experiment File Reference](docs/experiment-file.md)** - Every key of the
+  files that `expo apply`, `expo lint` and the chart read
+- **[Metrics](docs/metrics.md)** - Every `expo_*` series, with example queries
+- **[Tag Propagation](docs/tag-propagation.md)** - Experiments that span
+  several services
 - **[Best Practices](docs/best-practices.md)** - Team workflows and safety
   patterns
 - **[Webhook Setup](docs/webhook-setup.md)** - GitHub/GitLab integration
 - **[Troubleshooting](docs/troubleshooting.md)** - Common issues and solutions
-- **[Configuration Overrides](docs/config-overrides.md)** - Merging
-  configuration across experiments and environments
+- **[Experiment Configuration](docs/config-overrides.md)** - How `config`
+  reaches the pods, shared defaults, and starting from production settings
+- **[Dual-Mode Guide](docs/helm-templating-dual-mode.md)** and
+  **[Helm Values Schema](docs/helm-values-schema.md)** - Synced and dynamic
+  experiments from one values file
 
 **Examples & Design:**
+- **[Examples](docs/examples.md)** - Every example file, rendered
 - **[Example Experiments](examples/experiments/README.md)** - YAML patterns
 - **[Testing Guide](test/README.md)** - Run tests with k3d and podman
-- **[Design
-  Document](openspec/changes/archive/2026-12-21-add-experiment-controller-core/design.md)** -
-  Architecture
 - **[Specifications](openspec/specs/)** - Requirements
 
 ## Contributing

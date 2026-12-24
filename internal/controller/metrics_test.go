@@ -78,9 +78,9 @@ func TestExperimentCollectorFleetSeries(t *testing.T) {
 	const info = `
 # HELP expo_experiment_info Experiment inventory. Always 1; the labels hold the Experiment's facts.
 # TYPE expo_experiment_info gauge
-expo_experiment_info{branch="feature/experiment-dyn-split",experiment="experiment-dyn-split",namespace="default",phase="Running",traffic="split",workload="Deployment"} 1
-expo_experiment_info{branch="feature/experiment-dyn-none",experiment="experiment-dyn-none",namespace="default",phase="Failed",traffic="none",workload="Deployment"} 1
-expo_experiment_info{branch="feature/experiment-dyn-all",experiment="experiment-dyn-all",namespace="default",phase="Running",traffic="all",workload="Deployment"} 1
+expo_experiment_info{branch="feature/experiment-dyn-split",experiment="experiment-dyn-split",group="",namespace="default",phase="Running",traffic="split",workload="Deployment"} 1
+expo_experiment_info{branch="feature/experiment-dyn-none",experiment="experiment-dyn-none",group="",namespace="default",phase="Failed",traffic="none",workload="Deployment"} 1
+expo_experiment_info{branch="feature/experiment-dyn-all",experiment="experiment-dyn-all",group="",namespace="default",phase="Running",traffic="all",workload="Deployment"} 1
 `
 	if err := testutil.CollectAndCompare(c, strings.NewReader(info), "expo_experiment_info"); err != nil {
 		t.Fatal(err)
@@ -156,5 +156,40 @@ func TestExperimentCollectorDeletedLeavesNoSeries(t *testing.T) {
 	}
 	if got := testutil.CollectAndCount(c, "expo_experiment_info"); got != 1 {
 		t.Fatalf("after delete: expo_experiment_info series = %d, want 1", got)
+	}
+}
+
+// TestExperimentCollectorGroupSeries checks that a grouped experiment carries
+// its group on the info series, the mapping from group to experiment.
+func TestExperimentCollectorGroupSeries(t *testing.T) {
+	grouped := newCollectorExperiment("experiment-dyn-checkout", experimentalv1.TrafficModeSplit)
+	grouped.Spec.ExperimentGroup = new("checkout-v2")
+	grouped.Status = experimentalv1.ExperimentStatus{Phase: experimentalv1.PhaseRunning}
+
+	c := &ExperimentCollector{Reader: newFakeCache(t, grouped)}
+	const info = `
+# HELP expo_experiment_info Experiment inventory. Always 1; the labels hold the Experiment's facts.
+# TYPE expo_experiment_info gauge
+expo_experiment_info{branch="feature/experiment-dyn-checkout",experiment="experiment-dyn-checkout",group="checkout-v2",namespace="default",phase="Running",traffic="split",workload="Deployment"} 1
+`
+	if err := testutil.CollectAndCompare(c, strings.NewReader(info), "expo_experiment_info"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestExperimentCollectorStandbyEmitsNothing checks that a replica that does not
+// lead exports no fleet series, and exports them once it is elected, so the
+// fleet is counted once however many replicas run.
+func TestExperimentCollectorStandbyEmitsNothing(t *testing.T) {
+	exp := newCollectorExperiment("experiment-dyn-standby", experimentalv1.TrafficModeNone)
+	elected := make(chan struct{})
+	c := &ExperimentCollector{Reader: newFakeCache(t, exp), Elected: elected}
+
+	if n := testutil.CollectAndCount(c); n != 0 {
+		t.Fatalf("standby replica emitted %d series, want 0", n)
+	}
+	close(elected)
+	if n := testutil.CollectAndCount(c, "expo_experiment_info"); n != 1 {
+		t.Fatalf("elected replica emitted %d info series, want 1", n)
 	}
 }

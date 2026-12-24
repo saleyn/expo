@@ -1,6 +1,15 @@
 # Experiment Examples
 
-This directory contains practical examples of Experiment resources for different use cases.
+This directory holds full `Experiment` manifests, with `apiVersion`, `kind` and
+the `experiment-dyn-` name, for different use cases. They show the stored
+object and work with plain `kubectl apply`. The `invalid-*` files show what
+validation rejects.
+
+You normally write the short experiment file instead, and `expo apply` or the
+`expo-experiments` chart adds the rest. [`../apply/`](../apply/) has the same
+scenarios in that format: `isolated.yaml`, `canary.yaml`, `pinned-canary.yaml`,
+`shared-pool.yaml` and `multi-cluster.yaml`. The two dual-mode files here are
+experiment files too, in the list form that the chart reads.
 
 ## Examples
 
@@ -29,7 +38,8 @@ Best for:
 - Quick rollback capability
 
 Features:
-- `traffic: split` mode with NGINX canary
+- `traffic: split` mode, through a canary Ingress (nginx backend) or the
+  production HTTPRoute (gateway backend); the file is the same for both
 - Adjustable `trafficPercent` (0-100)
 - Live traffic percentage adjustment
 - One canary per hostname (conflict detection)
@@ -46,8 +56,9 @@ Features:
 - A header rule (`X-Experiment: checkout-v2`) and a cookie rule
   (`exp-checkout=always`) send matching requests to the experiment regardless of
   `trafficPercent`
-- Rules apply only at the edge Ingress for `spec.host`; the client, gateway or
-  application must set the header or cookie
+- Rules apply only at the edge route for `spec.host`, the canary Ingress or the
+  production HTTPRoute; the client, gateway or application must set the header
+  or cookie
 
 ### [shared-pool-experiment.yaml](shared-pool-experiment.yaml)
 **New code integrated with production pool**
@@ -170,10 +181,12 @@ config:
   TIMEOUT_MS: "5000"
 ```
 
-Environment variables from ConfigMap are:
-- Automatically mounted
-- Updated on ConfigMap changes
-- Visible via `env` or volume mount
+In dynamic mode the controller writes these keys to the ConfigMap
+`experiment-dyn-<name>-config` and mounts it at `/etc/config`, one file per
+key, so the pod reads `/etc/config/LOG_LEVEL`. They are not environment
+variables. The synced chart sets the same keys as environment variables
+instead. Values are strings, so quote numbers and booleans. See
+[Experiment Configuration](../../docs/config-overrides.md).
 
 ### Naming Conventions
 - Use descriptive experiment names: `checkout-v2`, `payment-retry-v3`
@@ -248,8 +261,19 @@ kubectl delete experiment <name>
   the controller has a cluster list; [invalid-baseline.yaml](invalid-baseline.yaml)
   fails in the controller at reconcile time.
 
+## Experiments Across Services
+
+[`../tag-propagation/`](../tag-propagation/) holds a two-service group: the
+experiments that share `experimentGroup: checkout-v2`, the edge and internal
+HTTPRoutes for each host, and the Helm values that turn the feature on.
+[`../apply/grouped.yaml`](../apply/grouped.yaml) is the same experiment as a
+short `expo apply` file. The
+[Tag Propagation guide](../../docs/tag-propagation.md) explains them.
+
 ## See Also
 
 - [API Reference](../../docs/api.md) - Complete CRD specification
+- [Tag Propagation](../../docs/tag-propagation.md) - Experiments across services
+- [Metrics](../../docs/metrics.md) - Prometheus series for experiments
 - [Troubleshooting Guide](../../docs/troubleshooting.md) - Common issues
 - [Best Practices](../../docs/best-practices.md) - Design patterns

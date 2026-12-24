@@ -69,6 +69,19 @@ spec:
                 default: true
                 description: Enabled controls whether the experiment is active
                 type: boolean
+              experimentGroup:
+                description: |-
+                  ExperimentGroup names the group whose experiments share one membership
+                  tag under the gateway backend. Experiments in the same group route on the
+                  same tag, so a request selected into the group at the edge reaches the
+                  experiment variant of every service in it. It needs the manager flag
+                  --group-edge-isolation, and HTTPRoutes for spec.host annotated
+                  expo.aleynikov.org/tag-role: edge and internal. Unset keeps edge-only
+                  weighting.
+                maxLength: 63
+                minLength: 1
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
               gitProvider:
                 description: GitProvider is the git provider type (github, gitlab,
                   gitea)
@@ -88,7 +101,8 @@ spec:
                 description: |-
                   Match routes requests to the experiment in split mode before the
                   trafficPercent weight applies. Requests that match neither rule still
-                  follow trafficPercent. The rules are checked only at the edge Ingress.
+                  follow trafficPercent. The rules are checked only at the edge route, the
+                  canary Ingress or the production HTTPRoute for spec.host.
                 properties:
                   cookie:
                     description: |-

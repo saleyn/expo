@@ -1,0 +1,22 @@
+---
+# Source: expo-experiments/templates/dynamic.yaml
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: experiment-dyn-oauth2-integration
+  namespace: default
+spec:
+  branch: feature/oauth2-integration
+  config:
+    AUTH_PROVIDER: oauth2
+    LOG_LEVEL: debug
+  enabled: true
+  host: api.us-west.example.com
+  replicas: 2
+  targetClusters:
+  - us-west-1
+  - us-west-2
+  traffic: split
+  trafficPercent: 5
+  ttl: 21d
+  workloadType: Deployment

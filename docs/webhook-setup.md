@@ -131,14 +131,9 @@ value entered in that provider's webhook settings.
 By default, all experiments are disabled when their branch is deleted:
 
 ```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-checkout-v2
-spec:
-  branch: feature/checkout-v2
-  workloadType: Deployment
-  # Automatically disabled when branch is deleted (default)
+# checkout-v2.yaml
+branch: feature/checkout-v2
+# Disabled automatically when the branch is deleted (the default)
 ```
 
 ### Auto-disable on Merge
@@ -146,14 +141,9 @@ spec:
 Optionally disable experiments when their PR is merged:
 
 ```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-payment-retry
-spec:
-  branch: feature/payment-retry
-  workloadType: Deployment
-  disableOnMerge: true  # Auto-disable when PR is merged
+# payment-retry.yaml
+branch: feature/payment-retry
+disableOnMerge: true   # Disabled when the branch's PR is merged
 ```
 
 ### Webhook Secrets

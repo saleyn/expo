@@ -338,8 +338,9 @@ func TestReadExperimentFileErrors(t *testing.T) {
 	}
 }
 
-// TestApplyExampleFiles keeps the short experiment files in examples/apply valid,
-// so the documentation cannot drift from the format.
+// TestApplyExampleFiles keeps the short experiment files in examples/apply and
+// examples/tag-propagation valid, so the documentation cannot drift from the
+// format.
 func TestApplyExampleFiles(t *testing.T) {
 	paths, err := filepath.Glob(filepath.Join("..", "..", "..", "examples", "apply", "*.yaml"))
 	if err != nil {
@@ -348,6 +349,7 @@ func TestApplyExampleFiles(t *testing.T) {
 	if len(paths) == 0 {
 		t.Fatal("no example files found in examples/apply")
 	}
+	paths = append(paths, filepath.Join("..", "..", "..", "examples", "tag-propagation", "experiments.yaml"))
 	for _, path := range paths {
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			var out bytes.Buffer

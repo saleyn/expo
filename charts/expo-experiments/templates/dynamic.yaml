@@ -34,6 +34,7 @@ experiment-dyn-<name>.
 {{- with $e.targetClusters -}}{{- $_ := set $spec "targetClusters" . -}}{{- end -}}
 {{- with $e.baselineSelector -}}{{- $_ := set $spec "baselineSelector" . -}}{{- end -}}
 {{- with $e.match -}}{{- $_ := set $spec "match" . -}}{{- end -}}
+{{- with $e.experimentGroup -}}{{- $_ := set $spec "experimentGroup" . -}}{{- end -}}
 {{- with $e.image -}}{{- $_ := set $spec "image" . -}}{{- end -}}
 {{- if hasKey $e "disableOnMerge" -}}{{- $_ := set $spec "disableOnMerge" $e.disableOnMerge -}}{{- end -}}
 {{- with $e.gitProvider -}}{{- $_ := set $spec "gitProvider" . -}}{{- end -}}

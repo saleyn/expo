@@ -10,14 +10,14 @@ on:
       - 'Makefile'
       - '.github/actions/**'
       - '.github/ci-versions.env'
-      - '.github/workflows/test-chart.yml'
+      - '.github/workflows/tests-chart.yaml'
   pull_request:
     paths:
       - 'dist/chart/**'
       - 'Makefile'
       - '.github/actions/**'
       - '.github/ci-versions.env'
-      - '.github/workflows/test-chart.yml'
+      - '.github/workflows/tests-chart.yaml'
 
 permissions: {}
 

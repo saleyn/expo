@@ -277,7 +277,7 @@ $(ENVTEST): $(LOCALBIN)
 golangci-lint: $(GOLANGCI_LINT) ## Download golangci-lint locally if necessary.
 $(GOLANGCI_LINT): $(LOCALBIN)
 	$(call go-install-tool,$(GOLANGCI_LINT),github.com/golangci/golangci-lint/v2/cmd/golangci-lint,$(GOLANGCI_LINT_VERSION))
-	@if [ -f .custom-gcl.yml ]; then \
+	@if [ -f .custom-gcl.yaml ]; then \
 		if [ ! -f "$(GOLANGCI_LINT_CUSTOM_STAMP)" ] || [ "$(GOLANGCI_LINT)-$(GOLANGCI_LINT_VERSION)" -nt "$(GOLANGCI_LINT_CUSTOM_STAMP)" ]; then \
 			echo "Building custom golangci-lint with plugins..." && \
 			$(GOLANGCI_LINT) custom --destination $(LOCALBIN) --name golangci-lint-custom && \

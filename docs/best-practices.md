@@ -496,31 +496,26 @@ Use `mode: dynamic` when you need Expo to control the full experiment lifecycle 
 
 **Example:**
 ```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-checkout-v2
-  labels:
-    app.kubernetes.io/managed-by: expo
-spec:
-  branch: feature/checkout-refactor
-  workloadType: Deployment
-  replicas: 2
-  traffic: split
-  trafficPercent: 20
-  host: api.example.com
-  ttl: "7d"  # Auto-cleanup in 7 days
-  config:
-    LOG_LEVEL: debug
+# experiments/checkout-v2.yaml
+name: checkout-v2
+branch: feature/checkout-refactor
+replicas: 2
+traffic: split
+trafficPercent: 20
+host: api.example.com
+ttl: 7d            # Disables the experiment after 7 days
+config:
+  LOG_LEVEL: debug
 ```
 
 **Workflow:**
-1. Create Experiment CR via kubectl or API
-2. Expo controller watches for Experiment CRs
-3. Controller creates underlying Deployment (`experiment-dyn-*`)
-4. Controller manages traffic dial and respects TTL
-5. Patch trafficPercent to adjust traffic in real-time
-6. Controller auto-cleans up when TTL expires
+1. `expo apply -f experiments/checkout-v2.yaml` creates the Experiment
+   `experiment-dyn-checkout-v2`. The chart creates the same object for an
+   entry with `mode: dynamic`.
+2. The controller creates the Deployment, Service and routing for it.
+3. `expo set-traffic checkout-v2 --mode split --percent 50` changes the share
+   live, without a Git commit.
+4. When the TTL expires the controller disables the experiment.
 
 **Advantages:** Real-time control, no Git overhead, automatic cleanup
 
@@ -583,26 +578,28 @@ Address warnings before deploying:
 If you need real-time traffic control:
 
 ```yaml
-# Before: synced-mode in Git
+# Before: synced, rendered by the chart from Git
 - name: checkout-v2
+  branch: feature/checkout-v2
   mode: synced
   traffic: split
-  trafficPercent: 10
+  host: api.example.com
 
-# After: dynamic-mode via Experiment CR
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-checkout-v2
-spec:
+# After: dynamic, managed by the controller
+- name: checkout-v2
   branch: feature/checkout-v2
-  workloadType: Deployment
+  mode: dynamic
   traffic: split
   trafficPercent: 10
-  ttl: "7d"
+  host: api.example.com
+  ttl: 7d
 ```
 
-Then manage the Experiment CR directly instead of through Git.
+Only the dynamic entry may set `trafficPercent` and `ttl`. After the switch
+the chart renders an Experiment instead of the plain Deployment, Service and
+Ingress, and `expo set-traffic` changes the share live. On the next sync the GitOps tool
+deletes the synced `experiment-syn-checkout-v2` objects, and the controller
+creates `experiment-dyn-checkout-v2`.
 
 #### From Dynamic to Synced
 

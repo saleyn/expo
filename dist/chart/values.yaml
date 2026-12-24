@@ -35,6 +35,12 @@ manager:
   ##
   trafficBackend: nginx
 
+  ## Declare that the edge route strips inbound experiment tags, which
+  ## spec.experimentGroup needs. Each HTTPRoute that serves a grouped experiment
+  ## must carry the annotation expo.aleynikov.org/tag-role: edge and a strip on
+  ## every rule. See docs/tag-propagation.md.
+  groupEdgeIsolation: false
+
   ## Health probes.
   ## The manager serves the liveness (/healthz) and readiness (/readyz) endpoints on this port.
   ##

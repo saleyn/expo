@@ -15,9 +15,14 @@ already export. They are listed at the end.
 These gauges are read from the manager cache on each scrape. A scrape makes no
 API-server request. A deleted Experiment leaves no series behind.
 
+Only the elected manager replica exports them. Standby replicas export none, so
+each Experiment has one series however many replicas run, and a query that
+counts Experiments needs no deduplication. After a failover the new leader
+takes over the series.
+
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `expo_experiment_info` | gauge | `experiment`, `namespace`, `branch`, `workload`, `traffic`, `phase` | One series per Experiment, always `1`. Count and group Experiments with it. |
+| `expo_experiment_info` | gauge | `experiment`, `namespace`, `branch`, `workload`, `traffic`, `phase`, `group` | One series per Experiment, always `1`. Count and group Experiments with it. `group` is the `experimentGroup` of the Experiment, empty when it has none. Join on it to map each experiment to its group. |
 | `expo_experiment_condition` | gauge | `experiment`, `namespace`, `type`, `status` | One series per status condition, always `1`. `status` is `true`, `false` or `unknown`. |
 | `expo_experiment_traffic_percent` | gauge | `experiment`, `namespace` | Traffic share a `split` Experiment serves, from 0 to 100. Only `split` Experiments have this series. |
 | `expo_experiment_pods_ready` | gauge | `experiment`, `namespace` | Ready pods of the workload, from `status.podsReady`, which the controller sets. |
@@ -30,6 +35,11 @@ is written.
 ### Lifecycle and webhooks
 
 These counters rise only at the action they count, not on each reconcile.
+
+Each replica keeps its own counts. Auto-disables happen on the leader, while
+webhook and admission requests reach whichever replica the Service picks. Sum
+the counters across pods, as the example queries below do, rather than
+reading one pod.
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
@@ -79,6 +89,41 @@ deliveries.
 
 A review can fail several checks. Its `reason` is the first check that failed,
 in the order above.
+
+## Propagation coverage (emitted by the app or the mesh)
+
+An Experiment with an `experimentGroup` shares a membership tag with the other
+experiments in its group. The tag reaches a service only if the service
+propagates the carrier. Expo cannot see a service's inbound requests, so it does
+not emit this signal. The data plane or the application emits it.
+
+Emit one counter per service that has a variant, counting the requests it
+handles:
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `expo_group_requests_total` | counter | `group`, `service`, `tagged` | Requests a service handled. `tagged` is `true` when the group tag was present on the request, and `false` otherwise. |
+
+The `group` label matches the `group` label of `expo_experiment_info`. Use it to
+find which experiments a group covers. A group can hold several experiments, one
+per service, so aggregate by `group` on both sides of a join. A mesh that exports Prometheus request metrics, such as Istio,
+can label its series by the promoted `x-expo-group` header. Otherwise the
+application's Prometheus client increments the counter.
+
+Coverage of a hop is the tagged traffic it receives relative to the tagged
+traffic of the hop before it. A hop that drops the carrier stops receiving
+tagged requests, so its share falls.
+
+Share of tagged traffic reaching a downstream service, relative to its upstream:
+
+```promql
+sum by (group) (rate(expo_group_requests_total{service="checkout-api",tagged="true"}[5m]))
+  /
+sum by (group) (rate(expo_group_requests_total{service="cart-api",tagged="true"}[5m]))
+```
+
+A ratio that stays well below 1 for a group means the hop between the two
+services is not propagating the carrier.
 
 ## Example PromQL
 

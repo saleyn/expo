@@ -35,7 +35,7 @@ version.
 
 ## Template Structure
 
-Teams should fork their experiment template based on the `mode` field:
+The chart forks on the `mode` field. A team writing its own chart follows the same shape:
 
 ```yaml
 {{- range .Values.experiments }}
@@ -189,7 +189,8 @@ spec:
 - Use `experiment-syn-` prefix for pod names
 - Add `app.kubernetes.io/managed-by: gitops` label (or specific tool like `argocd`)
 - Render plain K8s resources (Deployment, Service, Ingress)
-- Do NOT render ConfigMap for environment config (or render but it's static)
+- Set `config` keys as container `env` entries; there is no ConfigMap, and a
+  change needs a Git commit
 
 ### 3. Dynamic Mode: Experiment CR
 
@@ -214,24 +215,30 @@ spec:
 - Use `experiment-dyn-` prefix for resource names
 - Create a single `Experiment` CR (Expo renders the underlying Deployment)
 - Include `ttl` field (Expo respects it)
-- Render ConfigMap data inline (Expo handles mounting)
+- Copy `config` into the spec; the controller writes it to a ConfigMap and
+  mounts it at `/etc/config`, one file per key, not as environment variables
 
 ## Testing the Template
 
-Validate both rendering paths:
+Render one experiment file at a time, with the shared globals first. Helm
+replaces a list from an earlier `-f` file with the one from a later file, so
+passing several experiment files at once renders only the last file's
+experiments.
 
 ```bash
-# Test synced mode rendering
-helm template my-app . --values config/globals.yaml --values experiments/checkout-v2.yaml | \
-  grep -A 5 "kind: Deployment" | head -20
+# Synced entries render plain objects
+helm template expo charts/expo-experiments \
+  -f config/globals.yaml -f experiments/checkout-v2.yaml | grep "^kind:"
 
-# Test dynamic mode rendering
-helm template my-app . --values config/globals.yaml --values experiments/payment-dynamic.yaml | \
-  grep -A 5 "kind: Experiment" | head -20
+# Dynamic entries render Experiment resources
+helm template expo charts/expo-experiments \
+  -f config/globals.yaml -f experiments/payment-dynamic.yaml | grep "^kind:"
 
-# Validate the full output is valid YAML
-helm template my-app . --values config/globals.yaml --values experiments/*.yaml | \
-  kubectl apply --dry-run=client -f -
+# Check every file against the API server, one render each
+for f in experiments/*.yaml; do
+  helm template expo charts/expo-experiments -f config/globals.yaml -f "$f" |
+    kubectl apply --dry-run=server -f -
+done
 ```
 
 ## Complete Example: experiments/ Directory
@@ -242,10 +249,13 @@ config/
 experiments/
 ├── checkout-v2.yaml            # Single experiment (inherits globals.mode)
 ├── payments.yaml               # Multiple experiments
-├── auth-upgrade.yaml           # Another experiment
-└── templates/
-    └── experiment.yaml         # The template shown above
+└── auth-upgrade.yaml           # Another experiment
 ```
+
+The templates come from `charts/expo-experiments`, not from this repository.
+[`examples/experiment-repo`](https://github.com/saleyn/expo/tree/main/examples/experiment-repo)
+is a full example, with an Argo CD ApplicationSet that renders each file as
+its own Application.
 
 Where `config/globals.yaml` sets the default mode per cluster/environment:
 
@@ -274,9 +284,10 @@ Entry keys override both.
    expo lint experiments/*.yaml
    ```
 
-2. **Template** and check:
+2. **Template** one file and check it:
    ```bash
-   helm template my-app . --values config/globals.yaml --values experiments/*.yaml > /tmp/rendered.yaml
+   helm template expo charts/expo-experiments \
+     -f config/globals.yaml -f experiments/checkout-v2.yaml > rendered.yaml
    ```
 
 3. **Apply** via GitOps tool or directly:
@@ -285,8 +296,11 @@ Entry keys override both.
    git push origin feature/my-experiment
    # (GitOps tool syncs automatically)
 
-   # Or direct apply
-   kubectl apply -f /tmp/rendered.yaml
+   # Or apply the render directly
+   kubectl apply -f rendered.yaml
+
+   # Dynamic entries can also skip Helm
+   expo apply -f experiments/payment-dynamic.yaml
    ```
 
 ## Troubleshooting

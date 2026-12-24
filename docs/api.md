@@ -30,8 +30,10 @@ routing and automatic cleanup.
   Helm chart uses `globals.registry` with the same `/`-to-`-` rule. See
   [Experiment File Reference](experiment-file.md#image)
 - **replicas** (integer, default: 1): Number of pod replicas
-- **config** (map): Configuration as key-value pairs, mounted to pods as
-  ConfigMap
+- **config** (map of strings): Settings as key-value pairs. The controller
+  writes them to the ConfigMap `<name>-config` and mounts it in the first
+  container at `/etc/config`, one file per key. They are not set as
+  environment variables. See [Experiment Configuration](config-overrides.md)
 
 #### Traffic Control
 - **traffic** (string, default: `none`): Traffic routing mode
@@ -41,6 +43,10 @@ routing and automatic cleanup.
     see [traffic backends](#traffic-backends))
   - `all`: Experiment pods join production Service pool (requires
     `baselineSelector`)
+- **experimentGroup** (string, kebab-case, up to 63 characters; gateway backend,
+  split mode only): Experiments with the same group share one membership tag, so
+  a request selected at the edge reaches the matching variant of every service it
+  calls. It needs `--group-edge-isolation`. See [tag propagation](tag-propagation.md).
 - **trafficPercent** (integer, range: 0-100): Percentage of traffic for split
   mode. When unset, split mode uses 1%, so an experiment that names no weight
   exposes as few users as possible. Other modes ignore it, and `expo lint` warns
@@ -218,7 +224,25 @@ Message              Host api.example.com already in use by experiment experimen
 
 ## Examples
 
+The examples are experiment files, the format you write and give to
+`expo apply` or the `expo-experiments` chart. A file holds the `spec` fields at
+the top level, plus an optional `name` and `namespace`. See
+[Experiment File Reference](experiment-file.md).
+
 ### Minimal Experiment (no user traffic)
+
+```yaml
+# checkout-v2.yaml
+branch: feature/checkout-v2
+namespace: production
+```
+
+**Result:** 1 replica of the `feature/checkout-v2` branch, no user traffic.
+There is no expiry: `ttl` is optional and not set here, so the experiment
+stays until you disable it or delete it.
+
+`expo apply -f checkout-v2.yaml` stores this Experiment. The name comes from
+the branch, and the defaults are filled in:
 
 ```yaml
 apiVersion: expo.aleynikov.org/v1
@@ -228,89 +252,80 @@ metadata:
   namespace: production
 spec:
   branch: feature/checkout-v2
+  enabled: true
+  replicas: 1
+  traffic: none
   workloadType: Deployment
 ```
 
-**Result:** 1 replica of the `feature/checkout-v2` branch, no user traffic.
-There is no expiry: `ttl` is optional and not set here, so the experiment
-stays until you disable it or delete it.
+This is the object that `kubectl get experiment -o yaml` prints, and the form
+plain `kubectl apply` needs. `expo apply --dry-run` prints it without applying.
 
 ### Experiment with Configuration
 
 ```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-payment-retry
-spec:
-  branch: feature/payment-retry
-  workloadType: Deployment
-  replicas: 2
-  config:
-    FEATURE_FLAG_PAYMENT_RETRY: "true"
-    LOG_LEVEL: "debug"
-  ttl: "24h"
+# payment-retry.yaml
+branch: feature/payment-retry
+replicas: 2
+config:
+  FEATURE_FLAG_PAYMENT_RETRY: "true"
+  LOG_LEVEL: debug
+ttl: 24h
 ```
 
-**Result:** 2 replicas with feature flag enabled, auto-cleanup after 24 hours.
+**Result:** 2 replicas, with the `config` keys as files under `/etc/config`.
+The experiment is disabled after 24 hours.
 
 ### Canary Experiment
 
 ```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-checkout-canary
-spec:
-  branch: feature/checkout-v2
-  workloadType: Deployment
-  replicas: 2
-  traffic: split
-  trafficPercent: 5
-  host: api.staging.example.com
-  ttl: "7d"
+# checkout-canary.yaml
+name: checkout-canary
+branch: feature/checkout-v2
+replicas: 2
+traffic: split
+trafficPercent: 5
+host: api.staging.example.com
+ttl: 7d
 ```
 
-**Result:** 5% of traffic to experimental code, 95% to production. Adjust
-`trafficPercent` to change split live.
+**Result:** The Experiment `experiment-dyn-checkout-canary` gets 5% of the
+traffic for the host, and production keeps 95%. Change the share live with
+`expo set-traffic checkout-canary --percent 20`.
 
 ### StatefulSet Experiment
 
 ```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-db-schema-migration
-spec:
-  branch: feature/db-migration
-  workloadType: StatefulSet
-  replicas: 2
-  baselineSelector:
-    app: database
+# db-schema-migration.yaml
+name: db-schema-migration
+branch: feature/db-migration
+workloadType: StatefulSet
+replicas: 2
+baselineSelector:
+  app: database
 ```
 
-**Result:** Stateful pods with ordinal naming (`db-schema-migration-0`,
-`db-schema-migration-1`), template copied from production.
+**Result:** Stateful pods with ordinal names
+(`experiment-dyn-db-schema-migration-0`, `experiment-dyn-db-schema-migration-1`),
+using the pod template of a production pod labeled `app: database`. Without
+`image`, the template keeps the production image.
 
 ### Cluster-Targeted Experiment
 
 ```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-perf-test
-spec:
-  branch: feature/perf-optimization
-  workloadType: Deployment
-  targetClusters:
-    - staging-eu
-    - staging-us
-  traffic: none
-  ttl: "2h"
+# perf-test.yaml
+name: perf-test
+branch: feature/perf-optimization
+clusters:          # short for targetClusters
+  - staging-eu
+  - staging-us
+traffic: none
+ttl: 2h
 ```
 
-**Result:** Runs only on staging-eu and staging-us, not on production or other
-clusters.
+**Result:** Applied to every cluster, it runs only where the controller's name
+is staging-eu or staging-us. See
+[Multi-cluster deployment](deployment.md#multi-cluster-deployment).
 
 ## Traffic Modes in Detail
 
@@ -375,16 +390,18 @@ clusters.
   header can list two weighted backends. A field for it, for example
   `matchPercent`, would work only under that backend, so admission and
   `expo lint --traffic-backend nginx` would reject it on ingress-nginx clusters
-  rather than ignore it. No such field exists yet.
+  rather than ignore it, as they already do for `experimentGroup`.
 
   Deterministic per-user routing is a separate question. Neither ingress-nginx
   nor Gateway API weights are sticky: each request is chosen independently. A
   user-stable split needs a consistent hash on a stable key, such as a user or
   session header, which Envoy-based gateways support and ingress-nginx does not.
-- **The split happens at the edge only.** The traffic backend weights requests
-  that enter through `host`. Calls the experiment makes to other services, and
-  calls other services make to the experiment, are not weighted: they go to
-  production unless the other side is also serving the experiment. A contract
+- **The split happens at the edge.** The traffic backend weights requests that
+  enter through `host`. Calls the experiment makes to other services, and calls
+  other services make to the experiment, are not weighted: they go to production
+  unless the other side is also serving the experiment, or the experiments share
+  an `experimentGroup` on the gateway backend. See
+  [tag propagation](tag-propagation.md). A contract
   change (for example, a new response schema) therefore reaches a downstream
   caller only for the share of requests that happened to hit the experiment at
   the edge. Test such changes with the downstream service in the same experiment
@@ -415,7 +432,7 @@ field names a backend.
 | Backend | What the controller does | Prerequisites |
 |---|---|---|
 | `nginx` (default) | Creates a canary Ingress `<name>-canary` with ingress-nginx canary annotations. ingress-nginx merges it with the production Ingress for `host`. | ingress-nginx, and a production Ingress for `host` |
-| `gateway` | Adds the experiment Service to the production `HTTPRoute` for `host`, and restores the route when the experiment stops. It never creates or deletes a route. | Gateway API CRDs, a Gateway implementation, and exactly one `HTTPRoute` in the experiment's namespace that lists `host` in `spec.hostnames` |
+| `gateway` | Adds the experiment Service to the production `HTTPRoute` for `host`, and restores the route when the experiment stops. It never creates or deletes a route. With `experimentGroup`, it also adds tag rules to the `internal` route. | Gateway API CRDs, a Gateway implementation, and exactly one `HTTPRoute` in the experiment's namespace that lists `host` in `spec.hostnames` and is not annotated `expo.aleynikov.org/tag-role: internal` |
 | `auto` | Resolves once at startup to `gateway` when the cluster serves `HTTPRoute` (`gateway.networking.k8s.io/v1`), and to `nginx` otherwise. The resolved backend is in the manager log and the `TrafficRouted` message. | |
 
 An explicit `--traffic-backend=gateway` on a cluster without the `HTTPRoute`
@@ -471,20 +488,15 @@ spec:
 **Switching backends.** Disable running split experiments first, or let them
 expire. Each backend undoes only its own routing.
 
-Example: the experiment below runs unchanged on either backend.
+Example: the experiment file below runs unchanged on either backend.
 
 ```yaml
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: experiment-dyn-checkout-v2
-  namespace: production
-spec:
-  branch: feature/checkout-v2
-  workloadType: Deployment
-  traffic: split
-  trafficPercent: 10
-  host: api.example.com
+# checkout-v2.yaml
+branch: feature/checkout-v2
+namespace: production
+traffic: split
+trafficPercent: 10
+host: api.example.com
 ```
 
 Under `nginx` it produces the Ingress `experiment-dyn-checkout-v2-canary` with
@@ -633,6 +645,10 @@ Common causes:
   `HTTPRoute` lists the host, several do, or the route's weights or rule count
   are past Gateway API limits. List the candidates with
   `kubectl get httproute -n <namespace> -o custom-columns=NAME:.metadata.name,HOSTS:.spec.hostnames`
+- With `experimentGroup`, the error can also name the manager flag, a missing
+  `expo.aleynikov.org/tag-role` annotation, a missing edge strip, or the internal
+  route. The [tag propagation guide](tag-propagation.md#troubleshooting) lists
+  each message and its fix
 
 ### High pod restart rate
 

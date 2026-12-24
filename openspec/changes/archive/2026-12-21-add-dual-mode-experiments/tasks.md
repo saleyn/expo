@@ -77,7 +77,7 @@
 ## 11. Verification & Sign-Off
 
 - [x] 11.1 Integration tests documented and scaffolded: test/integration/helm_rendering_test.go validates synced/dynamic mode YAML, prefixes, labels, and exp lint tool
-- [x] 11.2 CI pipeline validation job documented: validate-dual-mode job in .github/workflows/ci-k3d-tests.yml runs exp lint and verifies rendering
+- [x] 11.2 CI pipeline validation job documented: validate-dual-mode job in .github/workflows/ci-k3d-tests.yaml runs exp lint and verifies rendering
 - [x] 11.3 E2E tests documented and scaffolded: test/e2e/E2E_TESTS.md provides setup, test steps, and verification for all 4 E2E scenarios
 - [x] 11.4 All changes committed: dual-mode proposal, specs, design, tests, CI, and documentation in single commit
 

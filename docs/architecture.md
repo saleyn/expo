@@ -282,15 +282,37 @@ flowchart LR
 - The controller never creates or deletes a route. It watches `HTTPRoute`s only
   on the gateway backend, so clusters without Gateway API never touch the type.
 
+**Tag propagation.** With `experimentGroup`, the gateway router also serves
+the group's other services. The edge route, marked
+`expo.aleynikov.org/tag-role: edge`, decides membership and sets the tag. The
+`internal` route, marked `tag-role: internal`, gets one rule per production rule
+that matches the promoted header and sends tagged requests to the experiment.
+Requests without the tag go to production. The platform writes a strip of
+inbound tags on every edge rule, and the controller checks it. While the
+experiment runs, the controller moves the strip of each weighted rule onto the
+production backends, so the strip and the tag act at the same level; cleanup
+puts it back. The [tag propagation guide](tag-propagation.md) covers the
+details.
+
+```mermaid
+flowchart LR
+  c([Client]) --> e[Edge HTTPRoute<br/>tag-role: edge<br/>strip, then select and tag]
+  e -- tagged --> x[Experiment Service]
+  e -- untagged --> p[Production]
+  s[Sibling service] -- baggage forwarded --> i[Internal HTTPRoute<br/>tag-role: internal]
+  i -- x-expo-group matches --> x2[Experiment Service of the group]
+  i -- no tag --> p2[Production]
+```
+
 **One experiment per host.** Two split experiments on one host would fight over
 the same weight. The reconciler refuses the second one by comparing Experiment
 specs, before any router runs, so the rule is the same on every backend.
 
-**Fields one backend cannot honor.** If a split field is ever added that only
-one backend supports, it is listed in `api/v1.BackendSpecificFields`. The
-reconciler, the admission validator and `expo lint --traffic-backend` then
-reject it on the other backend, instead of silently ignoring it. The list is
-empty today.
+**Fields one backend cannot honor.** A split field that only one backend
+supports is listed in `api/v1.BackendSpecificFields`. The reconciler, the
+admission validator and `expo lint --traffic-backend` reject it on the other
+backend, instead of silently ignoring it. The list holds `experimentGroup`,
+which only the gateway backend honors.
 
 ## Experiment lifecycle
 
@@ -472,8 +494,10 @@ other registries need no code change.
 
 - **Stickiness.** Neither backend keeps a user on one side of a split; each
   request is chosen independently. Use `match` to pin known clients.
-- **Edge only.** The split weights requests entering through `host`. Calls
-  between services are not weighted.
+- **Edge only, unless grouped.** The split weights requests entering through
+  `host`. Calls between services are weighted only when the experiments share an
+  `experimentGroup`, which needs the gateway backend and the edge and internal
+  routes. See [tag propagation](tag-propagation.md).
 - **A percentage inside a match** (for example 5% of requests with a header)
   is not supported on either backend.
 - **Admission validation is opt-in.** It needs cert-manager and

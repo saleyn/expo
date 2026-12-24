@@ -129,10 +129,11 @@ match the CRD exactly.
 | `replicas` | integer, 0 or more | `1` | no | Number of pods. |
 | `traffic` | `none`, `split` or `all` | `none` | no | See [Traffic Modes](#traffic-modes). |
 | `trafficPercent` | integer, 0 to 100 | `1` in split mode | no | Canary weight for split mode. Other modes ignore it. |
-| `host` | string | none | required for `split` | Hostname that the canary Ingress serves. |
+| `host` | string | none | required for `split` | Hostname that split mode weights. The production Ingress or `HTTPRoute` must serve it. |
 | `baselineSelector` | map of label to value | none | required for `all` | Labels that select the production pods to join. |
 | `match` | object | none | no | Header or cookie rule, split mode only. See [Match Rules](#match-rules). |
-| `config` | map of string to string | none | no | Environment variables for the container. |
+| `experimentGroup` | string, kebab-case, up to 63 characters | none | no | Gateway backend and split mode only. Experiments in one group share a membership tag across services. See [tag propagation](tag-propagation.md). |
+| `config` | map of string to string | none | no | Settings for the experiment. Dynamic mode mounts them as files under `/etc/config`; synced mode sets them as environment variables. See [Experiment Configuration](config-overrides.md). |
 | `enabled` | boolean | `true` | no | `false` disables the experiment without deleting it. |
 | `ttl` | duration string | none (no expiry) | no | Dynamic mode only. Example: `7d`, `48h`, `1h30m`. |
 | `disableOnMerge` | boolean | unset | no | When `true`, the admission webhook disables the experiment when a merge event arrives for its branch. |
@@ -143,8 +144,11 @@ match the CRD exactly.
 ### Traffic Modes
 
 - **`none`**: the experiment runs in isolation. No user traffic reaches it.
-- **`split`**: a canary Ingress sends `trafficPercent` of requests for `host` to
-  the experiment. `match` can route matching requests to it instead.
+- **`split`**: the traffic backend, a canary Ingress or the production
+  `HTTPRoute`, sends `trafficPercent` of requests for `host` to the experiment.
+  `match` can route matching requests to it instead. With `experimentGroup`, the
+  membership is carried on to the group's other services; see
+  [tag propagation](tag-propagation.md).
 - **`all`**: the experiment pods join the production Service pool. They are
   selected by `baselineSelector`.
 
@@ -221,6 +225,10 @@ in the table below.
 | `ttl` on a synced entry | `expo lint` warning. The chart ignores it. |
 | `match` outside split | `expo lint` warning |
 | `trafficPercent` set to a non-default value on a synced entry | `expo lint` warning |
+| `experimentGroup` not kebab-case, or over 63 characters | API server (CRD validation) |
+| `experimentGroup` under the nginx backend | `expo lint --traffic-backend nginx`, admission webhook, reconciler. A warning in `expo lint` without `--traffic-backend` |
+| `experimentGroup` while the manager runs without `--group-edge-isolation` | admission webhook, reconciler |
+| `experimentGroup` on a synced entry | `expo lint` warning. The chart ignores it. |
 
 ## Examples
 

@@ -59,7 +59,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: _build
-          key: bin-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', '.custom-gcl.yml', 'Makefile') }}
+          key: bin-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', '.custom-gcl.yaml', 'Makefile') }}
 
       - name: Running Tests
         run: |

@@ -72,6 +72,11 @@ type ExperimentReconciler struct {
 	TrafficBackend string
 	// Router overrides the router that TrafficBackend selects. Tests set it.
 	Router TrafficRouter
+
+	// GroupEdgeIsolation is the --group-edge-isolation setting. Without it a
+	// grouped experiment is a configuration error, since no edge strips an
+	// inbound tag.
+	GroupEdgeIsolation bool
 	// ImageRepository is the repository of experiments that set no spec.image.
 	// Empty means DefaultExperimentImageRepository.
 	ImageRepository string

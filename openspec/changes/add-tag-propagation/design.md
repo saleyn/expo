@@ -37,6 +37,42 @@ Routing never matches the composite `baggage` header: data planes cannot reliabl
 
 **7. Reversibility inherits from the gateway backend.** The per-hop header-match rules and the edge strip/set filters are added to existing production routes the same reversible, annotated way the gateway backend already edits routes, and `CleanupSplit` removes them. No new ownership model.
 
+### Decision: Tag propagation is opt-in, with an edge role annotation
+
+Enabled by the manager flag `--group-edge-isolation` (default off). The platform
+owner writes the edge strip on every rule of the edge route; the controller
+verifies it, and moves it while an experiment runs (next decision). The external
+route is marked `expo.aleynikov.org/tag-role: edge` by the platform owner, and
+the per-hop variant rules go on a separate route marked `tag-role: internal`.
+With the flag on, a grouped experiment on a route without the edge annotation
+fails with a configuration error. With the flag off, admission rejects
+`experimentGroup`. The annotation sits on the Gateway-owned route, not in the
+Experiment, so the app team cannot opt its own route into the trust boundary.
+
+
+### Decision: The strip moves to the production refs while an experiment runs
+
+The first k3d run found that a strip on the rule removes the tag that the
+experiment ref sets. Envoy Gateway turns a rule filter into route-level header
+changes and a backend ref filter into weighted-cluster changes. By default
+Envoy applies the less specific route level last, so the rule's remove wins
+over the ref's set, and the selected request leaves the edge untagged. Gateway
+API does not fix an order between the two levels.
+
+So, on each rule a grouped experiment weights, the controller takes
+`x-expo-group` and `baggage` out of the rule's header filter and puts the same
+remove filter on every production ref. The experiment ref sets both headers.
+Remove and set then sit at the same level, on different branches, and each
+request gets exactly one of them on any implementation. The split record notes
+the move, and cleanup puts the strip back on the rule; a route whose strip was
+the only header change reads back unchanged. A production ref that already has
+its own header filter is a configuration error, because Gateway API allows one
+such filter per ref.
+
+*Alternatives rejected:* a strip that runs before routing, such as Envoy
+Gateway's `ClientTrafficPolicy` early header removal, works but is
+implementation-specific and cannot be checked from the HTTPRoute. Setting
+Envoy's `most_specific_header_mutations_wins` is not exposed by Gateway API.
 ## Risks / Trade-offs
 
 - **Coherence is only as strong as the weakest hop** → fallback is always safe (production), and the coverage metric (decision 6) surfaces gaps; documented as a prerequisite, not a silent guarantee.

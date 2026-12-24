@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -374,17 +375,25 @@ func TestDocumentedSplitExampleOnBothBackends(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, rest, ok := strings.Cut(string(doc), "Example: the experiment below runs unchanged on either backend.")
+	_, rest, ok := strings.Cut(string(doc), "Example: the experiment file below runs unchanged on either backend.")
 	if !ok {
 		t.Fatal("docs/api.md no longer has the traffic backend example")
 	}
 	_, rest, _ = strings.Cut(rest, "```yaml\n")
 	block, _, _ := strings.Cut(rest, "```")
 
-	exp := &experimentalv1.Experiment{}
-	if err := yaml.UnmarshalStrict([]byte(block), exp); err != nil {
+	// The example is an experiment file: spec keys at the top level, plus the
+	// namespace. expo names it experiment-dyn-checkout-v2 after the branch, as
+	// the CLI tests check.
+	file := struct {
+		Namespace string `json:"namespace"`
+		experimentalv1.ExperimentSpec
+	}{}
+	if err := yaml.UnmarshalStrict([]byte(block), &file); err != nil {
 		t.Fatalf("documented example does not decode: %v", err)
 	}
+	exp := &experimentalv1.Experiment{Spec: file.ExperimentSpec}
+	exp.Name, exp.Namespace = "experiment-dyn-checkout-v2", file.Namespace
 
 	if got := canaryAnnotations(exp.Spec.Match, *exp.Spec.TrafficPercent)[annotationCanaryWeight]; got != "10" {
 		t.Fatalf("nginx canary weight = %q, documented as 10", got)
@@ -426,3 +435,571 @@ var _ = Describe("Gateway traffic router after an experiment is deleted", func()
 		Expect(restored.Annotations).NotTo(HaveKey(annotationSplit))
 	})
 })
+
+// TestGroupTagSetsOnlySelectedBranch checks that a grouped experiment's edge
+// rules set the group tag on the experiment's own backend refs, the weighted
+// one and the match-rule one, and never on a production ref. A request the edge
+// does not select reaches production with no tag.
+func TestGroupTagSetsOnlySelectedBranch(t *testing.T) {
+	group := "checkout-v2"
+	exp := splitExperiment("experiment-dyn-tag", "tag.example.com", 10)
+	exp.Spec.ExperimentGroup = new(group)
+	exp.Spec.Match = &experimentalv1.TrafficMatch{
+		Header: &experimentalv1.HeaderMatch{Name: "X-Group-Pin", Value: "yes"},
+	}
+	route := &gatewayv1.HTTPRoute{Spec: gatewayv1.HTTPRouteSpec{
+		Rules: []gatewayv1.HTTPRouteRule{pathRule("/", prodRef("prod", nil))},
+	}}
+	if err := applySplit(route, exp); err != nil {
+		t.Fatalf("applySplit: %v", err)
+	}
+
+	service := serviceNameFor(exp)
+	for i, rule := range route.Spec.Rules {
+		for _, ref := range rule.BackendRefs {
+			isExperiment := string(ref.Name) == service
+			if !isExperiment {
+				// A production ref only removes the tag, never sets it.
+				if len(ref.Filters) != 1 || !isRefStripFilter(ref.Filters[0]) {
+					t.Fatalf("rule %d: production ref %s must carry only the tag strip, got %+v",
+						i, ref.Name, ref.Filters)
+				}
+				continue
+			}
+			if len(ref.Filters) != 1 {
+				t.Fatalf("rule %d: experiment ref must carry one tag filter, got %d", i, len(ref.Filters))
+			}
+			f := ref.Filters[0]
+			if f.Type != gatewayv1.HTTPRouteFilterRequestHeaderModifier || f.RequestHeaderModifier == nil {
+				t.Fatalf("rule %d: tag filter type %q, want RequestHeaderModifier", i, f.Type)
+			}
+			want := []gatewayv1.HTTPHeader{
+				{Name: groupHeader, Value: group},
+				{Name: groupBaggage, Value: groupBaggageKey + "=" + group},
+			}
+			m := f.RequestHeaderModifier
+			if !reflect.DeepEqual(m.Set, want) || len(m.Add) != 0 || len(m.Remove) != 0 {
+				t.Fatalf("rule %d: tag filter = %+v, want set %+v only", i, m, want)
+			}
+		}
+	}
+
+	// The weighted rule and the match rule each carry one experiment ref.
+	tagged := 0
+	for _, rule := range route.Spec.Rules {
+		for _, ref := range rule.BackendRefs {
+			if len(ref.Filters) > 0 && !isRefStripFilter(ref.Filters[0]) {
+				tagged++
+			}
+		}
+	}
+	if tagged != 2 {
+		t.Fatalf("tagged experiment refs = %d, want 2 (weighted rule and match rule)", tagged)
+	}
+}
+
+// testEdgeRoute names the edge route in the strip tests.
+const testEdgeRoute = "edge-route"
+
+// stripRule is a production rule whose filters remove the inbound tag, as the
+// platform writes it on an edge route. other adds header changes beside it.
+func stripRule(path, service string, other bool) gatewayv1.HTTPRouteRule {
+	rule := pathRule(path, prodRef(service, nil))
+	m := &gatewayv1.HTTPHeaderFilter{Remove: []string{groupHeader, groupBaggage}}
+	if other {
+		m.Remove = append(m.Remove, "x-internal")
+		m.Set = []gatewayv1.HTTPHeader{{Name: "x-edge", Value: "1"}}
+	}
+	rule.Filters = []gatewayv1.HTTPRouteFilter{{
+		Type:                  gatewayv1.HTTPRouteFilterRequestHeaderModifier,
+		RequestHeaderModifier: m,
+	}}
+	return rule
+}
+
+// TestGroupedSplitMovesEdgeStrip checks that a grouped split moves the tag
+// strip of each weighted rule onto the production refs, keeps the rule's other
+// header changes, passes the edge check again after a restore, and that
+// cleanup gives back the platform's route unchanged.
+func TestGroupedSplitMovesEdgeStrip(t *testing.T) {
+	exp := splitExperiment("experiment-dyn-move", "move.example.com", 20)
+	exp.Spec.ExperimentGroup = new("move")
+	for _, other := range []bool{false, true} {
+		route := &gatewayv1.HTTPRoute{
+			ObjectMeta: metav1.ObjectMeta{Name: testEdgeRoute,
+				Annotations: map[string]string{annotationTagRole: tagRoleEdge}},
+			Spec: gatewayv1.HTTPRouteSpec{Rules: []gatewayv1.HTTPRouteRule{stripRule("/", "prod", other)}},
+		}
+		original := route.DeepCopy()
+		if err := checkEdgeRoute(route); err != nil {
+			t.Fatalf("other=%v: platform route fails the edge check: %v", other, err)
+		}
+		if err := applySplit(route, exp); err != nil {
+			t.Fatalf("other=%v: applySplit: %v", other, err)
+		}
+		rule := route.Spec.Rules[0]
+		if stripsTag(rule) {
+			t.Fatalf("other=%v: the rule still strips the tag, which would remove the variant's tag", other)
+		}
+		if other {
+			m := rule.Filters[0].RequestHeaderModifier
+			if !slices.Equal(m.Remove, []string{"x-internal"}) || len(m.Set) != 1 {
+				t.Fatalf("other=%v: rule header filter = %+v, want its other changes kept", other, m)
+			}
+		} else if len(rule.Filters) != 0 {
+			t.Fatalf("other=%v: rule filters = %+v, want none", other, rule.Filters)
+		}
+		if len(rule.BackendRefs[0].Filters) != 1 || !isRefStripFilter(rule.BackendRefs[0].Filters[0]) {
+			t.Fatalf("other=%v: production ref filters = %+v, want the tag strip", other, rule.BackendRefs[0].Filters)
+		}
+
+		// A later reconcile restores, checks and applies again, and gets the
+		// same route.
+		applied := route.DeepCopy()
+		stripSplit(route, exp)
+		if err := checkEdgeRoute(route); err != nil {
+			t.Fatalf("other=%v: restored route fails the edge check: %v", other, err)
+		}
+		if !reflect.DeepEqual(route.Spec, original.Spec) {
+			t.Fatalf("other=%v: restored spec = %+v, want %+v", other, route.Spec, original.Spec)
+		}
+		if err := applySplit(route, exp); err != nil {
+			t.Fatalf("other=%v: second applySplit: %v", other, err)
+		}
+		if !reflect.DeepEqual(route.Spec, applied.Spec) {
+			t.Fatalf("other=%v: second apply differs from the first", other)
+		}
+		stripSplit(route, exp)
+		if !reflect.DeepEqual(route.Spec, original.Spec) || len(route.Annotations) != 1 {
+			t.Fatalf("other=%v: cleanup left %+v %v", other, route.Spec, route.Annotations)
+		}
+	}
+}
+
+// TestGroupedSplitRejectsRefHeaderFilter checks that a production ref with its
+// own header filter is a configuration error, since the tag strip goes there.
+func TestGroupedSplitRejectsRefHeaderFilter(t *testing.T) {
+	exp := splitExperiment("experiment-dyn-refmod", "refmod.example.com", 20)
+	exp.Spec.ExperimentGroup = new("refmod")
+	rule := stripRule("/", "prod", false)
+	rule.BackendRefs[0].Filters = []gatewayv1.HTTPRouteFilter{{
+		Type: gatewayv1.HTTPRouteFilterRequestHeaderModifier,
+		RequestHeaderModifier: &gatewayv1.HTTPHeaderFilter{
+			Set: []gatewayv1.HTTPHeader{{Name: "x-backend", Value: "1"}},
+		},
+	}}
+	route := &gatewayv1.HTTPRoute{
+		ObjectMeta: metav1.ObjectMeta{Name: testEdgeRoute},
+		Spec:       gatewayv1.HTTPRouteSpec{Rules: []gatewayv1.HTTPRouteRule{rule}},
+	}
+	err := applySplit(route, exp)
+	if !isConfigError(err) || !strings.Contains(err.Error(), "own RequestHeaderModifier") {
+		t.Fatalf("applySplit: err = %v, want a configuration error about the ref's filter", err)
+	}
+}
+
+// TestUngroupedSplitLeavesRefStrips checks that an ungrouped experiment never
+// moves a strip, even when the platform strips on the production refs itself.
+func TestUngroupedSplitLeavesRefStrips(t *testing.T) {
+	exp := splitExperiment("experiment-dyn-plain", "plain.example.com", 20)
+	rule := pathRule("/", prodRef("prod", nil))
+	rule.BackendRefs[0].Filters = []gatewayv1.HTTPRouteFilter{refStripFilter()}
+	route := &gatewayv1.HTTPRoute{
+		ObjectMeta: metav1.ObjectMeta{Name: testEdgeRoute},
+		Spec:       gatewayv1.HTTPRouteSpec{Rules: []gatewayv1.HTTPRouteRule{rule}},
+	}
+	original := route.DeepCopy()
+	if err := applySplit(route, exp); err != nil {
+		t.Fatalf("applySplit: %v", err)
+	}
+	stripSplit(route, exp)
+	if !reflect.DeepEqual(route.Spec, original.Spec) {
+		t.Fatalf("spec after cleanup = %+v, want %+v", route.Spec, original.Spec)
+	}
+}
+
+// TestUngroupedExperimentSetsNoTag checks that an experiment without a group
+// keeps today's refs, with no filter on any backend.
+func TestUngroupedExperimentSetsNoTag(t *testing.T) {
+	exp := splitExperiment("experiment-dyn-plain", "plain.example.com", 10)
+	route := &gatewayv1.HTTPRoute{Spec: gatewayv1.HTTPRouteSpec{
+		Rules: []gatewayv1.HTTPRouteRule{pathRule("/", prodRef("prod", nil))},
+	}}
+	if err := applySplit(route, exp); err != nil {
+		t.Fatalf("applySplit: %v", err)
+	}
+	for i, rule := range route.Spec.Rules {
+		for _, ref := range rule.BackendRefs {
+			if len(ref.Filters) != 0 {
+				t.Fatalf("rule %d: ungrouped ref %s has filters %+v", i, ref.Name, ref.Filters)
+			}
+		}
+	}
+}
+
+// TestGroupedSplitNeedsEdgeIsolation checks that a grouped experiment is a
+// configuration error while the manager runs without
+// --group-edge-isolation. The check returns before any API call, so the
+// reconciler needs no client, and its zero value is the flag-off default.
+func TestGroupedSplitNeedsEdgeIsolation(t *testing.T) {
+	exp := splitExperiment("experiment-dyn-flag", "flag.example.com", 10)
+	exp.Spec.ExperimentGroup = new("checkout-v2")
+	err := (&gatewayRouter{r: &ExperimentReconciler{}}).ReconcileSplit(context.Background(), exp)
+	if !isConfigError(err) || !strings.Contains(err.Error(), "--group-edge-isolation") {
+		t.Fatalf("ReconcileSplit with flag off: err = %v, want a configuration error naming the flag", err)
+	}
+}
+
+// TestCheckEdgeRoute checks the verify-only edge rule: the route needs the
+// edge annotation, and every rule must remove both the promoted header and the
+// baggage header.
+func TestCheckEdgeRoute(t *testing.T) {
+	strip := gatewayv1.HTTPRouteFilter{
+		Type: gatewayv1.HTTPRouteFilterRequestHeaderModifier,
+		RequestHeaderModifier: &gatewayv1.HTTPHeaderFilter{
+			Remove: []string{groupHeader, groupBaggage},
+		},
+	}
+	stripped := func() gatewayv1.HTTPRouteRule {
+		rule := pathRule("/", prodRef("prod", nil))
+		rule.Filters = []gatewayv1.HTTPRouteFilter{strip}
+		return rule
+	}
+	partial := pathRule("/other", prodRef("prod", nil))
+	partial.Filters = []gatewayv1.HTTPRouteFilter{{
+		Type:                  gatewayv1.HTTPRouteFilterRequestHeaderModifier,
+		RequestHeaderModifier: &gatewayv1.HTTPHeaderFilter{Remove: []string{groupHeader}},
+	}}
+	edge := map[string]string{annotationTagRole: tagRoleEdge}
+
+	cases := []struct {
+		name        string
+		annotations map[string]string
+		rules       []gatewayv1.HTTPRouteRule
+		wantErr     string
+	}{
+		{"no edge annotation", nil, []gatewayv1.HTTPRouteRule{stripped()}, annotationTagRole},
+		{"internal role is not an edge", map[string]string{annotationTagRole: "internal"},
+			[]gatewayv1.HTTPRouteRule{stripped()}, annotationTagRole},
+		{"one rule lacks the strip", edge,
+			[]gatewayv1.HTTPRouteRule{stripped(), partial}, "rule 1 does not remove"},
+		{"strip on every rule", edge,
+			[]gatewayv1.HTTPRouteRule{stripped(), stripped()}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			route := &gatewayv1.HTTPRoute{
+				ObjectMeta: metav1.ObjectMeta{Name: testEdgeRoute, Annotations: tc.annotations},
+				Spec:       gatewayv1.HTTPRouteSpec{Rules: tc.rules},
+			}
+			err := checkEdgeRoute(route)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("checkEdgeRoute: %v", err)
+				}
+				return
+			}
+			if !isConfigError(err) || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("checkEdgeRoute: err = %v, want a configuration error containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// TestApplyTagRulesRoundTrip checks that the internal-route tag rules add one
+// rule per production rule, that the production rules are untouched, and that
+// stripping them restores the route exactly.
+func TestApplyTagRulesRoundTrip(t *testing.T) {
+	exp := splitExperiment("experiment-dyn-internal", "internal.example.com", 10)
+	exp.Spec.ExperimentGroup = new("checkout-v2")
+	route := &gatewayv1.HTTPRoute{Spec: gatewayv1.HTTPRouteSpec{Rules: []gatewayv1.HTTPRouteRule{
+		pathRule("/api", prodRef("prod-api", nil)),
+		pathRule("/", prodRef("prod", nil)),
+	}}}
+	original := route.DeepCopy().Spec.Rules
+
+	if err := applyTagRules(route, exp); err != nil {
+		t.Fatalf("applyTagRules: %v", err)
+	}
+	if len(route.Spec.Rules) != 4 {
+		t.Fatalf("rules = %d, want 4 (two production, two tag)", len(route.Spec.Rules))
+	}
+	if !reflect.DeepEqual(route.Spec.Rules[:2], original[:2]) {
+		t.Fatal("applyTagRules changed a production rule")
+	}
+	for _, rule := range route.Spec.Rules[2:] {
+		if !ownsRule(rule, exp) {
+			t.Fatalf("tag rule %v lacks the experiment prefix", rule.Name)
+		}
+		if len(rule.Matches) == 0 || len(rule.Matches[0].Headers) == 0 {
+			t.Fatal("tag rule has no header match")
+		}
+		h := rule.Matches[0].Headers[len(rule.Matches[0].Headers)-1]
+		if string(h.Name) != groupHeader || h.Value != "checkout-v2" {
+			t.Fatalf("tag rule header = %s=%s, want %s=checkout-v2", h.Name, h.Value, groupHeader)
+		}
+		if ref := rule.BackendRefs[0]; string(ref.Name) != serviceNameFor(exp) || len(ref.Filters) != 0 {
+			t.Fatalf("tag rule backend = %s with %d filters, want the experiment Service with none",
+				ref.Name, len(ref.Filters))
+		}
+	}
+
+	stripTagRules(route, exp)
+	if !reflect.DeepEqual(route.Spec.Rules, original) {
+		t.Fatal("stripTagRules did not restore the route")
+	}
+}
+
+// TestInternalRouteFor checks that exactly one internal route must list the
+// host; edge routes and routes for other hosts do not count.
+func TestInternalRouteFor(t *testing.T) {
+	internal := gatewayv1.HTTPRoute{ObjectMeta: metav1.ObjectMeta{Name: "int",
+		Annotations: map[string]string{annotationTagRole: tagRoleInternal}},
+		Spec: gatewayv1.HTTPRouteSpec{Hostnames: []gatewayv1.Hostname{"svc.example.com"}}}
+	edge := gatewayv1.HTTPRoute{ObjectMeta: metav1.ObjectMeta{Name: testEdgeRoute,
+		Annotations: map[string]string{annotationTagRole: tagRoleEdge}},
+		Spec: gatewayv1.HTTPRouteSpec{Hostnames: []gatewayv1.Hostname{"svc.example.com"}}}
+	other := gatewayv1.HTTPRoute{ObjectMeta: metav1.ObjectMeta{Name: "other",
+		Annotations: map[string]string{annotationTagRole: tagRoleInternal}},
+		Spec: gatewayv1.HTTPRouteSpec{Hostnames: []gatewayv1.Hostname{"else.example.com"}}}
+
+	if got, err := internalRouteFor([]gatewayv1.HTTPRoute{edge, internal, other}, "svc.example.com"); err != nil || got.Name != "int" {
+		t.Fatalf("internalRouteFor = %v, %v; want route int", got, err)
+	}
+	if _, err := internalRouteFor([]gatewayv1.HTTPRoute{edge}, "svc.example.com"); !isConfigError(err) {
+		t.Fatalf("no internal route: err = %v, want a configuration error", err)
+	}
+	dup := internal
+	dup.Name = "int2"
+	if _, err := internalRouteFor([]gatewayv1.HTTPRoute{internal, dup}, "svc.example.com"); !isConfigError(err) {
+		t.Fatalf("two internal routes: err = %v, want a configuration error", err)
+	}
+}
+
+var _ = Describe("Grouped experiment routing", func() {
+	const host = "tags.example.com"
+
+	BeforeEach(func() {
+		Expect(installHTTPRouteCRD()).To(Succeed())
+	})
+
+	createRouteWithRole := func(ctx context.Context, name, role string, rules ...gatewayv1.HTTPRouteRule) {
+		GinkgoHelper()
+		route := &gatewayv1.HTTPRoute{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace,
+				Annotations: map[string]string{annotationTagRole: role}},
+			Spec: gatewayv1.HTTPRouteSpec{
+				Hostnames: []gatewayv1.Hostname{host},
+				Rules:     rules,
+			},
+		}
+		Expect(k8sClient.Create(ctx, route)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(context.Background(), route) })
+	}
+	stripped := func(path string) gatewayv1.HTTPRouteRule {
+		rule := pathRule(path, prodRef("prod", nil))
+		rule.Filters = []gatewayv1.HTTPRouteFilter{{
+			Type: gatewayv1.HTTPRouteFilterRequestHeaderModifier,
+			RequestHeaderModifier: &gatewayv1.HTTPHeaderFilter{
+				Remove: []string{groupHeader, groupBaggage},
+			},
+		}}
+		return rule
+	}
+
+	It("keeps tag matches off the edge and places them on the internal route", func(ctx context.Context) {
+		createRouteWithRole(ctx, "tags-edge", tagRoleEdge, stripped("/"))
+		createRouteWithRole(ctx, "tags-internal", tagRoleInternal, pathRule("/", prodRef("prod", nil)))
+		exp := splitExperiment("experiment-dyn-tags", host, 10)
+		exp.Spec.ExperimentGroup = new("checkout-v2")
+		r := &gatewayRouter{r: &ExperimentReconciler{Client: k8sClient, TrafficBackend: TrafficBackendGateway,
+			GroupEdgeIsolation: true}}
+
+		original := getRoute(ctx, "tags-edge").Spec
+		Expect(r.ReconcileSplit(ctx, exp)).To(Succeed())
+
+		edge := getRoute(ctx, "tags-edge")
+		Expect(edge.Spec.Rules).To(HaveLen(1), "no tag match rule on the edge")
+		rule := edge.Spec.Rules[0]
+		Expect(rule.Filters).To(BeEmpty(), "the strip moves off the weighted rule")
+		Expect(rule.BackendRefs).To(HaveLen(2))
+		Expect(rule.BackendRefs[0].Filters).To(HaveLen(1))
+		Expect(isRefStripFilter(rule.BackendRefs[0].Filters[0])).To(BeTrue(), "production ref strips the tag")
+		Expect(rule.BackendRefs[1].Filters).To(Equal([]gatewayv1.HTTPRouteFilter{groupTagFilter("checkout-v2")}))
+		internal := getRoute(ctx, "tags-internal")
+		Expect(internal.Spec.Rules).To(HaveLen(2))
+		Expect(ownsRule(internal.Spec.Rules[1], exp)).To(BeTrue())
+
+		By("reconciling again, which restores, checks and applies to the same spec")
+		Expect(r.ReconcileSplit(ctx, exp)).To(Succeed())
+		Expect(getRoute(ctx, "tags-edge").Spec).To(Equal(edge.Spec))
+
+		Expect(r.CleanupSplit(ctx, exp)).To(Succeed())
+		Expect(getRoute(ctx, "tags-internal").Spec.Rules).To(HaveLen(1))
+		Expect(getRoute(ctx, "tags-edge").Spec).To(Equal(original), "cleanup gives back the platform's route")
+	})
+
+	It("reports a configuration error and changes no route without an internal route", func(ctx context.Context) {
+		createRouteWithRole(ctx, "tags-edge-only", tagRoleEdge, stripped("/"))
+		exp := splitExperiment("experiment-dyn-tags-none", host, 10)
+		exp.Spec.ExperimentGroup = new("checkout-v2")
+		r := &gatewayRouter{r: &ExperimentReconciler{Client: k8sClient, TrafficBackend: TrafficBackendGateway,
+			GroupEdgeIsolation: true}}
+
+		err := r.ReconcileSplit(ctx, exp)
+		Expect(isConfigError(err)).To(BeTrue(), "got %v", err)
+		Expect(err.Error()).To(ContainSubstring(tagRoleInternal))
+		route := getRoute(ctx, "tags-edge-only")
+		Expect(route.Spec.Rules[0].BackendRefs).To(HaveLen(1))
+		Expect(route.Annotations).NotTo(HaveKey(annotationSplit))
+	})
+})
+
+// TestOwnsRuleIgnoresLongerNames checks the prefix collision: the rules of
+// checkout-v2 share the text "expo-checkout-" with checkout, and removing the
+// rules of checkout must not touch them.
+func TestOwnsRuleIgnoresLongerNames(t *testing.T) {
+	checkout := splitExperiment("checkout", "a.example.com", 10)
+	checkout11 := splitExperiment("checkout-1", "a.example.com", 10)
+	rule := func(name string) gatewayv1.HTTPRouteRule {
+		r := pathRule("/", prodRef("prod", nil))
+		r.Name = new(gatewayv1.SectionName(name))
+		return r
+	}
+	cases := []struct {
+		name string
+		exp  *experimentalv1.Experiment
+		rule string
+		want bool
+	}{
+		{"own rule", checkout, "expo-checkout-0", true},
+		{"own rule with a larger index", checkout, "expo-checkout-12", true},
+		{"longer name with a dash", checkout, "expo-checkout-v2-0", false},
+		{"longer name with digits", checkout, "expo-checkout-1-0", false},
+		{"digits name owns its rule", checkout11, "expo-checkout-1-0", true},
+		{"shorter experiment does not own digits name", checkout, "expo-checkout-1", true},
+		{"no index", checkout, "expo-checkout-", false},
+		{"unrelated rule", checkout, "rule-0", false},
+	}
+	for _, tc := range cases {
+		if got := ownsRule(rule(tc.rule), tc.exp); got != tc.want {
+			t.Errorf("%s: ownsRule(%q, %s) = %v, want %v", tc.name, tc.rule, tc.exp.Name, got, tc.want)
+		}
+	}
+	if ownsRule(gatewayv1.HTTPRouteRule{}, checkout) {
+		t.Error("a rule without a name is owned by no experiment")
+	}
+
+	// The end-to-end effect: stripping checkout keeps checkout-v2's rule.
+	route := &gatewayv1.HTTPRoute{Spec: gatewayv1.HTTPRouteSpec{Rules: []gatewayv1.HTTPRouteRule{
+		rule("expo-checkout-v2-0"), rule("expo-checkout-0"),
+	}}}
+	stripTagRules(route, checkout)
+	if len(route.Spec.Rules) != 1 || string(*route.Spec.Rules[0].Name) != "expo-checkout-v2-0" {
+		t.Fatalf("stripTagRules(checkout) removed the wrong rules: %v", route.Spec.Rules)
+	}
+}
+
+// TestTagPropagationExamples decodes the examples that the tag propagation guide
+// includes, so they stay valid. It also checks that each grouped host has the
+// edge and internal routes the controller needs, and that each edge route
+// passes the controller's strip check.
+func TestTagPropagationExamples(t *testing.T) {
+	dir := filepath.Join("..", "..", "examples", "tag-propagation")
+	docs := func(name string) []string {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for d := range strings.SplitSeq(string(data), "\n---\n") {
+			if strings.TrimSpace(strings.ReplaceAll(d, "\n", " ")) != "" {
+				out = append(out, d)
+			}
+		}
+		return out
+	}
+
+	// experiments.yaml is an experiment file, the format expo apply reads; the
+	// CLI tests check that it applies. Only host and group matter here.
+	type entry struct {
+		Name      string `json:"name"`
+		Namespace string `json:"namespace"`
+		experimentalv1.ExperimentSpec
+	}
+	file := struct {
+		Globals     entry   `json:"globals"`
+		Experiments []entry `json:"experiments"`
+	}{}
+	data, err := os.ReadFile(filepath.Join(dir, "experiments.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.UnmarshalStrict(data, &file); err != nil {
+		t.Fatalf("experiments.yaml: %v", err)
+	}
+	exps := make([]experimentalv1.Experiment, 0, len(file.Experiments))
+	for _, e := range file.Experiments {
+		exp := experimentalv1.Experiment{Spec: e.ExperimentSpec}
+		exp.Name = e.Name
+		if exp.Spec.ExperimentGroup == nil {
+			exp.Spec.ExperimentGroup = file.Globals.ExperimentGroup
+		}
+		if exp.Spec.ExperimentGroup == nil || *exp.Spec.ExperimentGroup == "" {
+			t.Fatalf("experiment %s has no experimentGroup", exp.Name)
+		}
+		if exp.Spec.Host == nil {
+			t.Fatalf("experiment %s has no host", exp.Name)
+		}
+		exps = append(exps, exp)
+	}
+	if len(exps) == 0 {
+		t.Fatal("experiments.yaml lists no experiments")
+	}
+
+	var routes []gatewayv1.HTTPRoute
+	for _, name := range []string{"edge-routes.yaml", "internal-routes.yaml"} {
+		for _, d := range docs(name) {
+			route := gatewayv1.HTTPRoute{}
+			if err := yaml.UnmarshalStrict([]byte(d), &route); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			routes = append(routes, route)
+		}
+	}
+
+	for i := range routes {
+		if routeRole(&routes[i]) == tagRoleEdge {
+			if err := checkEdgeRoute(&routes[i]); err != nil {
+				t.Errorf("edge route %s: %v", routes[i].Name, err)
+			}
+		}
+	}
+	for _, exp := range exps {
+		host := *exp.Spec.Host
+		var edges []string
+		for i := range routes {
+			if routeRole(&routes[i]) == tagRoleEdge && routeServesHost(&routes[i], host) {
+				edges = append(edges, routes[i].Name)
+			}
+		}
+		if len(edges) != 1 {
+			t.Errorf("experiment %s: edge routes for %s = %v, want one", exp.Name, host, edges)
+		}
+		if _, err := internalRouteFor(routes, host); err != nil {
+			t.Errorf("experiment %s: %v", exp.Name, err)
+		}
+	}
+
+	values := map[string]map[string]any{}
+	data, err = os.ReadFile(filepath.Join(dir, "values.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(data, &values); err != nil {
+		t.Fatalf("values.yaml: %v", err)
+	}
+	if values["manager"]["trafficBackend"] != TrafficBackendGateway || values["manager"]["groupEdgeIsolation"] != true {
+		t.Fatalf("values.yaml manager = %v, want the gateway backend and groupEdgeIsolation", values["manager"])
+	}
+}

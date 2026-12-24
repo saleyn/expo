@@ -1,0 +1,44 @@
+# The external routes. The platform owner writes them, and each rule strips the
+# inbound tag before the controller weights the route. Clients cannot set the
+# tag: a tag they send is removed here, and membership is decided by the weight.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: checkout
+  namespace: shop
+  annotations:
+    expo.aleynikov.org/tag-role: edge
+spec:
+  parentRefs:
+  - name: public-gateway
+  hostnames:
+  - checkout.example.com
+  rules:
+  - filters:
+    - type: RequestHeaderModifier
+      requestHeaderModifier:
+        remove: [x-expo-group, baggage]
+    backendRefs:
+    - name: checkout
+      port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: cart
+  namespace: shop
+  annotations:
+    expo.aleynikov.org/tag-role: edge
+spec:
+  parentRefs:
+  - name: public-gateway
+  hostnames:
+  - cart.example.com
+  rules:
+  - filters:
+    - type: RequestHeaderModifier
+      requestHeaderModifier:
+        remove: [x-expo-group, baggage]
+    backendRefs:
+    - name: cart
+      port: 80

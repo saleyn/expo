@@ -17,6 +17,8 @@ set -euo pipefail
 
 CLUSTER_NAME="${1:-expo-test}"
 IMG="${2:-localhost/expo:k3d}"
+# The tag propagation test app; the e2e specs name the same image.
+PROPAGATOR_IMG="localhost/expo-propagator:e2e"
 CLEANUP="${3:-true}"
 TRAFFIC_BACKEND="${TRAFFIC_BACKEND:-nginx}"
 # Pinned versions, shared with the CI workflows.
@@ -114,6 +116,13 @@ build_and_import_image() {
   make docker-build IMG="${IMG}" CONTAINER_TOOL=podman
   podman save -o "${WORKDIR}/controller.tar" "${IMG}"
   k3d_root image import "${WORKDIR}/controller.tar" -c "${CLUSTER_NAME}"
+  if [ "${TRAFFIC_BACKEND}" = "gateway" ]; then
+    echo "   Building the tag propagation test app ${PROPAGATOR_IMG}..."
+    CGO_ENABLED=0 go build -o "${WORKDIR}/propagator" ./test/images/propagator
+    podman build -f test/images/propagator/Dockerfile -t "${PROPAGATOR_IMG}" "${WORKDIR}"
+    podman save -o "${WORKDIR}/propagator.tar" "${PROPAGATOR_IMG}"
+    k3d_root image import "${WORKDIR}/propagator.tar" -c "${CLUSTER_NAME}"
+  fi
 }
 
 # The gateway backend needs the HTTPRoute kind before the controller starts, so
@@ -139,6 +148,7 @@ deploy_controller() {
     for _ in 1 2 3 4 5; do
       if kubectl get deployment expo-controller-manager -n expo-system -o yaml |
         sed "s/--traffic-backend=nginx/--traffic-backend=${TRAFFIC_BACKEND}/" |
+        sed -E 's/^( *)- --traffic-backend=(.*)$/&\n\1- --group-edge-isolation/' |
         kubectl replace -f -; then
         replaced=true
         break

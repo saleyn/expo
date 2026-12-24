@@ -21,6 +21,7 @@ package e2e
 
 import (
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -157,7 +158,9 @@ spec:
 		portForward = exec.Command("kubectl", "port-forward", "-n", envoyGatewayNS,
 			"svc/"+service, strconv.Itoa(port)+":80")
 		portForward.Env = os.Environ()
-		portForward.Stdout = GinkgoWriter
+		// kubectl writes a line for every connection to stdout, which floods the log
+		// under -ginkgo.v. Errors on stderr still reach the log.
+		portForward.Stdout = io.Discard
 		portForward.Stderr = GinkgoWriter
 		Expect(portForward.Start()).To(Succeed())
 		baseURL = "http://127.0.0.1:" + strconv.Itoa(port)

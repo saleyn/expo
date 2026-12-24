@@ -1,0 +1,155 @@
+# Switch to the Gateway API Backend
+
+Split experiments run on ingress-nginx by default: the controller creates a
+canary Ingress next to the production one. On the `gateway` backend it weights
+the production Gateway API `HTTPRoute` instead. Experiment files stay the same.
+This guide moves a cluster to the gateway backend.
+
+## Before you start
+
+- The controller is installed; see [Deployment](deployment.md).
+- You can change the manager's flags: its Helm values, or
+  `config/manager/manager.yaml` with kustomize.
+
+## 1. Install Gateway API and an implementation
+
+The controller needs the Gateway API CRDs and a Gateway implementation that
+serves `HTTPRoute` (`gateway.networking.k8s.io/v1`). Envoy Gateway, which the
+project's CI uses, installs both:
+
+```bash
+helm install eg oci://docker.io/envoyproxy/gateway-helm \
+  --namespace envoy-gateway-system --create-namespace --wait
+```
+
+Any conformant implementation works. Weights and exact header matches are Core
+support. Regular-expression header matching, which `match.cookie` uses, is
+Extended support; check your implementation before relying on it.
+
+## 2. Route production through an HTTPRoute
+
+Each host that split experiments use needs exactly one production `HTTPRoute`
+in the experiments' namespace that lists the host in `spec.hostnames`. For
+example:
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: public
+  namespace: production
+spec:
+  gatewayClassName: eg
+  listeners:
+  - name: http
+    protocol: HTTP
+    port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: api
+  namespace: production
+spec:
+  parentRefs:
+  - name: public
+  hostnames:
+  - api.example.com
+  rules:
+  - backendRefs:
+    - name: checkout     # the production Service
+      port: 80
+```
+
+The controller never creates or deletes a route. It adds the experiment Service
+to this route while an experiment runs, and restores the route when the
+experiment stops. If Argo CD or another GitOps tool manages the route with
+self-heal, tell it to ignore the route's rules, as
+[GitOps](api.md#traffic-backends) shows, or the tool and the controller keep
+undoing each other.
+
+## 3. Stop running split experiments
+
+Each backend undoes only its own routing, so a split experiment started on
+ingress-nginx would keep its canary Ingress after the switch. List them, then
+disable them or let them expire:
+
+```bash
+kubectl get experiments -A \
+  -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,TRAFFIC:.spec.traffic,ENABLED:.spec.enabled \
+  | awk 'NR==1 || ($3=="split" && $4=="true")'
+expo disable <name> -n <namespace>
+```
+
+Experiments in `none` or `all` mode do not depend on the backend and can keep
+running.
+
+## 4. Set the backend
+
+With Helm:
+
+```bash
+helm upgrade --install expo dist/chart --namespace expo-system \
+  --reuse-values --set manager.trafficBackend=gateway
+```
+
+With kustomize, set `--traffic-backend=gateway` in the manager's `args` in
+`config/manager/manager.yaml` and apply it.
+
+`auto` picks `gateway` when the cluster serves `HTTPRoute` and `nginx`
+otherwise, once at startup. An explicit `gateway` on a cluster without the
+`HTTPRoute` kind stops the manager at startup, which makes a missing
+prerequisite obvious.
+
+Confirm the backend the manager resolved:
+
+```bash
+kubectl -n expo-system rollout status deployment/expo-controller-manager
+kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager \
+  | grep 'Resolved traffic backend'
+```
+
+## 5. Check with one experiment
+
+Apply a split experiment for the host:
+
+```yaml
+# checkout-v2.yaml
+branch: feature/checkout-v2
+namespace: production
+traffic: split
+trafficPercent: 10
+host: api.example.com
+```
+
+```bash
+expo apply -f checkout-v2.yaml
+kubectl get experiment experiment-dyn-checkout-v2 -n production \
+  -o jsonpath='{.status.conditions[?(@.type=="TrafficRouted")].message}{"\n"}'
+kubectl get httproute api -n production -o yaml
+```
+
+The condition reads `Traffic routing configured for mode: split (backend:
+gateway)`. The route's rule now sends weight 90 to `checkout` and weight 10 to
+`experiment-dyn-checkout-v2-svc`, and its `expo.aleynikov.org/split` annotation
+records the original weights. Disable the experiment and the route returns to
+its original rules:
+
+```bash
+expo disable experiment-dyn-checkout-v2 -n production --force
+kubectl get httproute api -n production -o jsonpath='{.spec.rules}{"\n"}'
+```
+
+## If the split is not applied
+
+`TrafficRouted` turns `False` with reason `TrafficConfigError`, and its message
+names the problem: no route for the host, more than one, or a Gateway API limit
+on weights or rules. [Split not applied on the gateway
+backend](troubleshooting.md#split-not-applied-on-the-gateway-backend) lists the
+fixes.
+
+## Next
+
+With the gateway backend in place, experiments in several services can share
+one membership decision. See
+[Share an experiment across services](tag-propagation.md).

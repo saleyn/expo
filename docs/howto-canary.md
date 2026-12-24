@@ -1,0 +1,168 @@
+# Run a Canary
+
+This guide takes a feature branch from an isolated experiment to a share of
+real traffic, and then to promotion or rollback. It uses the branch
+`feature/checkout-v2` in the namespace `production`, behind the host
+`api.example.com`.
+
+## Before you start
+
+- The controller is installed; see [Deployment](deployment.md).
+- The `expo` CLI is on your `PATH`; see [CLI Reference](cli.md).
+- The host has a production route that the traffic backend can weight. On the
+  default `nginx` backend that is a production Ingress for `api.example.com`; on
+  the `gateway` backend it is one `HTTPRoute` that lists the host. See
+  [Traffic backends](api.md#traffic-backends).
+- An image for the branch exists. Without `image`, the controller runs
+  `<repository>:feature-checkout-v2`; see [Image](experiment-file.md#image).
+
+## 1. Run it with no traffic
+
+Start isolated, so the new code runs next to production with no user traffic:
+
+```yaml
+# checkout-v2.yaml
+branch: feature/checkout-v2
+namespace: production
+replicas: 2
+traffic: none
+ttl: 7d
+```
+
+```bash
+expo apply -f checkout-v2.yaml
+expo list -n production
+```
+
+Wait until the phase is `Running` and the pods are ready (`2/2`). If it stays
+`Pending` or turns `Failed`, `expo get experiment-dyn-checkout-v2 -n production`
+shows the conditions; [Troubleshooting](troubleshooting.md) explains each one.
+
+The TTL is a safety net: if the canary is forgotten, the controller disables it
+after seven days.
+
+## 2. Send only your own requests
+
+Before real users reach it, route only requests that carry a header. Set
+`trafficPercent: 0` with a `match` rule:
+
+```yaml
+branch: feature/checkout-v2
+namespace: production
+replicas: 2
+traffic: split
+trafficPercent: 0
+host: api.example.com
+match:
+  header:
+    name: X-Experiment
+    value: checkout-v2
+ttl: 7d
+```
+
+```bash
+expo apply -f checkout-v2.yaml
+curl -H 'X-Experiment: checkout-v2' https://api.example.com/checkout
+```
+
+Requests with the header reach the experiment, and every other request stays on
+production. Check the experiment's logs to see your requests arrive:
+
+```bash
+kubectl logs -n production -l experiment-name=experiment-dyn-checkout-v2 -f
+```
+
+## 3. Open it to a small share
+
+Give it 5% of the host's other requests. The header rule keeps working, so
+testers still reach it every time:
+
+```bash
+expo set-traffic experiment-dyn-checkout-v2 -n production --mode split --percent 5
+```
+
+`expo set-traffic` changes the live object. If you keep the file as the source
+of truth instead, set `trafficPercent: 5` and run `expo apply` again. A later
+`expo apply` sets the share back to what the file says, so pick one way and
+stay with it.
+
+Check that the routing took effect:
+
+```bash
+expo list -n production
+kubectl get experiment experiment-dyn-checkout-v2 -n production \
+  -o jsonpath='{.status.trafficServing}{"\n"}{.status.conditions[?(@.type=="TrafficRouted")].message}{"\n"}'
+```
+
+`trafficServing` shows `5%`, and the `TrafficRouted` condition reads
+`Traffic routing configured for mode: split (backend: nginx)`, or `gateway`. On
+`nginx` the canary Ingress is `experiment-dyn-checkout-v2-canary`; on `gateway`
+the production `HTTPRoute` now lists `experiment-dyn-checkout-v2-svc`.
+
+## 4. Watch it
+
+Compare the experiment with production before each step up:
+
+- Your application's own metrics, split by the pod label `experiment=true`, for
+  error rate and latency.
+- The experiment's logs, as in step 2.
+- `expo_experiment_traffic_percent` and `expo_experiment_pods_ready`, from the
+  manager; see [Monitor experiments](howto-monitoring.md).
+
+## 5. Ramp up
+
+Raise the share in steps, and watch between them:
+
+```bash
+expo set-traffic experiment-dyn-checkout-v2 -n production --percent 25
+expo set-traffic experiment-dyn-checkout-v2 -n production --percent 50
+```
+
+Each step needs enough replicas to carry its share. Raise `replicas` in the file
+and apply it, or scale before the step.
+
+## 6. Roll back
+
+To stop sending traffic but keep the pods for debugging:
+
+```bash
+expo set-traffic experiment-dyn-checkout-v2 -n production --mode none
+```
+
+To remove the experiment's pods and routing:
+
+```bash
+expo disable experiment-dyn-checkout-v2 -n production
+```
+
+Either way the controller restores the production routing: it deletes the
+canary Ingress, or puts the `HTTPRoute`'s weights back as they were. The
+`Experiment` stays, with its status, until you delete it.
+
+## 7. Promote
+
+Expo does not promote the experiment into production. When the canary looks
+good, merge the branch and release production the way you normally do. Then
+retire the experiment:
+
+```bash
+expo disable experiment-dyn-checkout-v2 -n production
+kubectl delete experiment experiment-dyn-checkout-v2 -n production   # optional
+```
+
+To have the merge do this for you, set `disableOnMerge: true` in the file and
+set up the git webhook; see [Webhook Setup](webhook-setup.md). Deleting the
+branch disables the experiment too.
+
+## Variations
+
+- **Load instead of a share of one host.** `traffic: all` adds the experiment's
+  pods to the production pool, so it serves about `replicas / (production pods +
+  replicas)` of the traffic of every production Service. See
+  [Mode: all](api.md#mode-all-shared-pool).
+- **Several services.** A canary is split at the edge, so the services it calls
+  stay on production. To test a change that spans services, see
+  [Share an experiment across services](tag-propagation.md).
+- **Synced mode.** With Argo CD owning the experiment there is no `Experiment`
+  object to change: the share comes from Git, and each step is a commit; see
+  [Manage experiments with Helm and Argo CD](helm-templating-dual-mode.md).

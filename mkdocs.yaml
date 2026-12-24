@@ -67,9 +67,14 @@ nav:
     - Experiment configuration: config-overrides.md
     - Metrics: metrics.md
   - Examples: examples.md
+  - How-to:
+    - Run a canary: howto-canary.md
+    - Switch to the Gateway API backend: howto-gateway-backend.md
+    - Run experiments across several clusters: howto-multi-cluster.md
+    - Monitor experiments and set up alerts: howto-monitoring.md
+    - Clean up experiments when a branch merges: webhook-setup.md
+    - Share an experiment across services: tag-propagation.md
+    - Manage experiments with Helm and Argo CD: helm-templating-dual-mode.md
   - Guides:
-    - Dual-mode templating: helm-templating-dual-mode.md
-    - Webhook setup: webhook-setup.md
-    - Tag propagation: tag-propagation.md
     - Best practices: best-practices.md
     - Troubleshooting: troubleshooting.md

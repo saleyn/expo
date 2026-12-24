@@ -133,10 +133,11 @@ Failed Experiments:
 count(expo_experiment_info{phase="Failed"})
 ```
 
-TTL disables per hour, for each namespace:
+Auto-disables per hour, by reason. The counter has no namespace label: it
+counts disables across the whole cluster.
 
 ```promql
-sum by (namespace) (increase(expo_experiment_auto_disables_total{reason="ttl"}[1h]))
+sum by (reason) (increase(expo_experiment_auto_disables_total[1h]))
 ```
 
 Git webhook signature rejections in the last 15 minutes:

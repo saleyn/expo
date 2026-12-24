@@ -1,6 +1,8 @@
 # Deployment Guide
 
-This guide covers deploying Expo to production Kubernetes clusters with high availability and webhook support.
+This guide covers installing and running the Expo controller: the install
+options, every manager flag, high availability, git and admission webhooks,
+metrics, several clusters and hardening.
 
 ## Prerequisites
 
@@ -8,28 +10,24 @@ This guide covers deploying Expo to production Kubernetes clusters with high ava
 - kubectl configured with cluster access
 - RBAC permissions to create cluster-wide resources
 - (Optional, for split traffic) ingress-nginx, or the Gateway API CRDs with a
-  Gateway implementation; see [Choose the Traffic Backend](#4-choose-the-traffic-backend-optional)
+  Gateway implementation; see [Choose the Traffic Backend](#3-choose-the-traffic-backend-optional)
 
-## Quick Start
+## Install
 
-### 1. Install CRD
+### 1. Deploy the Controller
 
-```bash
-kubectl apply -f config/crd/bases/expo.aleynikov.org_experiments.yaml
-```
+Each option installs the CRD, the RBAC and the manager in `expo-system`.
 
-### 2. Deploy Controller
-
-Install the controller with kustomize or with Helm. Both deploy the same
-manager, RBAC and CRD; pick the one your cluster tooling uses.
-
-**Kustomize** (manifests in `config/`, edited in place or through overlays):
+**Release manifest** (no checkout needed). It is rendered from the kustomize
+manifests in `config/`, so it runs 2 replicas and starts the git webhook
+server on `:8444`:
 
 ```bash
-kubectl apply -f config/manager/manager.yaml
+kubectl apply -f https://github.com/saleyn/expo/releases/latest/download/install.yaml
 ```
 
-**Helm** (chart in `dist/chart`, configured through values):
+**Helm** (chart in `dist/chart`, configured through values). The chart runs 1
+replica by default; see [High Availability](#high-availability):
 
 ```bash
 helm install expo dist/chart --namespace expo-system --create-namespace
@@ -39,14 +37,20 @@ The chart installs `ghcr.io/saleyn/expo` at the chart's `appVersion`. Set
 `manager.image.tag` for another release, or `make helm-deploy IMG=<image>` from
 a checkout.
 
-Verify deployment:
+**From a checkout** with kustomize, using your own image:
 
 ```bash
-kubectl get pod -n expo-system
+make deploy IMG=<registry>/expo:<tag>
+```
+
+Verify the deployment:
+
+```bash
+kubectl -n expo-system rollout status deployment/expo-controller-manager
 kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager
 ```
 
-### 3. Configure Cluster Name (Optional)
+### 2. Configure Cluster Name (Optional)
 
 ```bash
 kubectl create configmap cluster-info -n expo-system \
@@ -60,9 +64,10 @@ pod starts, so after changing the name restart the manager:
 `kubectl rollout restart deployment/expo-controller-manager -n expo-system`.
 
 An experiment with `targetClusters` runs only on a controller whose name is in
-that list; the others skip it.
+that list; the others skip it. See
+[Run experiments across several clusters](howto-multi-cluster.md).
 
-### 4. Choose the Traffic Backend (Optional)
+### 3. Choose the Traffic Backend (Optional)
 
 Split traffic runs on ingress-nginx by default. To weight Gateway API
 `HTTPRoute`s instead, set the manager's `--traffic-backend` flag.
@@ -97,102 +102,117 @@ kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager | 
 
 Experiment files do not change between backends. The gateway backend's
 prerequisites, and how it edits the production route, are in
-[Traffic backends](api.md#traffic-backends). Disable running split experiments
-before switching backends.
+[Traffic backends](api.md#traffic-backends); the steps are in
+[Switch to the Gateway API backend](howto-gateway-backend.md). Disable running
+split experiments before switching backends.
 
-## High Availability Setup
+## Manager Flags
 
-The default deployment uses 2 replicas with leader election:
+The manager is configured by its command-line flags. With kustomize, edit the
+`args` of the manager container in `config/manager/manager.yaml`. With Helm,
+use the chart value where there is one, and otherwise add the flag to
+`manager.args`. `manager.args` replaces the chart's default list, so keep
+`--leader-elect` and `--git-webhook-addr=:8444` in it:
 
-```yaml
-replicas: 2  # 2 controller instances
+```bash
+helm upgrade --install expo dist/chart --namespace expo-system \
+  --set-json 'manager.args=["--leader-elect","--git-webhook-addr=:8444","--experiment-image-repository=registry.example.com/apps/checkout"]'
 ```
+
+**Expo flags**
+
+| Flag | Default | Chart value | Meaning |
+|---|---|---|---|
+| `--traffic-backend` | `nginx` | `manager.trafficBackend` | Data plane for split traffic: `nginx`, `gateway` or `auto`. |
+| `--group-edge-isolation` | `false` | `manager.groupEdgeIsolation` | Declares that the edge routes strip inbound experiment tags. `experimentGroup` needs it. |
+| `--git-webhook-addr` | empty (off) | `manager.args` (default `:8444`) | Address of the git webhook server. Empty turns it off. |
+| `--valid-cluster-names` | empty (any) | `manager.args` | Comma-separated cluster names that `targetClusters` may use. The admission webhook enforces it. |
+| `--experiment-image-repository` | `ghcr.io/saleyn/experiment-k8s-controller` | `manager.args` | Repository of experiments that set no `image`. The branch is the tag, with each `/` as `-`. |
+
+**Controller-runtime flags**
+
+| Flag | Default | Chart value | Meaning |
+|---|---|---|---|
+| `--leader-elect` | `false` | `manager.args` (on by default) | Leader election, so that only one replica reconciles. Keep it on with more than one replica. |
+| `--metrics-bind-address` | `0` (off) | `metrics.enabled`, `metrics.port` | Address of the metrics endpoint. The manifests use `:8080`. |
+| `--metrics-secure` | `true` | `metrics.secure` | Serve metrics over HTTPS with token authentication. `false` serves plain HTTP. |
+| `--metrics-cert-path`, `--metrics-cert-name`, `--metrics-cert-key` | empty, `tls.crt`, `tls.key` | `certManager.enabled` | Serving certificate of the metrics endpoint. Without one the manager makes a self-signed certificate. |
+| `--health-probe-bind-address` | `:8081` | `manager.healthProbe.port` | Address of `/healthz` and `/readyz`. |
+| `--webhook-port` | `9443` | `webhook.enabled`, `webhook.port` | Port of the admission webhook server. `-1` turns it off. The kustomize manifests use `8443`. |
+| `--webhook-cert-path`, `--webhook-cert-name`, `--webhook-cert-key` | empty, `tls.crt`, `tls.key` | `certManager.enabled` | Serving certificate of the admission webhook. |
+| `--enable-http2` | `false` | `manager.args` | Allow HTTP/2 on the metrics and webhook servers. |
+| `--zap-log-level`, `--zap-encoder` | `debug`, `console` | `manager.args` | Log level and format. The manager logs in zap's development mode, hence the defaults; see [Logging](#logging). |
+
+The manager also reads environment variables: `CLUSTER_NAME` (see
+[Configure Cluster Name](#2-configure-cluster-name-optional)) and one git
+webhook secret per provider (see [Git Webhooks](#git-webhooks)).
+
+## High Availability
+
+The kustomize manifests and the release manifest run 2 replicas. The chart runs
+1 by default; raise it with `manager.replicas`:
+
+```bash
+helm upgrade --install expo dist/chart --namespace expo-system \
+  --set manager.replicas=2
+```
+
+With kustomize, set `spec.replicas` in `config/manager/manager.yaml`.
 
 ### How It Works
 
-- Both controllers run simultaneously
-- Only the **leader** actively reconciles experiments
-- Other replicas are **standby** (hot backup)
-- Automatic failover within seconds
-- Uses Kubernetes Lease resource for leader election
+- Every replica runs and keeps its own cache of the objects it watches.
+- Leader election, through the Lease `1c790434.experimental.k8s.io` in
+  `expo-system`, picks one leader. Only the leader reconciles experiments.
+- The other replicas are standby. One takes over within seconds when the
+  leader stops.
+- Only the leader exports the `expo_experiment_*` gauges and counts
+  auto-disables. Git webhook and admission requests reach whichever replica
+  the Service picks. Scrape every replica and sum counters across pods; see
+  [Metrics](#metrics).
 
-### For Higher Availability
+Each replica holds its own watches on the API server, so a replica costs one
+more set of watches and its memory, even while it is standby. Two replicas are
+enough for most clusters.
 
-Increase replicas in `config/manager/manager.yaml`:
+## Git Webhooks
 
-```yaml
-spec:
-  replicas: 3  # or more
-```
+The git webhook server disables experiments when their branch is deleted, or
+merged with `disableOnMerge: true`. It runs when `--git-webhook-addr` is set,
+which both the release manifest and the chart do (`:8444`).
 
-Each replica adds minimal resource overhead (uses shared etcd through leader election).
-
-## Webhook Setup
-
-For automatic experiment cleanup on branch events:
-
-### 1. Create TLS Certificate
-
-The controller needs a certificate for secure webhook communication:
-
-```bash
-# Generate self-signed certificate (dev)
-openssl req -x509 -newkey rsa:2048 -keyout webhook.key -out webhook.crt \
-  -days 365 -nodes -subj "/CN=expo-webhook-service.expo-system.svc"
-
-# Create secret
-kubectl create secret tls webhook-server-cert \
-  --cert=webhook.crt \
-  --key=webhook.key \
-  -n expo-system
-```
-
-For production, use a proper certificate authority or cert-manager:
+The server speaks plain HTTP on `/webhook/github`, `/webhook/gitlab` and
+`/webhook/gitea`. The release and kustomize manifests expose it as
+`git-webhook-service` (port 80, targeting 8444). The chart's own
+`git-webhook-service` targets `webhook.port` rather than the git webhook port,
+so with Helm create this Service instead:
 
 ```bash
-# Install cert-manager (if not already installed)
-kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.12.0/cert-manager.yaml
-
-# Create Certificate resource
 kubectl apply -f - <<EOF
-apiVersion: cert-manager.io/v1
-kind: Certificate
+apiVersion: v1
+kind: Service
 metadata:
-  name: webhook-server-cert
+  name: expo-git-webhook
   namespace: expo-system
 spec:
-  secretName: webhook-server-cert
-  duration: 8760h  # 1 year
-  renewBefore: 720h  # 30 days
-  commonName: expo-webhook-service.expo-system.svc
-  dnsNames:
-  - expo-webhook-service
-  - expo-webhook-service.expo-system
-  - expo-webhook-service.expo-system.svc
-  issuerRef:
-    name: selfsigned
-    kind: Issuer
----
-apiVersion: cert-manager.io/v1
-kind: Issuer
-metadata:
-  name: selfsigned
-  namespace: expo-system
-spec:
-  selfSigned: {}
+  selector:
+    app.kubernetes.io/name: expo-controller-manager
+    control-plane: controller-manager
+  ports:
+  - name: git-webhook
+    port: 80
+    targetPort: 8444
 EOF
 ```
 
-### 2. Expose Webhook Service
-
-The webhook service is exposed within the cluster on port 443. To receive external webhooks, create an Ingress:
+Put TLS in front of the Service with an Ingress or load balancer:
 
 ```bash
 kubectl apply -f - <<EOF
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: expo-webhook
+  name: expo-git-webhook
   namespace: expo-system
 spec:
   ingressClassName: nginx
@@ -208,38 +228,22 @@ spec:
         pathType: Prefix
         backend:
           service:
-            name: expo-webhook-service
+            name: git-webhook-service   # expo-git-webhook with Helm
             port:
-              number: 443
+              number: 80
 EOF
 ```
 
-Replace `webhook.example.com` with your domain.
+Replace `webhook.example.com` with your domain. Each provider's requests are
+checked against that provider's secret, read from `GITHUB_WEBHOOK_SECRET`,
+`GITLAB_WEBHOOK_SECRET` or `GITEA_WEBHOOK_SECRET`; the manifests fill them from
+the Secrets `github-webhook-secret`, `gitlab-webhook-secret` and
+`gitea-webhook-secret` (key `secret`). The provider settings are in
+[Webhook Setup](webhook-setup.md).
 
-### 3. Configure Admission Webhook Validation
+## Admission Validation
 
-The admission webhook validates experiment specifications at the Kubernetes API level, including cluster targeting. To restrict `targetClusters` to known names, pass the manager flag `--valid-cluster-names`:
-
-```bash
-helm upgrade --install expo dist/chart --namespace expo-system \
-  --set-json 'manager.args=["--leader-elect","--git-webhook-addr=:8444","--valid-cluster-names=us-west-1,us-east-1,eu-central-1,ap-southeast-1"]'
-```
-
-`manager.args` replaces the chart's default list, so keep its two defaults, as
-above. The webhook then rejects an experiment whose `targetClusters` names a
-cluster outside the list.
-
-**Example validation error:**
-```
-kubectl apply -f invalid-cluster.yaml
-# Error from server (Forbidden): error when creating "invalid-cluster.yaml": 
-# admission webhook "experiments.expo.aleynikov.org" denied the request: 
-# Invalid cluster name 'nonexistent'. Valid clusters: us-west-1, us-east-1, eu-central-1, ap-southeast-1
-```
-
-**To allow experiments on any cluster**, leave out `--valid-cluster-names`.
-
-### 4. Enable Admission Validation
+### 1. Enable the Admission Webhook
 
 The admission webhook checks each Experiment when it is created or updated, and
 the API server rejects an invalid one before it is stored. It is not part of the
@@ -249,53 +253,106 @@ default deployment, because it needs cert-manager in the cluster:
 kubectl apply -k config/webhook
 ```
 
-This creates a self-signed Issuer and a serving Certificate, stored in the
+This creates the Service `webhook-service` (port 443, targeting 8443), a
+self-signed Issuer and a serving Certificate, stored in the
 `webhook-server-cert` Secret that the controller already mounts, and a
 ValidatingWebhookConfiguration named `experiments.expo.aleynikov.org` that
 cert-manager fills with the CA. Experiments must then be named `experiment-dyn-*`,
 and split experiments must set `host`, as the rules in [api.md](api.md) describe.
 
-### 5. Configure Git Provider Webhook
+### 2. Restrict Cluster Names (Optional)
 
-See [webhook-setup.md](webhook-setup.md) for provider-specific configuration.
+To restrict `targetClusters` to known names, pass the manager flag
+`--valid-cluster-names`:
+
+```bash
+helm upgrade --install expo dist/chart --namespace expo-system \
+  --set-json 'manager.args=["--leader-elect","--git-webhook-addr=:8444","--valid-cluster-names=us-west-1,us-east-1,eu-central-1,ap-southeast-1"]'
+```
+
+The webhook then rejects an experiment whose `targetClusters` names a cluster
+outside the list:
+
+```
+kubectl apply -f invalid-cluster.yaml
+# Error from server (Forbidden): error when creating "invalid-cluster.yaml":
+# admission webhook "experiments.expo.aleynikov.org" denied the request:
+# Invalid cluster name 'nonexistent'. Valid clusters: us-west-1, us-east-1, eu-central-1, ap-southeast-1
+```
+
+To allow experiments on any cluster, leave out `--valid-cluster-names`.
 
 ## Monitoring and Logging
 
 ### Metrics
 
-Prometheus metrics are exposed on port 8080:
+The metrics endpoint listens on port 8080, over HTTPS with bearer-token
+authentication. The token's identity needs the ClusterRole `metrics-reader`.
+Every replica serves its own metrics, and only the leader exports the
+`expo_experiment_*` gauges, so look at each pod rather than through the
+Service:
 
 ```bash
-# Port forward to access metrics
-kubectl port-forward -n expo-system \
-  deployment/expo-controller-manager 8080:8080
-
-# Query metrics (served over HTTPS; requires a bearer token)
+kubectl create clusterrolebinding expo-metrics-me \
+  --clusterrole=metrics-reader \
+  --serviceaccount=expo-system:expo-controller-manager
 TOKEN=$(kubectl create token expo-controller-manager -n expo-system)
-curl -k -H "Authorization: Bearer $TOKEN" https://localhost:8080/metrics
+
+for pod in $(kubectl get pods -n expo-system -l control-plane=controller-manager -o name); do
+  kubectl port-forward -n expo-system "$pod" 8080:8080 >/dev/null & pf=$!
+  sleep 2
+  echo "== $pod"
+  curl -sk -H "Authorization: Bearer $TOKEN" https://localhost:8080/metrics | grep -c '^expo_experiment_info'
+  kill $pf
+done
 ```
 
-Add to Prometheus scrape config:
+The leader prints the number of experiments, and the standby prints `0`.
+
+With the Prometheus Operator, set `prometheus.enabled=true` in the chart for a
+ServiceMonitor. With a plain Prometheus, scrape every manager pod. Its service
+account needs the `metrics-reader` ClusterRole:
 
 ```yaml
-- job_name: 'expo-controller'
+- job_name: expo-controller
+  honor_labels: true   # keep the experiment's namespace label on expo_* series
+  scheme: https
+  authorization:
+    credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+  tls_config:
+    insecure_skip_verify: true   # the manager's certificate is self-signed
   kubernetes_sd_configs:
   - role: pod
     namespaces:
       names:
       - expo-system
   relabel_configs:
-  - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+  - source_labels: [__meta_kubernetes_pod_label_control_plane]
     action: keep
-    regex: expo-controller-manager
+    regex: controller-manager
+  - source_labels: [__meta_kubernetes_pod_container_port_number]
+    action: keep
+    regex: "8080"
+  - source_labels: [__meta_kubernetes_namespace]
+    target_label: namespace
+  - source_labels: [__meta_kubernetes_pod_name]
+    target_label: pod
 ```
+
+The `namespace` and `pod` labels name the scraped manager pod. The `expo_*`
+series carry their own `namespace` label, the experiment's namespace, and
+`honor_labels: true` keeps it. Without it, Prometheus moves the experiment's
+namespace to `exported_namespace`.
+
+Every series is described in [Metrics](metrics.md), and
+[Monitor experiments and set up alerts](howto-monitoring.md) walks through
+dashboards and alerts.
 
 ### Logging
 
 View controller logs:
 
 ```bash
-# Real-time logs
 kubectl logs -n expo-system -f \
   -l app.kubernetes.io/name=expo-controller-manager
 ```
@@ -313,49 +370,20 @@ helm upgrade --install expo dist/chart --namespace expo-system \
 
 ## Multi-Cluster Deployment
 
-To deploy across multiple clusters:
-
-1. **Deploy to each cluster** with different cluster names:
-
-```bash
-# Cluster 1: us-west-1
-kubectl config use-context us-west-1
-helm upgrade --install expo dist/chart --namespace expo-system --create-namespace
-kubectl create configmap cluster-info -n expo-system \
-  --from-literal=cluster-name=us-west-1
-
-# Cluster 2: eu-central-1
-kubectl config use-context eu-central-1
-helm upgrade --install expo dist/chart --namespace expo-system --create-namespace
-kubectl create configmap cluster-info -n expo-system \
-  --from-literal=cluster-name=eu-central-1
-```
-
-2. **Apply the same experiment file to every cluster**:
-
-```yaml
-# checkout-v2.yaml
-branch: feature/checkout-v2
-targetClusters:
-  - us-west-1
-  - eu-central-1
-```
-
-```bash
-for ctx in us-west-1 eu-central-1 ap-southeast-1; do
-  kubectl config use-context "$ctx"
-  expo apply -f checkout-v2.yaml
-done
-```
-
-The Experiment exists on every cluster, but only the controllers in the
-listed clusters create its workload. The others skip it.
+Install the controller in each cluster with its own cluster name, then apply
+the same experiment file everywhere. Only the clusters in its `targetClusters`
+create the workload. The steps are in
+[Run experiments across several clusters](howto-multi-cluster.md).
 
 ## Security Hardening
 
 ### 1. Network Policies
 
-Restrict traffic to the controller:
+Allow only the traffic the controller serves: metrics from your monitoring
+namespace, admission requests from the API server, and git webhooks from the
+ingress controller. The chart can create the metrics policy with
+`networkPolicy.enabled=true`. A full policy looks like this; adjust the
+namespaces to your cluster:
 
 ```bash
 kubectl apply -f - <<EOF
@@ -367,30 +395,40 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: expo-controller-manager
+      control-plane: controller-manager
   policyTypes:
   - Ingress
   ingress:
-  - from:
+  - from:  # metrics
     - namespaceSelector:
         matchLabels:
-          name: expo-system
+          kubernetes.io/metadata.name: monitoring
     ports:
     - protocol: TCP
-      port: 8080  # metrics
-  - from:
-    - namespaceSelector:  # for webhook
-      matchLabels:
-        name: kube-system
+      port: 8080
+  - ports:  # admission webhook, called by the API server
+    - protocol: TCP
+      port: 8443
+  - from:  # git webhooks, through the ingress controller
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
     ports:
     - protocol: TCP
-      port: 8443  # webhook
+      port: 8444
+  - ports:  # kubelet probes
+    - protocol: TCP
+      port: 8081
 EOF
 ```
 
-### 2. Pod Security Policy
+The API server's source address varies by cluster, so the admission rule above
+admits any source on 8443.
 
-Enable restricted PSP:
+### 2. Pod Security Admission
+
+Enforce the `restricted` Pod Security Standard on the controller's namespace.
+The manager pod already meets it:
 
 ```bash
 kubectl label namespace expo-system \
@@ -400,7 +438,9 @@ kubectl label namespace expo-system \
 
 ### 3. RBAC
 
-The controller uses minimal required permissions. Review ClusterRole permissions in `config/manager/manager.yaml`.
+The manager runs as the service account `expo-controller-manager`, bound to the
+ClusterRole `manager-role` by `manager-rolebinding`. The role is generated from
+the controller's RBAC markers into `config/rbac/role.yaml`; review it there.
 
 Verify permissions:
 
@@ -414,13 +454,13 @@ kubectl auth can-i create deployments \
 
 ### 4. Secret Management
 
-Use sealed secrets or external secret management for webhook secrets:
+Use sealed secrets or external secret management for git webhook secrets:
 
 ```bash
 # Example with sealed-secrets
 kubectl create secret generic github-webhook-secret \
   --from-literal=secret=your-secret \
-  -n expo-system | kubeseal -f -
+  -n expo-system --dry-run=client -o yaml | kubeseal -o yaml | kubectl apply -f -
 ```
 
 ## Troubleshooting
@@ -435,24 +475,19 @@ kubectl logs -n expo-system deployment/expo-controller-manager
 kubectl describe pod -n expo-system -l app.kubernetes.io/name=expo-controller-manager
 
 # Check RBAC
-kubectl get clusterrole expo-controller-manager -o yaml
-kubectl get clusterrolebinding expo-controller-manager -o yaml
+kubectl get clusterrole manager-role -o yaml
+kubectl get clusterrolebinding manager-rolebinding -o yaml
 ```
 
-### Webhook not working
+### Git webhook not working
 
 ```bash
-# Check service
-kubectl get svc -n expo-system expo-webhook-service
+# Check the Service (expo-git-webhook with Helm)
+kubectl get svc -n expo-system git-webhook-service
 
-# Check certificate
-kubectl get secret -n expo-system webhook-server-cert
-
-# Test webhook connectivity
-kubectl port-forward -n expo-system \
-  svc/expo-webhook-service 8443:443
-
-curl -k https://localhost:8443/health
+# Test the server directly
+kubectl port-forward -n expo-system svc/git-webhook-service 8444:80
+curl http://localhost:8444/health
 ```
 
 ### High CPU/Memory usage
@@ -462,7 +497,7 @@ curl -k https://localhost:8443/health
 kubectl top pod -n expo-system
 
 # Check for excessive reconciliations
-kubectl logs -n expo-system deployment/expo-controller-manager | grep -c "Reconciling"
+kubectl logs -n expo-system deployment/expo-controller-manager | grep -c "Reconciling Experiment"
 
 # Increase resource limits
 kubectl set resources deployment/expo-controller-manager \
@@ -473,18 +508,16 @@ kubectl set resources deployment/expo-controller-manager \
 
 ## Upgrade
 
-To upgrade the controller:
+With Helm, upgrade the release; with kustomize or the release manifest, apply
+the new release's manifest:
 
 ```bash
-# Edit image in deployment
-kubectl set image deployment/expo-controller-manager \
-  -n expo-system \
-  manager=expo:new-version
+helm upgrade expo dist/chart --namespace expo-system --reuse-values \
+  --set manager.image.tag=<version>
+# or
+kubectl apply -f https://github.com/saleyn/expo/releases/download/<version>/install.yaml
 
-# Monitor rollout
 kubectl rollout status deployment/expo-controller-manager -n expo-system
-
-# Check for errors
 kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager
 ```
 
@@ -508,18 +541,26 @@ kubectl get configmap,service,ingress -A -l experiment=true | grep experiment-ex
 
 ## Uninstall
 
-To remove the controller:
+Disable running experiments first, so that each one restores the production
+routing it changed. Then remove the controller:
 
 ```bash
-# Delete deployment
-kubectl delete -f config/manager/manager.yaml
+helm uninstall expo -n expo-system   # Helm; the chart keeps the CRD
+# or
+make undeploy                        # kustomize, from a checkout
+# or
+kubectl delete -f https://github.com/saleyn/expo/releases/latest/download/install.yaml
+```
 
-# Delete CRD (WARNING: deletes all experiments)
-kubectl delete -f config/crd/bases/expo.aleynikov.org_experiments.yaml
+Deleting the CRD deletes every Experiment:
+
+```bash
+kubectl delete crd experiments.expo.aleynikov.org
 ```
 
 ## See Also
 
 - [CLI Reference](cli.md) - Using the expo command
 - [Webhook Setup](webhook-setup.md) - Git webhook configuration
-- [Architecture](https://github.com/saleyn/expo/blob/main/openspec/changes/archive/2026-12-21-add-experiment-controller-core/design.md) - Design decisions
+- [Architecture](architecture.md) - Components, the reconcile loop and traffic
+  routing

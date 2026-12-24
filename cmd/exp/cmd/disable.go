@@ -52,9 +52,9 @@ traffic routing and removes the pods, services and ingresses it created. The
 Experiment resource itself is kept, so it can be reviewed.
 
 Example:
-  expo disable checkout-v2
-  expo disable payment-retry -n production
-  expo disable auth-upgrade --force`,
+  expo disable experiment-dyn-checkout-v2
+  expo disable experiment-dyn-payment-retry -n production
+  expo disable experiment-dyn-auth-upgrade --force`,
 		Aliases: []string{"stop", "cleanup"},
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

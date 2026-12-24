@@ -136,9 +136,9 @@ match the CRD exactly.
 | `config` | map of string to string | none | no | Settings for the experiment. Dynamic mode mounts them as files under `/etc/config`; synced mode sets them as environment variables. See [Experiment Configuration](config-overrides.md). |
 | `enabled` | boolean | `true` | no | `false` disables the experiment without deleting it. |
 | `ttl` | duration string | none (no expiry) | no | Dynamic mode only. Example: `7d`, `48h`, `1h30m`. |
-| `disableOnMerge` | boolean | unset | no | When `true`, the admission webhook disables the experiment when a merge event arrives for its branch. |
-| `gitProvider` | `github`, `gitlab` or `gitea` | unset | no | Git host that sends the merge event. |
-| `gitWebhookSecret` | string | unset | no | Webhook secret reference. Keep the secret value out of the file; store it in a Kubernetes Secret. |
+| `disableOnMerge` | boolean | unset | no | When `true`, the git webhook server disables the experiment when a merge event arrives for its branch. See [Webhook Setup](webhook-setup.md). |
+| `gitProvider` | `github`, `gitlab` or `gitea` | unset | no | Informational. Lint checks the value; the controller does not read it. |
+| `gitWebhookSecret` | string | unset | no | Informational. The controller does not read it: the git webhook server checks signatures with one secret per provider, set on the manager. Never put a secret value here. |
 | `targetClusters` | list of strings | none | no | Full name for `clusters`. |
 
 ### Traffic Modes

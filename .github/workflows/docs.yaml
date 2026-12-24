@@ -1,11 +1,21 @@
 name: Docs
 
+# The only workflow that documentation-only changes run. Pull requests build the
+# site and check the README; pushes to main also publish the site.
 on:
   push:
     branches: [main]
     paths:
       - 'docs/**'
       - 'examples/**'
+      - 'README.md'
+      - 'mkdocs.yaml'
+      - '.github/workflows/docs.yaml'
+  pull_request:
+    paths:
+      - 'docs/**'
+      - 'examples/**'
+      - 'README.md'
       - 'mkdocs.yaml'
       - '.github/workflows/docs.yaml'
   workflow_dispatch:
@@ -14,8 +24,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  # Publishing runs one at a time; a pull request only cancels its own older run.
+  group: ${{ github.event_name == 'pull_request' && format('docs-{0}', github.ref) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -35,13 +46,54 @@ jobs:
       - name: "Build the site (strict: broken links fail the build)"
         run: mkdocs build --strict --site-dir _site
 
+      - name: Check the README's relative links
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          text = open("README.md").read()
+          bad = []
+          for target in re.findall(r"\]\(([^)\s]+)\)", text):
+              if re.match(r"[a-z]+:", target) or target.startswith("#"):
+                  continue
+              path = target.split("#", 1)[0]
+              if path and not os.path.exists(path):
+                  bad.append(target)
+          for target in bad:
+              print(f"README.md links to a missing file: {target}")
+          sys.exit(1 if bad else 0)
+          PY
+
       - name: Upload the site
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
 
+  # Go tests that read the docs and the example files: the traffic-backend
+  # example in docs/api.md, and every file under examples/. They run here
+  # because the Go workflows skip documentation-only changes.
+  examples:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run the documented examples
+        run: |
+          go test ./internal/controller -count=1 \
+            -run 'TestDocumentedSplitExampleOnBothBackends|TestTagPropagationExamples'
+          go test ./cmd/exp/cmd -count=1 -run 'TestApplyExampleFiles'
+
+
   deploy:
-    needs: build
+    if: github.event_name != 'pull_request'
+    needs: [build, examples]
     runs-on: ubuntu-latest
     permissions:
       pages: write

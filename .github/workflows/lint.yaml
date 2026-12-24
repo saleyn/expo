@@ -1,8 +1,19 @@
 name: Lint
 
+# Documentation-only changes are checked by docs.yaml alone.
 on:
   push:
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - 'mkdocs.yaml'
+      - '.github/workflows/docs.yaml'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - 'mkdocs.yaml'
+      - '.github/workflows/docs.yaml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

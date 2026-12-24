@@ -82,9 +82,15 @@ routing and automatic cleanup.
   experiment auto-disables
 
 #### Git Webhook Integration
-- **gitWebhookSecret** (string): Secret for validating git webhook signatures
-- **gitProvider** (string): Git provider type (`github`, `gitlab`, `gitea`)
-- **disableOnMerge** (boolean): Auto-disable when branch is merged
+- **disableOnMerge** (boolean): Disable the experiment when a merge event for
+  its branch reaches the git webhook server. A branch-delete event disables
+  every experiment of the branch, whatever this field says. See
+  [Webhook Setup](webhook-setup.md).
+- **gitProvider** (string): Git provider type (`github`, `gitlab`, `gitea`).
+  Informational: lint checks the value, and the controller does not read it.
+- **gitWebhookSecret** (string): Informational reference to a webhook secret.
+  The controller does not read it; the git webhook server checks signatures
+  with one secret per provider, set on the manager.
 
 ## Status Fields
 
@@ -291,7 +297,7 @@ ttl: 7d
 
 **Result:** The Experiment `experiment-dyn-checkout-canary` gets 5% of the
 traffic for the host, and production keeps 95%. Change the share live with
-`expo set-traffic checkout-canary --percent 20`.
+`expo set-traffic experiment-dyn-checkout-canary --percent 20`.
 
 ### StatefulSet Experiment
 

@@ -272,14 +272,12 @@ kubectl get pod,svc,ingress,configmap,deployment,statefulset \
 
 **Check 2: Controller webhook endpoint**
 ```bash
-# Verify service is running
-kubectl get svc -n expo-system expo-webhook-service
+# Verify the git webhook Service exists (see the deployment guide for Helm)
+kubectl get svc -n expo-system git-webhook-service
 
-# Test endpoint accessibility
-kubectl port-forward -n expo-system \
-  svc/expo-webhook-service 8443:443
-
-curl -k https://localhost:8443/health
+# Test the server directly; it speaks plain HTTP
+kubectl port-forward -n expo-system svc/git-webhook-service 8444:80
+curl http://localhost:8444/health
 ```
 
 **Check 3: Controller logs**
@@ -288,10 +286,8 @@ curl -k https://localhost:8443/health
 kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager \
   | grep -i webhook
 
-# Enable debug logging
-kubectl set env deployment/expo-controller-manager \
-  -n expo-system \
-  LOG_LEVEL=debug
+# Debug logging is the default (--zap-log-level=debug); if it was raised,
+# see Logging in the deployment guide
 ```
 
 **Solution:**
@@ -645,19 +641,13 @@ tar czf expo-diagnostics.tar.gz expo-diagnostics/
 
 ### Enable debug logging
 
+The manager logs at `debug` level by default. If `--zap-log-level` was raised,
+lower it again through `manager.args`, as
+[Logging](deployment.md#logging) shows, then reproduce the issue and collect
+the logs:
+
 ```bash
-# Temporarily enable debug
-kubectl set env deployment/expo-controller-manager \
-  -n expo-system \
-  LOG_LEVEL=debug
-
-# Reproduce issue
-# Collect logs: kubectl logs -n expo-system deployment/expo-controller-manager
-
-# Restore normal logging
-kubectl set env deployment/expo-controller-manager \
-  -n expo-system \
-  LOG_LEVEL=info
+kubectl logs -n expo-system deployment/expo-controller-manager
 ```
 
 ### Report issues

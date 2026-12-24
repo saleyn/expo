@@ -513,8 +513,8 @@ config:
    `experiment-dyn-checkout-v2`. The chart creates the same object for an
    entry with `mode: dynamic`.
 2. The controller creates the Deployment, Service and routing for it.
-3. `expo set-traffic checkout-v2 --mode split --percent 50` changes the share
-   live, without a Git commit.
+3. `expo set-traffic experiment-dyn-checkout-v2 --mode split --percent 50`
+   changes the share live, without a Git commit.
 4. When the TTL expires the controller disables the experiment.
 
 **Advantages:** Real-time control, no Git overhead, automatic cleanup

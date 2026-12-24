@@ -1,0 +1,173 @@
+# Monitor Experiments and Set Up Alerts
+
+The manager exports `expo_*` metrics that describe every experiment, and the
+controller-runtime metrics that describe the controller itself. This guide
+gets them into Prometheus, builds a small dashboard and adds alerts. Every
+series is described in [Metrics](metrics.md).
+
+## 1. Let Prometheus read the endpoint
+
+The endpoint is `https://<pod>:8080/metrics` on each manager pod. It accepts a
+bearer token whose identity holds the ClusterRole `metrics-reader`. Bind the
+role to Prometheus's service account:
+
+```bash
+kubectl create clusterrolebinding prometheus-expo-metrics \
+  --clusterrole=metrics-reader \
+  --serviceaccount=monitoring:prometheus-k8s   # your Prometheus service account
+```
+
+## 2. Scrape every manager pod
+
+Scrape the pods, not one address behind the Service. Only the elected leader
+exports the `expo_experiment_*` gauges, and each pod counts the git webhook and
+admission requests it served.
+
+**Prometheus Operator.** The chart creates a ServiceMonitor:
+
+```bash
+helm upgrade --install expo dist/chart --namespace expo-system \
+  --reuse-values --set prometheus.enabled=true
+```
+
+The ServiceMonitor's endpoints are the pods behind the metrics Service, so
+every replica is scraped. If your Prometheus selects ServiceMonitors by label,
+add it with `prometheus.labels`.
+
+The chart's ServiceMonitor does not set `honorLabels`, so Prometheus moves the
+experiment's namespace from `namespace` to `exported_namespace`, and
+`namespace` holds `expo-system`. Use `exported_namespace` in the queries below,
+or patch the ServiceMonitor with `honorLabels: true` on its endpoint.
+
+**Plain Prometheus.** Use the scrape job in
+[Deployment: Metrics](deployment.md#metrics).
+
+Check on Prometheus's Targets page that every replica is up, then that exactly
+one exports the fleet:
+
+```promql
+count by (pod) (expo_experiment_info)
+```
+
+It returns one pod, the leader.
+
+## 3. Build a dashboard
+
+Useful panels, all from the manager:
+
+| Panel | Query |
+|---|---|
+| Experiments by phase | `count by (phase) (expo_experiment_info)` |
+| Experiments by traffic mode | `count by (traffic) (expo_experiment_info)` |
+| Traffic share of split experiments | `expo_experiment_traffic_percent` |
+| Pods not ready | `expo_experiment_pods_desired - expo_experiment_pods_ready > 0` |
+| Experiments with a failing condition | `count by (namespace, experiment, type) (expo_experiment_condition{status="false"})` |
+| Auto-disables per day, by reason | `sum by (reason) (increase(expo_experiment_auto_disables_total[1d]))` |
+| Git webhook requests, by result | `sum by (provider, result) (rate(expo_git_webhook_events_total[5m]))` |
+| Admission denials, by reason | `sum by (reason) (increase(expo_admission_reviews_total{result="denied"}[1h]))` |
+| Reconcile errors | `sum(rate(controller_runtime_reconcile_errors_total{controller="experiment"}[5m]))` |
+
+Use `expo_experiment_info` to add the branch, mode or group to another series.
+For example, the traffic share labelled with each experiment's branch:
+
+```promql
+expo_experiment_traffic_percent
+  * on (namespace, experiment) group_left (branch)
+expo_experiment_info
+```
+
+## 4. Compare the experiment with production
+
+Expo's metrics say where traffic goes, not how the new code behaves. For that,
+compare your application's own metrics for the experiment pods with production.
+Experiment pods carry the labels `experiment=true` and
+`experiment-name=<experiment>`. Copy them onto your application's series in
+its scrape job:
+
+```yaml
+relabel_configs:
+- source_labels: [__meta_kubernetes_pod_label_experiment_name]
+  target_label: experiment
+```
+
+Production series then have an empty `experiment` label, and each experiment
+its own. The error ratio of each side, for an application that exports
+`http_requests_total` with a `code` label:
+
+```promql
+sum by (experiment) (rate(http_requests_total{code=~"5.."}[5m]))
+  / sum by (experiment) (rate(http_requests_total[5m]))
+```
+
+## 5. Add alerts
+
+The chart does not ship alert rules. A starting set, as a `PrometheusRule` for
+the Prometheus Operator:
+
+```yaml
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: expo
+  namespace: expo-system
+spec:
+  groups:
+  - name: expo
+    rules:
+    - alert: ExpoExperimentFailed
+      expr: count by (namespace, experiment) (expo_experiment_info{phase="Failed"}) > 0
+      for: 10m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Experiment {{ $labels.namespace }}/{{ $labels.experiment }} is Failed"
+        description: "Run: expo get {{ $labels.experiment }} -n {{ $labels.namespace }}"
+
+    - alert: ExpoExperimentPodsNotReady
+      expr: expo_experiment_pods_ready < expo_experiment_pods_desired
+      for: 15m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Experiment {{ $labels.namespace }}/{{ $labels.experiment }} has pods that are not ready"
+
+    - alert: ExpoTrafficNotRouted
+      expr: count by (namespace, experiment) (expo_experiment_condition{type="TrafficRouted", status="false"}) > 0
+      for: 10m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Traffic routing failed for {{ $labels.namespace }}/{{ $labels.experiment }}"
+
+    - alert: ExpoWebhookSignatureRejections
+      expr: sum by (provider) (rate(expo_git_webhook_events_total{result="rejected_signature"}[10m])) > 0
+      for: 10m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Git webhook requests from {{ $labels.provider }} fail authentication"
+
+    - alert: ExpoNoLeader
+      expr: absent(leader_election_master_status{name="1c790434.experimental.k8s.io"} == 1)
+      for: 5m
+      labels:
+        severity: critical
+      annotations:
+        summary: "No Expo manager replica holds the leader lease; experiments are not reconciled"
+```
+
+Notes on the rules:
+
+- `ExpoExperimentFailed` names the experiment, so the first step is
+  `expo get`; [Troubleshooting](troubleshooting.md) explains each condition.
+- `ExpoWebhookSignatureRejections` usually means a provider's secret differs
+  from the manager's; see [Webhook Setup](webhook-setup.md).
+- `ExpoNoLeader` fires when no replica leads, which also covers a manager that
+  is down or not scraped.
+
+## 6. Watch canaries closely
+
+During a canary, put the experiment's traffic share, its pods and your
+application's error ratio from step 4 on one dashboard row, filtered to the
+experiment. Raise the share only when the experiment's error ratio and latency
+match production's; see [Run a canary](howto-canary.md).

@@ -54,7 +54,18 @@ copy its templates into your own chart.
   decide membership once at the edge and carry it through the services a
   request calls (gateway backend, opt-in)
 - **Configuration** - Per-experiment ConfigMaps with production merging
-- **Auto-Cleanup** - TTL-based expiration and git webhook integration
+- **Auto-Cleanup** - A TTL disables an experiment when it expires, and git
+  webhooks from GitHub, GitLab or Gitea disable it when its branch is deleted
+  or merged
+- **Multi-Cluster Targeting** - One experiment file applied to every cluster
+  runs only where `targetClusters` names the cluster, and the manager can
+  restrict the names it accepts
+- **Dual-Mode** - Synced experiments that Git and Argo CD own, and dynamic
+  ones that Expo owns, from one Helm values file and chart
+- **CLI** - `expo` (or `kubectl expo`) applies, lists, inspects, re-weights,
+  disables and lints experiments
+- **Admission Validation** - An opt-in webhook rejects invalid experiments
+  before they are stored
 - **Observability** - Real-time status, pod readiness, the share of traffic
   each experiment serves, and Prometheus metrics (`expo_*`) for the fleet,
   lifecycle events, Git webhooks and admission reviews
@@ -217,30 +228,54 @@ Deleting the CRD also deletes every `Experiment` in the cluster.
 
 ## Usage
 
+The CLI commands take the full `Experiment` name, `experiment-dyn-<branch>`.
+Each one is also a plain change to the resource, so `kubectl` works too.
+
 ### Monitor Experiment Status
 ```bash
-kubectl get experiments
-kubectl describe experiment experiment-dyn-checkout-v2
-kubectl logs -l experiment=true -f
+expo list -n production
+expo get experiment-dyn-checkout-v2 -n production      # full resource and status
+kubectl describe experiment experiment-dyn-checkout-v2 -n production
+kubectl logs -n production -l experiment=true -f
 ```
 
 ### Adjust Traffic (Canary Mode)
 ```bash
-kubectl patch experiment experiment-dyn-checkout-v2 --type merge \
-  -p '{"spec":{"traffic":"split","trafficPercent":10}}'
+expo set-traffic experiment-dyn-checkout-v2 -n production --mode split --percent 10
+# later
+expo set-traffic experiment-dyn-checkout-v2 -n production --percent 25
 ```
 
-### Increase Traffic
+The same with `kubectl`:
 ```bash
-kubectl patch experiment experiment-dyn-checkout-v2 --type merge \
-  -p '{"spec":{"trafficPercent":25}}'
+kubectl patch experiment experiment-dyn-checkout-v2 -n production --type merge \
+  -p '{"spec":{"traffic":"split","trafficPercent":25}}'
 ```
+
+[Run a canary](docs/howto-canary.md) covers the whole rollout, from the first
+5% to promotion.
 
 ### Disable Experiment
 ```bash
-kubectl patch experiment experiment-dyn-checkout-v2 --type merge \
-  -p '{"spec":{"enabled":false}}'
+expo disable experiment-dyn-checkout-v2 -n production
 ```
+
+The controller removes the experiment's pods and routing and keeps the
+`Experiment`, so its status stays readable. Setting `enabled: false` in the file
+and applying it does the same.
+
+### Run on Several Clusters
+
+Install the controller in each cluster with its own name, then apply the same
+file everywhere. Only the clusters in `targetClusters` create the workload:
+
+```yaml
+branch: feature/checkout-v2
+namespace: production
+targetClusters: [us-west-1, eu-central-1]
+```
+
+See [Run experiments across several clusters](docs/howto-multi-cluster.md).
 
 ### Pick a Traffic Backend
 
@@ -253,7 +288,9 @@ helm upgrade --install expo dist/chart --namespace expo-system \
 ```
 
 See [Traffic backends](docs/api.md#traffic-backends) for what each backend
-changes in the cluster.
+changes in the cluster, and
+[Switch to the Gateway API backend](docs/howto-gateway-backend.md) for the
+steps.
 
 ### Share One Experiment Across Services
 
@@ -283,6 +320,9 @@ expo_experiment_traffic_percent
 ```
 
 [Metrics](docs/metrics.md) lists every series, with example queries and alerts.
+[Monitor experiments](docs/howto-monitoring.md) sets up scraping, a dashboard
+and alerts. With several manager replicas, only the leader exports the
+`expo_experiment_*` gauges.
 
 ### Lint Experiment Manifests
 
@@ -367,7 +407,7 @@ the `Experiment` `experiment-dyn-checkout-v2`, whose traffic and TTL stay live:
 expo lint experiments/checkout-v2.yaml
 expo apply -f experiments/checkout-v2.yaml --dry-run   # print the Experiment
 expo apply -f experiments/checkout-v2.yaml
-expo set-traffic checkout-v2 --mode split --percent 25
+expo set-traffic experiment-dyn-checkout-v2 --mode split --percent 25
 ```
 
 One file can hold synced and dynamic entries side by side, as
@@ -387,6 +427,22 @@ Practices](docs/best-practices.md#dual-mode-experiments-synced-vs-dynamic).
   webhooks
 - **[CLI Reference](docs/cli.md)** - Command-line tool usage and examples
 
+**How-to Guides:**
+- **[Run a canary](docs/howto-canary.md)** - From an isolated experiment to
+  promotion or rollback
+- **[Switch to the Gateway API backend](docs/howto-gateway-backend.md)** -
+  Split traffic on `HTTPRoute`s instead of ingress-nginx
+- **[Run experiments across several clusters](docs/howto-multi-cluster.md)** -
+  Cluster names, `targetClusters` and the allowed-names list
+- **[Monitor experiments and set up alerts](docs/howto-monitoring.md)** -
+  Scraping, dashboard queries and alert rules
+- **[Clean up experiments when a branch merges](docs/webhook-setup.md)** - Git
+  webhooks from GitHub, GitLab and Gitea
+- **[Share an experiment across services](docs/tag-propagation.md)** -
+  Experiment groups on the gateway backend
+- **[Manage experiments with Helm and Argo CD](docs/helm-templating-dual-mode.md)** -
+  Synced and dynamic experiments from one values file
+
 **Reference & Learning:**
 - **[Architecture](docs/architecture.md)** - Components, the reconcile loop and
   traffic routing
@@ -395,17 +451,13 @@ Practices](docs/best-practices.md#dual-mode-experiments-synced-vs-dynamic).
 - **[Experiment File Reference](docs/experiment-file.md)** - Every key of the
   files that `expo apply`, `expo lint` and the chart read
 - **[Metrics](docs/metrics.md)** - Every `expo_*` series, with example queries
-- **[Tag Propagation](docs/tag-propagation.md)** - Experiments that span
-  several services
 - **[Best Practices](docs/best-practices.md)** - Team workflows and safety
   patterns
-- **[Webhook Setup](docs/webhook-setup.md)** - GitHub/GitLab integration
 - **[Troubleshooting](docs/troubleshooting.md)** - Common issues and solutions
 - **[Experiment Configuration](docs/config-overrides.md)** - How `config`
   reaches the pods, shared defaults, and starting from production settings
-- **[Dual-Mode Guide](docs/helm-templating-dual-mode.md)** and
-  **[Helm Values Schema](docs/helm-values-schema.md)** - Synced and dynamic
-  experiments from one values file
+- **[Helm Values Schema](docs/helm-values-schema.md)** - Every key of the
+  experiments chart's values
 
 **Examples & Design:**
 - **[Examples](docs/examples.md)** - Every example file, rendered

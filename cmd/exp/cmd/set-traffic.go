@@ -56,9 +56,9 @@ Traffic modes:
   all    - Shared production pool
 
 Example:
-  expo set-traffic checkout-v2 --mode split --percent 25
-  expo set-traffic payment-retry --mode none
-  expo set-traffic auth-upgrade --mode all`,
+  expo set-traffic experiment-dyn-checkout-v2 --mode split --percent 25
+  expo set-traffic experiment-dyn-payment-retry --mode none
+  expo set-traffic experiment-dyn-auth-upgrade --mode all`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validateTrafficFlags(opts); err != nil {

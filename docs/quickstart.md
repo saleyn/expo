@@ -11,11 +11,8 @@ Get started with Expo in 10 minutes.
 ## 1. Deploy Controller (5 min)
 
 ```bash
-# Install CRD
-kubectl apply -f config/crd/bases/expo.aleynikov.org_experiments.yaml
-
-# Deploy controller
-kubectl apply -f config/manager/manager.yaml
+# Install the CRD, RBAC and controller from the latest release
+kubectl apply -f https://github.com/saleyn/expo/releases/latest/download/install.yaml
 
 # Verify running
 kubectl get pod -n expo-system -w

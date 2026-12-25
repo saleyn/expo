@@ -141,20 +141,27 @@ func (h *ExperimentHandler) disableExperimentsForBranch(ctx context.Context, bra
 func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.ObjectKey, message string) (bool, error) {
 	const attempts = 5
 	var err error
+	// wasEnabled is read before the spec write that disables the experiment.
+	// Once that write has landed, a retry only rewrites the status, and it must
+	// keep reporting the transition, or the disable would go uncounted.
+	var wasEnabled, specDisabled bool
 	for range attempts {
 		exp := &experimentalv1.Experiment{}
 		if err = h.client.Get(ctx, key, exp); err != nil {
 			return false, err
 		}
 
-		wasEnabled := exp.Spec.Enabled == nil || *exp.Spec.Enabled
-		enabled := false
-		exp.Spec.Enabled = &enabled
-		if err = h.client.Update(ctx, exp); err != nil {
-			if apierrors.IsConflict(err) {
-				continue
+		if !specDisabled {
+			wasEnabled = exp.Spec.Enabled == nil || *exp.Spec.Enabled
+			enabled := false
+			exp.Spec.Enabled = &enabled
+			if err = h.client.Update(ctx, exp); err != nil {
+				if apierrors.IsConflict(err) {
+					continue
+				}
+				return false, err
 			}
-			return false, err
+			specDisabled = true
 		}
 
 		exp.Status.Phase = experimentalv1.PhaseDisabled

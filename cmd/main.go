@@ -33,6 +33,7 @@ import (
 	"k8s.io/client-go/discovery"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -323,9 +324,16 @@ var gitWebhookSecretEnv = map[string]string{
 	"gitea":  "GITEA_WEBHOOK_SECRET",
 }
 
+// webhookHost is the part of the controller manager that the git webhook
+// server needs. It lets the setup run against a stub in tests.
+type webhookHost interface {
+	GetClient() client.Client
+	Add(manager.Runnable) error
+}
+
 // setupGitWebhookServer runs the git webhook server inside the manager. A
 // provider whose secret is not set rejects all of its requests.
-func setupGitWebhookServer(mgr manager.Manager, addr string) {
+func setupGitWebhookServer(mgr webhookHost, addr string) {
 	server := gitwebhook.NewServer()
 	handler := gitwebhook.NewExperimentHandler(mgr.GetClient())
 	for provider, envName := range gitWebhookSecretEnv {

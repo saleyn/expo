@@ -49,6 +49,18 @@ Do NOT delete `// +kubebuilder:scaffold:*` comments. CLI injects code at these m
 ### Keep Project Structure
 Do not move files around. The CLI expects files in specific locations.
 
+### Test Quality Rules
+- NEVER edit or weaken an existing assertion to make a suite pass.
+- NEVER add t.Skip, t.Skipf, or //go:build ignore markers to skip tests.
+- NEVER delete a test because it is failing.
+- Fix the source code, not the test.
+
+### Coverage Improvement
+- Run `go test -coverprofile=coverage.out ./...` after changes.
+- Run `go tool cover -func=coverage.out` to identify uncovered functions.
+- Write NEW tests only for uncovered functions; do not touch existing tests.
+- Maximum 3 fix attempts per failing test, then STOP and report.
+
 ### Always Use CLI Commands
 Always use `kubebuilder create api` and `kubebuilder create webhook` to scaffold. Do NOT create files manually.
 

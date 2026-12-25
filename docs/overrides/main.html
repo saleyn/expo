@@ -1,10 +1,27 @@
+{#
+  Keeps the version in the page header current in tabs that stay open.
+
+  Problem: the header shows the repository's latest release, stars and forks.
+  The theme (Material for MkDocs) fetches them from the GitHub API in the
+  browser and saves them in sessionStorage under "<site path>.__source". When a
+  saved copy exists, the theme uses it and never asks GitHub again. The copy has
+  no expiry, and sessionStorage survives reloads until the tab is closed. So a
+  tab opened before a release keeps showing the old version however often it is
+  reloaded, while a new tab shows the new one. The theme has no setting for this.
+
+  Fix: the script below deletes the saved copy when an hour has passed since it
+  last did so, and the theme then fetches the facts again on that page load.
+  It does not delete the copy on every load because GitHub limits anonymous API
+  requests to 60 an hour per IP address, which visitors behind one address share.
+
+  The script must be in the head: the theme reads the copy when its bundle runs
+  at the end of the body, so an extra_javascript file would run too late.
+-#}
 {% extends "base.html" %}
 
 {% block extrahead %}
 <script>
-  // The theme keeps the repository's version and stars in sessionStorage for as
-  // long as the tab is open. Drop them after an hour so a new release shows up.
-  // This runs in the head because the theme reads them when its bundle loads.
+  // Drop the saved repository facts once an hour; see docs/overrides/main.html.
   (function () {
     try {
       var now = Date.now(), stamp = "expo.sourceCheckedAt";

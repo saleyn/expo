@@ -127,7 +127,7 @@ helm upgrade --install expo dist/chart --namespace expo-system \
 | `--group-edge-isolation` | `false` | `manager.groupEdgeIsolation` | Declares that the edge routes strip inbound experiment tags. `experimentGroup` needs it. |
 | `--git-webhook-addr` | empty (off) | `manager.args` (default `:8444`) | Address of the git webhook server. Empty turns it off. |
 | `--valid-cluster-names` | empty (any) | `manager.args` | Comma-separated cluster names that `targetClusters` may use. The admission webhook enforces it. |
-| `--experiment-image-repository` | `ghcr.io/saleyn/experiment-k8s-controller` | `manager.args` | Repository of experiments that set no `image`. The branch is the tag, with each `/` as `-`. |
+| `--experiment-image-repository` | `ghcr.io/saleyn/expo` | `manager.args` | Repository of experiments that set no `image`. The branch is the tag, with each `/` as `-`. |
 
 **Controller-runtime flags**
 

@@ -19,9 +19,9 @@ import "testing"
 
 func TestImageForBranch(t *testing.T) {
 	cases := map[string]string{
-		"main":                "ghcr.io/saleyn/experiment-k8s-controller:main",
-		"feature/checkout-v2": "ghcr.io/saleyn/experiment-k8s-controller:feature-checkout-v2",
-		"bugfix/auth/token":   "ghcr.io/saleyn/experiment-k8s-controller:bugfix-auth-token",
+		"main":                "ghcr.io/saleyn/expo:main",
+		"feature/checkout-v2": "ghcr.io/saleyn/expo:feature-checkout-v2",
+		"bugfix/auth/token":   "ghcr.io/saleyn/expo:bugfix-auth-token",
 	}
 	for branch, want := range cases {
 		if got := imageForBranch(DefaultExperimentImageRepository, branch); got != want {

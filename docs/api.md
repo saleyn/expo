@@ -25,7 +25,7 @@ routing and automatic cleanup.
 
 #### Deployment Configuration
 - **image** (string): Container image URI. If omitted, the controller uses
-  `ghcr.io/saleyn/experiment-k8s-controller:<branch>`, where each `/` in the
+  `ghcr.io/saleyn/expo:<branch>`, where each `/` in the
   branch becomes `-`: `feature/checkout-v2` gives `...:feature-checkout-v2`. The
   Helm chart uses `globals.registry` with the same `/`-to-`-` rule. See
   [Experiment File Reference](experiment-file.md#image)

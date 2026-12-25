@@ -105,7 +105,7 @@ const legacyNamePrefix = "experiment-"
 // DefaultExperimentImageRepository is the image repository of an experiment that
 // sets no spec.image, unless the manager sets another with
 // --experiment-image-repository.
-const DefaultExperimentImageRepository = "ghcr.io/saleyn/experiment-k8s-controller"
+const DefaultExperimentImageRepository = "ghcr.io/saleyn/expo"
 
 // imageForBranch returns the image of an experiment that sets no spec.image:
 // the repository tagged with the branch. A Git branch can contain "/", which is

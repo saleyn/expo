@@ -56,7 +56,7 @@ spec:
     spec:
       containers:
       - name: experiment
-        image: ghcr.io/saleyn/experiment-k8s-controller:feature-checkout-v2
+        image: ghcr.io/saleyn/expo:feature-checkout-v2
         ports:
         - containerPort: 8080
         env:
@@ -86,7 +86,7 @@ spec:
     spec:
       containers:
       - name: experiment
-        image: ghcr.io/saleyn/experiment-k8s-controller:feature-auth-upgrade
+        image: ghcr.io/saleyn/expo:feature-auth-upgrade
         ports:
         - containerPort: 8080
         env:

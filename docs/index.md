@@ -1,5 +1,7 @@
 # Expo
 
+> **Current version:** 0.1.3
+
 ![Expo - Kubernetes Experiment Controller](assets/expo-banner.jpg)
 
 **Expo** is a Kubernetes controller that lets teams safely test risky feature

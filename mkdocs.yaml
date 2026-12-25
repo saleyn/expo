@@ -6,12 +6,8 @@ repo_name: saleyn/expo
 docs_dir: docs
 edit_uri: edit/main/docs/
 
-extra:
-  version: "0.1.3"
-
 theme:
   name: material
-  version: "0.1.3"
   # Light and dark schemes. Visitors get the one that matches their system setting,
   # and a toggle in the header switches between them.
   palette:

@@ -7,14 +7,12 @@ on:
       - 'docs/**'
       - '**.md'
       - 'mkdocs.yaml'
-      - 'overrides/**'
       - '.github/workflows/docs.yaml'
   pull_request:
     paths-ignore:
       - 'docs/**'
       - '**.md'
       - 'mkdocs.yaml'
-      - 'overrides/**'
       - '.github/workflows/docs.yaml'
 
 concurrency:

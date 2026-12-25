@@ -10,7 +10,6 @@ on:
       - 'examples/**'
       - 'README.md'
       - 'mkdocs.yaml'
-      - 'overrides/**'
       - '.github/workflows/docs.yaml'
   pull_request:
     paths:
@@ -18,7 +17,6 @@ on:
       - 'examples/**'
       - 'README.md'
       - 'mkdocs.yaml'
-      - 'overrides/**'
       - '.github/workflows/docs.yaml'
   release:
     types: [published]

@@ -4,10 +4,15 @@ site_url: https://saleyn.github.io/expo/
 repo_url: https://github.com/saleyn/expo
 repo_name: saleyn/expo
 docs_dir: docs
+# Theme templates, not pages.
+exclude_docs: |
+  /overrides/
 edit_uri: edit/main/docs/
 
 theme:
   name: material
+  # main.html refreshes the version shown in the header.
+  custom_dir: docs/overrides
   # Light and dark schemes. Visitors get the one that matches their system setting,
   # and a toggle in the header switches between them.
   palette:

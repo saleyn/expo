@@ -48,7 +48,7 @@ jobs:
       - name: "Build the site (strict: broken links fail the build)"
         run: |
           VERSION=$(cat VERSION)
-          sed -i "s/version: .*/version: \"$VERSION\"/" mkdocs.yaml
+          sed -i "s/version: \".*\"/version: \"$VERSION\"/" mkdocs.yaml
           mkdocs build --strict --site-dir _site
 
       - name: Check the README's relative links

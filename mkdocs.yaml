@@ -8,6 +8,8 @@ edit_uri: edit/main/docs/
 
 theme:
   name: material
+  # main.html refreshes the version shown in the header.
+  custom_dir: overrides
   # Light and dark schemes. Visitors get the one that matches their system setting,
   # and a toggle in the header switches between them.
   palette:

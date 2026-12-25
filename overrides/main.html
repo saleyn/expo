@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+
+{% block extrahead %}
+<script>
+  // The theme keeps the repository's version and stars in sessionStorage for as
+  // long as the tab is open. Drop them after an hour so a new release shows up.
+  // This runs in the head because the theme reads them when its bundle loads.
+  (function () {
+    try {
+      var now = Date.now(), stamp = "expo.sourceCheckedAt";
+      if (now - Number(sessionStorage.getItem(stamp)) > 3600 * 1000) {
+        Object.keys(sessionStorage)
+          .filter(function (key) { return key.endsWith(".__source"); })
+          .forEach(function (key) { sessionStorage.removeItem(key); });
+        sessionStorage.setItem(stamp, now);
+      }
+    } catch (e) { /* storage is blocked, so nothing is kept */ }
+  })();
+</script>
+{% endblock %}

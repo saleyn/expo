@@ -46,7 +46,10 @@ jobs:
         run: pip install mkdocs-material==9.5.*
 
       - name: "Build the site (strict: broken links fail the build)"
-        run: mkdocs build --strict --site-dir _site
+        run: |
+          VERSION=$(cat VERSION)
+          sed -i "s/version: .*/version: \"$VERSION\"/" mkdocs.yaml
+          mkdocs build --strict --site-dir _site
 
       - name: Check the README's relative links
         run: |

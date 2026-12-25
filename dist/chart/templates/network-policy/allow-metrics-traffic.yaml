@@ -4,14 +4,14 @@ kind: NetworkPolicy
 metadata:
   labels:
     app.kubernetes.io/managed-by: {{ .Release.Service }}
-    app.kubernetes.io/name: {{ include "experiment-k8s-controller.name" . }}
-  name: {{ include "experiment-k8s-controller.resourceName" (dict "suffix" "allow-metrics-traffic" "context" $) }}
+    app.kubernetes.io/name: {{ include "expo.name" . }}
+  name: {{ include "expo.resourceName" (dict "suffix" "allow-metrics-traffic" "context" $) }}
   namespace: {{ .Release.Namespace }}
 spec:
   podSelector:
     matchLabels:
       control-plane: controller-manager
-      app.kubernetes.io/name: {{ include "experiment-k8s-controller.name" . }}
+      app.kubernetes.io/name: expo-controller-manager
   policyTypes:
     - Ingress
   ingress:
@@ -22,4 +22,16 @@ spec:
       ports:
         - port: {{ .Values.metrics.port }}
           protocol: TCP
+    # A pod that a policy selects accepts nothing else, so the manager's other
+    # ports are opened to any source: git webhook, health probes and, when
+    # enabled, the admission webhook.
+    - ports:
+        - port: 8444
+          protocol: TCP
+        - port: {{ .Values.manager.healthProbe.port }}
+          protocol: TCP
+        {{- if .Values.webhook.enabled }}
+        - port: {{ .Values.webhook.port }}
+          protocol: TCP
+        {{- end }}
 {{- end }}

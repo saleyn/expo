@@ -69,7 +69,7 @@
 - [x] 8.1 Wire the admission validator to the backend guard so that a `split`
   Experiment with a backend-specific field is rejected at admission, not only by
   the controller and `expo lint`.
-- [x] 8.2 Replace the hard-coded `ghcr.io/saleyn/experiment-k8s-controller` in
+- [x] 8.2 Replace the hard-coded `ghcr.io/saleyn/expo` in
   `imageForBranch` with the image the controller is deployed with, or make the
   registry configurable.
 - [x] 8.3 Remove the leftover kubebuilder Helm plugin artifacts from the Makefile:

@@ -73,7 +73,7 @@ globals:
   replicas: 1
   config:
     LOG_LEVEL: info
-  registry: ghcr.io/saleyn/experiment-k8s-controller   # chart only
+  registry: ghcr.io/saleyn/expo   # chart only
   defaultReplicas: 1                                    # chart only
   containerPort: 8080                                   # chart only
 ```
@@ -181,9 +181,9 @@ When `image` is set, it is used as written.
 When `image` is omitted:
 
 - **Dynamic experiments:** the controller uses
-  `ghcr.io/saleyn/experiment-k8s-controller:<branch>`, where each `/` in the
+  `ghcr.io/saleyn/expo:<branch>`, where each `/` in the
   branch becomes `-`. `feature/checkout-v2` gives
-  `ghcr.io/saleyn/experiment-k8s-controller:feature-checkout-v2`.
+  `ghcr.io/saleyn/expo:feature-checkout-v2`.
 - **Synced entries:** the chart uses `<globals.registry>:<branch>`, with each `/`
   in the branch replaced by `-`. The chart fails if neither `image` nor
   `globals.registry` is set.

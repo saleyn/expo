@@ -2,7 +2,7 @@ apiVersion: experimental.experimental.k8s.io/v1
 kind: Experiment
 metadata:
   labels:
-    app.kubernetes.io/name: experiment-k8s-controller
+    app.kubernetes.io/name: expo
     app.kubernetes.io/managed-by: kustomize
   name: experiment-sample
 spec:

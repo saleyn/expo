@@ -127,7 +127,7 @@ helm upgrade --install expo dist/chart --namespace expo-system \
 | `--group-edge-isolation` | `false` | `manager.groupEdgeIsolation` | Declares that the edge routes strip inbound experiment tags. `experimentGroup` needs it. |
 | `--git-webhook-addr` | empty (off) | `manager.args` (default `:8444`) | Address of the git webhook server. Empty turns it off. |
 | `--valid-cluster-names` | empty (any) | `manager.args` | Comma-separated cluster names that `targetClusters` may use. The admission webhook enforces it. |
-| `--experiment-image-repository` | `ghcr.io/saleyn/experiment-k8s-controller` | `manager.args` | Repository of experiments that set no `image`. The branch is the tag, with each `/` as `-`. |
+| `--experiment-image-repository` | `ghcr.io/saleyn/expo` | `manager.args` | Repository of experiments that set no `image`. The branch is the tag, with each `/` as `-`. |
 
 **Controller-runtime flags**
 
@@ -381,9 +381,15 @@ create the workload. The steps are in
 
 Allow only the traffic the controller serves: metrics from your monitoring
 namespace, admission requests from the API server, and git webhooks from the
-ingress controller. The chart can create the metrics policy with
-`networkPolicy.enabled=true`. A full policy looks like this; adjust the
-namespaces to your cluster:
+ingress controller. With `networkPolicy.enabled=true` the chart creates a policy
+that accepts metrics requests only from namespaces labeled `metrics=enabled` and
+leaves the other ports open:
+
+```bash
+kubectl label namespace monitoring metrics=enabled
+```
+
+A stricter policy looks like this; adjust the namespaces to your cluster:
 
 ```bash
 kubectl apply -f - <<EOF

@@ -1,5 +1,5 @@
 apiVersion: v2
-name: experiment-k8s-controller
+name: expo
 description: Installs the Expo controller, which runs feature branches as Experiments beside production
 type: application
 

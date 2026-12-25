@@ -10,8 +10,8 @@ plugins:
   helm.kubebuilder.io/v2-alpha:
     manifests: dist/install.yaml
     output: dist
-projectName: experiment-k8s-controller
-repo: github.com/saleyn/experiment-k8s-controller
+projectName: expo
+repo: github.com/saleyn/expo
 resources:
 - api:
     crdVersion: v1
@@ -20,6 +20,6 @@ resources:
   domain: expo.aleynikov.org
   group: expo
   kind: Experiment
-  path: github.com/saleyn/experiment-k8s-controller/api/v1
+  path: github.com/saleyn/expo/api/v1
   version: v1
 version: "3"

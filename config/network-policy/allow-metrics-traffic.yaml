@@ -1,10 +1,12 @@
-# Allow metrics traffic from pods in namespaces labeled 'metrics: enabled'.
+# Allow metrics traffic only from pods in namespaces labeled 'metrics: enabled'.
+# The manager's other ports stay open to any source, because a pod that a policy
+# selects accepts nothing else.
 # Add this label to namespaces whose pods should scrape metrics.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   labels:
-    app.kubernetes.io/name: experiment-k8s-controller
+    app.kubernetes.io/name: expo
     app.kubernetes.io/managed-by: kustomize
   name: allow-metrics-traffic
   namespace: system
@@ -12,7 +14,7 @@ spec:
   podSelector:
     matchLabels:
       control-plane: controller-manager
-      app.kubernetes.io/name: experiment-k8s-controller
+      app.kubernetes.io/name: expo-controller-manager
   policyTypes:
     - Ingress
   ingress:
@@ -22,5 +24,13 @@ spec:
           matchLabels:
             metrics: enabled  # Only from namespaces with this label
       ports:
+        - port: 8080
+          protocol: TCP
+    # Admission webhook, git webhook and health probes.
+    - ports:
         - port: 8443
+          protocol: TCP
+        - port: 8444
+          protocol: TCP
+        - port: 8081
           protocol: TCP

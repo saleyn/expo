@@ -183,10 +183,10 @@ PLATFORMS ?= linux/arm64,linux/amd64,linux/s390x,linux/ppc64le
 docker-buildx: ## Build and push docker image for the manager for cross-platform support
 	# copy existing Dockerfile and insert --platform=${BUILDPLATFORM} into Dockerfile.cross, and preserve the original Dockerfile
 	sed -e '1 s/\(^FROM\)/FROM --platform=\$$\{BUILDPLATFORM\}/; t' -e ' 1,// s//FROM --platform=\$$\{BUILDPLATFORM\}/' Dockerfile > Dockerfile.cross
-	- $(CONTAINER_TOOL) buildx create --name experiment-k8s-controller-builder
-	$(CONTAINER_TOOL) buildx use experiment-k8s-controller-builder
+	- $(CONTAINER_TOOL) buildx create --name expo-builder
+	$(CONTAINER_TOOL) buildx use expo-builder
 	- $(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) $(if $(BASE_IMAGE),--build-arg BASE_IMAGE=$(BASE_IMAGE)) --build-arg VERSION=$(APP_VERSION) --tag ${IMG} -f Dockerfile.cross .
-	- $(CONTAINER_TOOL) buildx rm experiment-k8s-controller-builder
+	- $(CONTAINER_TOOL) buildx rm expo-builder
 	rm Dockerfile.cross
 
 .PHONY: build-installer
@@ -399,7 +399,7 @@ controller-chart-check: ## Lint the controller Helm chart (dist/chart), render i
 ## Namespace to deploy the Helm release
 HELM_NAMESPACE ?= expo-system
 ## Name of the Helm release
-HELM_RELEASE ?= experiment-k8s-controller
+HELM_RELEASE ?= expo
 ## Path to the Helm chart directory
 HELM_CHART_DIR ?= dist/chart
 ## Additional arguments to pass to helm commands

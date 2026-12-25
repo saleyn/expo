@@ -3,7 +3,7 @@
 
 globals:
   mode: synced                          # Default to synced (GitOps tool syncs)
-  registry: ghcr.io/saleyn/experiment-k8s-controller
+  registry: ghcr.io/saleyn/expo
   defaultReplicas: 1
   containerPort: 8080
   traffic: none

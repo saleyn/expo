@@ -61,6 +61,7 @@ metadata:
 spec:
   branch: feature/test
   workloadType: Deployment
+  image: rancher/mirrored-pause:3.6
   replicas: 1
   traffic: none
   ttl: "1h"

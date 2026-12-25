@@ -346,6 +346,7 @@ func setupManager(mgr manager.Manager, f *flags, backend string) error {
 		Client:             mgr.GetClient(),
 		Scheme:             mgr.GetScheme(),
 		APIReader:          mgr.GetAPIReader(),
+		Recorder:           mgr.GetEventRecorder("experiment-controller"),
 		TrafficBackend:     backend,
 		ImageRepository:    f.experimentImageRepository,
 		GroupEdgeIsolation: f.groupEdgeIsolation,

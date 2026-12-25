@@ -147,6 +147,8 @@ and its message names the problem:
 
 | Message (abbreviated) | Fix |
 |---|---|
+| `HTTPRoute ... is not accepted by its parent Gateway ...` | Fix the edge route's `parentRefs` or the Gateway. Only the edge route is checked, so check the internal route's `status.parents` yourself. |
+| `no HTTPRoute in namespace ... lists host ...` | Add the edge route for the host in the experiment's namespace. |
 | `experimentGroup needs the manager flag --group-edge-isolation` | Set `manager.groupEdgeIsolation: true` in the chart, or remove `experimentGroup`. |
 | `HTTPRoute ... needs annotation expo.aleynikov.org/tag-role: edge` | Add the annotation to the external route for the host. |
 | `HTTPRoute ... rule N does not remove the inbound x-expo-group and baggage headers` | Add the strip filter to rule N of the edge route. |

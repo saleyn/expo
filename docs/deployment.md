@@ -450,6 +450,9 @@ kubectl auth can-i create experiments \
 
 kubectl auth can-i create deployments \
   --as=system:serviceaccount:expo-system:expo-controller-manager
+
+kubectl auth can-i create events.events.k8s.io \
+  --as=system:serviceaccount:expo-system:expo-controller-manager
 ```
 
 ### 4. Secret Management
@@ -519,24 +522,6 @@ kubectl apply -f https://github.com/saleyn/expo/releases/download/<version>/inst
 
 kubectl rollout status deployment/expo-controller-manager -n expo-system
 kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager
-```
-
-### Object names after upgrading
-
-Earlier releases named the objects an experiment owns with a doubled prefix,
-such as `experiment-experiment-dyn-checkout-v2-svc`. Current releases drop the
-extra prefix: the ConfigMap, Service and canary Ingress are
-`<experiment>-config`, `<experiment>-svc` and `<experiment>-canary`, for example
-`experiment-dyn-checkout-v2-svc`.
-
-After the upgrade, the controller creates the objects under the new names and
-deletes the old ones on the next reconcile of each experiment. It deletes an
-old-named object only when the experiment controls it. The old canary Ingress is
-removed before the new one is applied, so the two never route the same host
-together. Check that none are left:
-
-```bash
-kubectl get configmap,service,ingress -A -l experiment=true | grep experiment-experiment-
 ```
 
 ## Uninstall

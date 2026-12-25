@@ -142,8 +142,9 @@ Design choices in the loop:
 - **Server-side apply with a skip.** Owned objects are written with server-side
   apply under the field owner `expo-controller`. The reconciler remembers the
   hash of each object it applied and the resourceVersion it got back
-  (`applied_state.go`), and skips an apply when neither changed. A steady
-  experiment costs no writes.
+  (`applied_state.go`), and skips an apply when neither changed. The status is
+  written once per pass, and only when it differs. A steady experiment costs no
+  writes.
 - **Filtered cache.** The manager caches only Deployments, StatefulSets,
   ConfigMaps, Services and Ingresses that carry the label `experiment=true`
   (`cache.go`), instead of every object of those kinds in the cluster. Baseline
@@ -155,15 +156,18 @@ Design choices in the loop:
 - **Spec errors wait; routing errors retry.** A spec problem found in
   validation (unknown cluster, missing baseline pods, a host conflict) sets
   `Failed` with a condition and waits for the next change. An error while
-  applying objects or routing, including a `TrafficConfigError` such as no
-  `HTTPRoute` for the host, is returned and retried with backoff; on the gateway
+  applying objects or routing, including a configuration error such as
+  `NoMatchingRoute`, is returned and retried with backoff; on the gateway
   backend, a change to a route for the host also triggers a pass.
 
 ### Conditions and phases
 
 The status carries the phase and five conditions: `ControllerActive`,
 `SpecValid`, `ResourcesCreated`, `TrafficRouted` and `Ready`, each with a reason
-and message. `Ready` is true when the others are. The [API
+and message. `Ready` is true when the others are and the pods are healthy: the
+rollout of the current spec is complete and the desired pods are ready. It is
+checked on every pass, so it also turns false again. The controller emits an
+Event when the status or reason of `TrafficRouted` changes. The [API
 reference](api.md#status-conditions) lists every reason.
 
 ```mermaid
@@ -230,7 +234,12 @@ The operator picks the router for the whole manager with `--traffic-backend`
 (`nginx`, `gateway` or `auto`), resolved once at startup. The backend is a fact
 about the cluster, not about the experiment, so it is not an Experiment field:
 the same file runs on any cluster. The resolved backend is logged and named in
-each split experiment's `TrafficRouted` message.
+each split experiment's `TrafficRouted` message, and `status.traffic` records it.
+
+The gateway router also reports whether traffic can flow. After it writes the
+weights, it reads the `Accepted` condition from the route's own
+`status.parents`, which the Gateway controller sets. The route watch triggers a
+new pass when that changes, so no access to Gateway objects is needed.
 
 ```mermaid
 flowchart LR
@@ -330,7 +339,7 @@ sequenceDiagram
   API-->>Rec: Experiment created
   Rec->>API: ConfigMap, Deployment, Service
   Rec->>DP: Canary Ingress, or weights on HTTPRoute
-  Rec->>API: status Running, Ready
+  Rec->>API: status Running, Ready once the pods are
   Dev->>API: expo set-traffic --percent 25
   API-->>Rec: spec changed
   Rec->>DP: weight 25
@@ -409,15 +418,15 @@ flowchart LR
   end
   kz & helm --> ns[expo-system namespace]
   ns --> mgr[Deployment expo-controller-manager<br/>leader election, health probes,<br/>metrics over HTTPS]
-  ns --> rbac[ClusterRole manager-role<br/>Experiments, workloads, Services,<br/>Ingresses, HTTPRoutes]
+  ns --> rbac[ClusterRole manager-role<br/>Experiments, workloads, Services,<br/>Ingresses, HTTPRoutes, Events]
   kz & helm --> crd[CRD experiments.expo.aleynikov.org]
 ```
 
 Both install paths deploy the same manager, RBAC and CRD; the Helm chart is
 generated from the kustomize output by the kubebuilder Helm plugin. The manager
 needs RBAC for the objects it owns and, for the gateway backend, `get`, `list`,
-`watch`, `update` and `patch` on `httproutes`, but not `create` or `delete`. When
-metrics are enabled, it serves them over HTTPS with authentication, including
+`watch`, `update` and `patch` on `httproutes`, but not `create` or `delete`. It
+also needs `create` and `patch` on `events.k8s.io` events. When metrics are enabled, it serves them over HTTPS with authentication, including
 the `expo_` series described in [Observability](#observability).
 See [Deployment](deployment.md).
 

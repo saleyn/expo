@@ -553,8 +553,19 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 
 			By("Adjusting traffic percentage live to 50%")
 			newPercent := int32(50)
-			updated.Spec.TrafficPercent = &newPercent
-			Expect(k8sClient.Update(ctx, updated)).Should(Succeed())
+			// The controller writes status concurrently, for example when it first
+			// sees the pod counts, so re-read and retry on conflict.
+			Expect(retry.RetryOnConflict(retry.DefaultRetry, func() error {
+				current := &experimentalv1.Experiment{}
+				if err := k8sClient.Get(ctx, types.NamespacedName{
+					Name:      exp.Name,
+					Namespace: namespace,
+				}, current); err != nil {
+					return err
+				}
+				current.Spec.TrafficPercent = &newPercent
+				return k8sClient.Update(ctx, current)
+			})).Should(Succeed())
 
 			By("Verifying TrafficServing updated to 50%")
 			Eventually(func() string {

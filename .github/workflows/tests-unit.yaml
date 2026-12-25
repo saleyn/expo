@@ -54,12 +54,13 @@ jobs:
           go-version-file: go.mod
 
       - name: Cache build tools
-        # _build holds the envtest assets that make test downloads. Keyed like the lint
-        # job's cache, so the two share it.
+        # _build holds the envtest assets that make test downloads. The key differs
+        # from the lint job's: a saved cache is never overwritten, so with a shared
+        # key the lint job's copy, which has no envtest, would win.
         uses: actions/cache@v4
         with:
           path: _build
-          key: bin-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', '.custom-gcl.yaml', 'Makefile') }}
+          key: bin-unit-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', '.custom-gcl.yaml', 'Makefile') }}
 
       - name: Running Tests
         run: |

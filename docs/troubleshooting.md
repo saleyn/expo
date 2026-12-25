@@ -71,7 +71,8 @@ kubectl get configmap <name>-config
 
 ### Pods not getting ready
 
-**Symptom:** Experiment shows `status.podsReady = 0/X` for extended period
+**Symptom:** Experiment shows `status.podsReady = 0/X` for extended period, or
+`Ready` stays `False` with reason `PodsNotReady`
 
 **Check pod status**
 ```bash
@@ -135,8 +136,8 @@ kubectl logs -n ingress-nginx -l app.kubernetes.io/name=nginx-ingress
 
 ### Split not applied on the gateway backend
 
-**Symptom:** `TrafficRouted` is `False` with reason `TrafficConfigError`, and the
-production `HTTPRoute` has no experiment backend.
+**Symptom:** `TrafficRouted` is `False` with reason `NoMatchingRoute`,
+`ParentNotAccepted`, `CRDsMissing` or `TrafficConfigError`.
 
 ```bash
 # The message names the problem
@@ -144,9 +145,18 @@ kubectl get experiment <name> -o jsonpath='{.status.conditions[?(@.type=="Traffi
 
 # The routes that list the host
 kubectl get httproute -o custom-columns=NAME:.metadata.name,HOSTS:.spec.hostnames,ROLE:.metadata.annotations.expo\.aleynikov\.org/tag-role
+
+# The route and parent Gateway the controller examined
+kubectl get experiment <name> -o jsonpath='{.status.traffic}'
 ```
 
 **Solution:**
+- `NoMatchingRoute`: add the experiment's host to the production `HTTPRoute` in
+  the same namespace.
+- `ParentNotAccepted`: the weights are on the route, but its Gateway does not
+  accept it. Check that the Gateway in `parentRefs` exists and allows the route,
+  and read the reason with `kubectl describe httproute <route>`.
+- `CRDsMissing`: install the Gateway API CRDs again.
 - Keep exactly one `HTTPRoute` per host, not counting routes marked
   `expo.aleynikov.org/tag-role: internal`.
 - If the message names Gateway API limits, reduce the route's rules or weights.

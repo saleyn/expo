@@ -61,6 +61,18 @@ spec:
       port: 80
 ```
 
+The route's Gateway must accept it. An experiment on a route that no parent
+Gateway accepts is reported as failed, because no traffic can flow. Check every
+production route before you switch:
+
+```bash
+kubectl get httproute api -n production \
+  -o jsonpath='{range .status.parents[*]}{.parentRef.name}{": "}{.conditions[?(@.type=="Accepted")].status}{"\n"}{end}'
+```
+
+At least one parent must show `True`. No output means that no Gateway controller
+has picked up the route: check `parentRefs` and the Gateway's class.
+
 The controller never creates or deletes a route. It adds the experiment Service
 to this route while an experiment runs, and restores the route when the
 experiment stops. If Argo CD or another GitOps tool manages the route with
@@ -126,7 +138,16 @@ host: api.example.com
 expo apply -f checkout-v2.yaml
 kubectl get experiment experiment-dyn-checkout-v2 -n production \
   -o jsonpath='{.status.conditions[?(@.type=="TrafficRouted")].message}{"\n"}'
+kubectl get experiment experiment-dyn-checkout-v2 -n production \
+  -o jsonpath='{.status.traffic}{"\n"}'
 kubectl get httproute api -n production -o yaml
+```
+
+`status.traffic` shows the backend, the route and the parent Gateway that the
+controller examined:
+
+```json
+{"backend":"gateway","route":{"name":"api","parentRef":"production/public"}}
 ```
 
 The condition reads `Traffic routing configured for mode: split (backend:
@@ -142,9 +163,12 @@ kubectl get httproute api -n production -o jsonpath='{.spec.rules}{"\n"}'
 
 ## If the split is not applied
 
-`TrafficRouted` turns `False` with reason `TrafficConfigError`, and its message
-names the problem: no route for the host, more than one, or a Gateway API limit
-on weights or rules. [Split not applied on the gateway
+`TrafficRouted` turns `False`, and its reason and message name the problem:
+`NoMatchingRoute` for no route with the host, `ParentNotAccepted` for a route its
+Gateway has not accepted, or `TrafficConfigError` for more than one route or a
+Gateway API limit on weights or rules. `CRDsMissing` means the cluster no longer
+serves `HTTPRoute`. `kubectl describe experiment` also lists an Event for each
+change. [Split not applied on the gateway
 backend](troubleshooting.md#split-not-applied-on-the-gateway-backend) lists the
 fixes.
 

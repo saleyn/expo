@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -93,7 +94,9 @@ func (g *gatewayRouter) Name() string { return TrafficBackendGateway }
 // ReconcileSplit weights the one HTTPRoute in the experiment's namespace that
 // lists its host. Each pass first undoes the experiment's earlier change and
 // then applies the current spec, so a trafficPercent or match change re-weights
-// the route, and an unchanged spec writes nothing.
+// the route, and an unchanged spec writes nothing. The weights are written even
+// when no parent accepts the route, so they take effect once one does; until
+// then the error carries reasonParentNotAccepted.
 func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.Experiment) error {
 	if exp.Spec.Host == nil || *exp.Spec.Host == "" {
 		return configErrorf("split mode needs spec.host under the %s backend", TrafficBackendGateway)
@@ -106,25 +109,17 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 
 	routes := &gatewayv1.HTTPRouteList{}
 	if err := g.r.List(ctx, routes, client.InNamespace(exp.Namespace)); err != nil {
-		return fmt.Errorf("failed to list HTTPRoutes: %w", err)
+		return routeListError(err)
 	}
-	var matches []string
-	var target *gatewayv1.HTTPRoute
-	for i := range routes.Items {
-		if routeServesHost(&routes.Items[i], host) && routeRole(&routes.Items[i]) != tagRoleInternal {
-			target = &routes.Items[i]
-			matches = append(matches, target.Name)
-		}
+	target, err := g.productionRoute(ctx, routes.Items, exp.Namespace, host)
+	if err != nil {
+		return err
 	}
-	switch len(matches) {
-	case 0:
-		return configErrorf("no HTTPRoute in namespace %s lists host %s", exp.Namespace, host)
-	case 1:
-	default:
-		slices.Sort(matches)
-		return configErrorf("several HTTPRoutes in namespace %s list host %s: %s; split mode needs exactly one",
-			exp.Namespace, host, strings.Join(matches, ", "))
+	parent, accepted := examinedParent(target)
+	if exp.Status.Traffic == nil {
+		exp.Status.Traffic = &experimentalv1.TrafficStatus{Backend: g.Name()}
 	}
+	exp.Status.Traffic.Route = &experimentalv1.RouteStatus{Name: target.Name, ParentRef: parent}
 
 	// A grouped experiment also needs the internal route that sibling services
 	// call. It is checked before anything is written, so a route that cannot
@@ -183,13 +178,100 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 	}); err != nil {
 		return err
 	}
-	if internal == nil {
-		return nil
+	if internal != nil {
+		if err := g.update(ctx, internal, func(rt *gatewayv1.HTTPRoute) error {
+			stripTagRules(rt, exp)
+			return applyTagRules(rt, exp)
+		}); err != nil {
+			return err
+		}
 	}
-	return g.update(ctx, internal, func(rt *gatewayv1.HTTPRoute) error {
-		stripTagRules(rt, exp)
-		return applyTagRules(rt, exp)
-	})
+
+	if !accepted {
+		return parentNotAccepted(target.Name, parent)
+	}
+	return nil
+}
+
+// productionRoute returns the one route that lists host, not counting internal
+// routes. No such route, or several, is a configuration error.
+func (g *gatewayRouter) productionRoute(ctx context.Context, routes []gatewayv1.HTTPRoute,
+	namespace, host string) (*gatewayv1.HTTPRoute, error) {
+	var matches []string
+	var target *gatewayv1.HTTPRoute
+	for i := range routes {
+		if routeServesHost(&routes[i], host) && routeRole(&routes[i]) != tagRoleInternal {
+			target = &routes[i]
+			matches = append(matches, target.Name)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		// Removing the CRD deletes its routes, which empties the manager's
+		// cache without failing the cached List. A live read tells a missing
+		// kind from a host without a route.
+		if err := g.r.reader().List(ctx, &gatewayv1.HTTPRouteList{},
+			client.InNamespace(namespace), client.Limit(1)); err != nil {
+			return nil, routeListError(err)
+		}
+		return nil, configErrorWithReason(reasonNoMatchingRoute, "no HTTPRoute in namespace %s lists host %s", namespace, host)
+	case 1:
+		return target, nil
+	default:
+		slices.Sort(matches)
+		return nil, configErrorf("several HTTPRoutes in namespace %s list host %s: %s; split mode needs exactly one",
+			namespace, host, strings.Join(matches, ", "))
+	}
+}
+
+// parentNotAccepted returns the error for a route that no parent accepts. An
+// empty parent means the route names none.
+func parentNotAccepted(route, parent string) error {
+	if parent == "" {
+		return configErrorWithReason(reasonParentNotAccepted,
+			"HTTPRoute %s names no parent Gateway in parentRefs", route)
+	}
+	return configErrorWithReason(reasonParentNotAccepted,
+		"HTTPRoute %s is not accepted by its parent Gateway %s", route, parent)
+}
+
+// routeListError wraps a failed List of HTTPRoutes. It is a configuration error
+// with reasonCRDsMissing when the cluster does not serve the kind: the client
+// finds no mapping for it, or the API server answers 404, which a List in a
+// namespace gives for no other cause.
+func routeListError(err error) error {
+	if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
+		return configErrorWithReason(reasonCRDsMissing,
+			"the cluster does not serve the HTTPRoute kind of %s: %v", gatewayv1.GroupVersion, err)
+	}
+	return fmt.Errorf("failed to list HTTPRoutes: %w", err)
+}
+
+// examinedParent returns the parent Gateway that decides whether route carries
+// traffic, as namespace/name, and whether it accepts the route. That is the
+// first parent whose Accepted condition is True in the route's status, which
+// the Gateway controller writes. With none, it is the first of the route's
+// parentRefs, or "" when the route names no parent.
+func examinedParent(route *gatewayv1.HTTPRoute) (string, bool) {
+	for _, p := range route.Status.Parents {
+		if meta.IsStatusConditionTrue(p.Conditions, string(gatewayv1.RouteConditionAccepted)) {
+			return parentName(p.ParentRef, route.Namespace), true
+		}
+	}
+	if len(route.Spec.ParentRefs) == 0 {
+		return "", false
+	}
+	return parentName(route.Spec.ParentRefs[0], route.Namespace), false
+}
+
+// parentName returns ref as namespace/name. A ref without a namespace names a
+// parent in the route's namespace.
+func parentName(ref gatewayv1.ParentReference, routeNamespace string) string {
+	namespace := routeNamespace
+	if ref.Namespace != nil {
+		namespace = string(*ref.Namespace)
+	}
+	return namespace + "/" + string(ref.Name)
 }
 
 // CleanupSplit restores every route in the namespace that the experiment

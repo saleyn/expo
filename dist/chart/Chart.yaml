@@ -4,7 +4,7 @@ description: Installs the Expo controller, which runs feature branches as Experi
 type: application
 
 version: 0.1.0
-appVersion: "0.1.3"  # Must equal VERSION; make controller-chart-check enforces it
+appVersion: "0.2.0"  # Must equal VERSION; make controller-chart-check enforces it
 
 keywords:
   - kubernetes

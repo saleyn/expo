@@ -30,11 +30,13 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -72,6 +74,9 @@ type ExperimentReconciler struct {
 	TrafficBackend string
 	// Router overrides the router that TrafficBackend selects. Tests set it.
 	Router TrafficRouter
+	// Recorder emits an Event when the TrafficRouted condition changes. No
+	// Events are emitted when it is nil.
+	Recorder events.EventRecorder
 
 	// GroupEdgeIsolation is the --group-edge-isolation setting. Without it a
 	// grouped experiment is a configuration error, since no edge strips an
@@ -142,6 +147,7 @@ func (r *ExperimentReconciler) reader() client.Reader {
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=ingresses,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=httproutes,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // Reconcile implements the reconciliation loop for Experiment resources.
 //
@@ -189,6 +195,12 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// here, so a pass costs at most one status write.
 	before := exp.Status.DeepCopy()
 	result, err := r.reconcileExperiment(ctx, exp)
+	// A pass that stops at a failed prerequisite never reaches the end, where
+	// Ready becomes True, so Ready is lowered here for every way it can stop. A
+	// disabled experiment keeps the conditions of its last enabled pass.
+	if isEnabled(exp) && !r.isExperimentReady(exp) {
+		setNotReady(&exp.Status)
+	}
 	statusResult, statusErr := r.persistStatus(ctx, exp, before)
 	if err != nil {
 		if statusErr != nil {
@@ -207,8 +219,10 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 // persistStatus writes the status only when it differs from the copy taken
 // before the reconcile. A status conflict requeues quickly instead of failing
-// the pass.
+// the pass. A TrafficRouted change is announced only after it is stored, so a
+// pass that is retried does not emit its Event twice.
 func (r *ExperimentReconciler) persistStatus(ctx context.Context, exp *experimentalv1.Experiment, before *experimentalv1.ExperimentStatus) (ctrl.Result, error) {
+	keepTransitionTimes(exp.Status.Conditions, before.Conditions)
 	if equality.Semantic.DeepEqual(before, &exp.Status) {
 		return ctrl.Result{}, nil
 	}
@@ -219,7 +233,62 @@ func (r *ExperimentReconciler) persistStatus(ctx context.Context, exp *experimen
 		}
 		return ctrl.Result{}, err
 	}
+	r.emitTrafficEvent(exp, before)
 	return ctrl.Result{}, nil
+}
+
+// keepTransitionTimes gives each condition in after its transition time from
+// before when its status is the same in both. A pass can set a condition to
+// False and back to True, as with ResourcesCreated, which is no transition for
+// a reader and must not cause a status write.
+func keepTransitionTimes(after, before []metav1.Condition) {
+	for i := range after {
+		old := meta.FindStatusCondition(before, after[i].Type)
+		if old != nil && old.Status == after[i].Status {
+			after[i].LastTransitionTime = old.LastTransitionTime
+		}
+	}
+}
+
+// maxEventNote is the API server's limit on the length of an Event note.
+const maxEventNote = 1024
+
+// emitTrafficEvent emits an Event when the status or reason of TrafficRouted
+// differs from the one in before. A change of the message alone emits nothing.
+func (r *ExperimentReconciler) emitTrafficEvent(exp *experimentalv1.Experiment, before *experimentalv1.ExperimentStatus) {
+	if r.Recorder == nil {
+		return
+	}
+	now := meta.FindStatusCondition(exp.Status.Conditions, experimentalv1.ConditionTrafficRouted)
+	if now == nil {
+		return
+	}
+	old := meta.FindStatusCondition(before.Conditions, experimentalv1.ConditionTrafficRouted)
+	if old != nil && old.Status == now.Status && old.Reason == now.Reason {
+		return
+	}
+	eventType := corev1.EventTypeNormal
+	if now.Status != metav1.ConditionTrue {
+		eventType = corev1.EventTypeWarning
+	}
+	note := now.Message
+	if len(note) > maxEventNote {
+		note = strings.ToValidUTF8(note[:maxEventNote], "")
+	}
+	r.Recorder.Eventf(exp, nil, eventType, now.Reason, "RouteTraffic", "%s", note)
+}
+
+// recordTrafficBackend records the backend in effect in the status. It drops a
+// route recorded earlier when the experiment no longer weights one.
+func (r *ExperimentReconciler) recordTrafficBackend(exp *experimentalv1.Experiment) {
+	backend := r.trafficRouter().Name()
+	if exp.Status.Traffic == nil {
+		exp.Status.Traffic = &experimentalv1.TrafficStatus{}
+	}
+	exp.Status.Traffic.Backend = backend
+	if !isEnabled(exp) || exp.Spec.Traffic != experimentalv1.TrafficModeSplit || backend != TrafficBackendGateway {
+		exp.Status.Traffic.Route = nil
+	}
 }
 
 // reconcileExperiment computes the desired state and updates the status in exp.
@@ -246,6 +315,7 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 				return ctrl.Result{}, err
 			}
 		}
+		r.recordTrafficBackend(exp)
 		if err := r.cleanupResources(ctx, exp); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -253,6 +323,7 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 	}
 
 	initializeStatus(exp)
+	r.recordTrafficBackend(exp)
 
 	// Set ControllerActive condition to indicate the controller is actively
 	// reconciling
@@ -312,7 +383,7 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 		return ctrl.Result{}, err
 	}
 
-	r.updateReconcilationStatus(exp)
+	r.updateReconcilationStatus(ctx, exp)
 
 	log.Info("Reconciliation complete", "experiment", exp.Name)
 
@@ -420,14 +491,19 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 	// Keep status.podsReady current, so the fleet metrics and expo list show the
 	// pods that are ready. An unset value is kept while the workload is not in the
 	// cache yet.
-	if ready, desired, ok := r.workloadPodsReady(ctx, exp); ok {
-		exp.Status.PodsReady = fmt.Sprintf("%d/%d", ready, desired)
+	if w, ok := r.workloadPods(ctx, exp); ok {
+		exp.Status.PodsReady = fmt.Sprintf("%d/%d", w.ready, w.desired)
 	}
 
 	traffic := experimentalv1.TrafficModeNone
 	if exp.Spec.Traffic != "" {
 		traffic = exp.Spec.Traffic
 	}
+
+	// The router records the route it examines, so a route from an earlier pass
+	// does not outlive a host that no longer matches one.
+	r.recordTrafficBackend(exp)
+	exp.Status.Traffic.Route = nil
 
 	// Outside split mode, undo any split routing left from an earlier spec, so
 	// switching to none or all stops weighting the host.
@@ -465,10 +541,10 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		exp.Status.Phase = experimentalv1.PhaseFailed
 		exp.Status.Message = fmt.Sprintf("Failed to reconcile traffic: %v", err)
 		// A configuration error (no route for the host, a field the backend
-		// cannot honor) gets its own reason, so it reads apart from API failures.
+		// cannot honor) carries its own reason, so it reads apart from API failures.
 		reason := "TrafficError"
-		if _, ok := errors.AsType[*trafficConfigError](err); ok {
-			reason = "TrafficConfigError"
+		if cfgErr, ok := errors.AsType[*trafficConfigError](err); ok {
+			reason = cfgErr.Reason()
 		}
 		setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, reason, fmt.Sprintf("Failed to configure traffic routing: %v", err))
 		return err
@@ -484,17 +560,26 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 
 // updateReconcilationStatus marks the Experiment as Running. Reconcile writes
 // the status.
-func (r *ExperimentReconciler) updateReconcilationStatus(exp *experimentalv1.Experiment) {
+func (r *ExperimentReconciler) updateReconcilationStatus(ctx context.Context, exp *experimentalv1.Experiment) {
 	exp.Status.Phase = experimentalv1.PhaseRunning
 	exp.Status.ObservedGeneration = exp.Generation
 	setCondition(&exp.Status, "Reconciling", metav1.ConditionFalse, "Complete", "Experiment reconciliation complete")
 
 	// Set Ready condition based on all prerequisites
-	if r.isExperimentReady(exp) {
-		setCondition(&exp.Status, experimentalv1.ConditionReady, metav1.ConditionTrue, "Ready", "Experiment is ready and running")
-	} else {
-		setCondition(&exp.Status, experimentalv1.ConditionReady, metav1.ConditionFalse, "PrerequisitesPending", "Waiting for all prerequisites (validation, resources, traffic) to be ready")
+	if !r.isExperimentReady(exp) {
+		setNotReady(&exp.Status)
+		return
 	}
+	if healthy, message := r.podHealth(ctx, exp); !healthy {
+		setCondition(&exp.Status, experimentalv1.ConditionReady, metav1.ConditionFalse, "PodsNotReady", message)
+		return
+	}
+	setCondition(&exp.Status, experimentalv1.ConditionReady, metav1.ConditionTrue, "Ready", "Experiment is ready and running")
+}
+
+// setNotReady sets the Ready condition to False.
+func setNotReady(status *experimentalv1.ExperimentStatus) {
+	setCondition(status, experimentalv1.ConditionReady, metav1.ConditionFalse, "PrerequisitesPending", "Waiting for all prerequisites (validation, resources, traffic) to be ready")
 }
 
 func (r *ExperimentReconciler) requeueIfTTLSet(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
@@ -744,35 +829,66 @@ func (r *ExperimentReconciler) reconcileConfigMap(ctx context.Context, exp *expe
 	return nil
 }
 
-// workloadPodsReady returns the ready and desired pod counts of the experiment's
-// workload. The workload is read from the cache, which Owns keeps current. ok is
-// false when the workload is not in the cache.
-func (r *ExperimentReconciler) workloadPodsReady(ctx context.Context, exp *experimentalv1.Experiment) (ready, desired int32, ok bool) {
+// podHealth reports whether the experiment's pods run the current spec, and
+// otherwise a message that says what is missing.
+func (r *ExperimentReconciler) podHealth(ctx context.Context, exp *experimentalv1.Experiment) (bool, string) {
+	w, ok := r.workloadPods(ctx, exp)
+	switch {
+	case !ok:
+		return false, "Waiting for the workload to report its pods"
+	case w.ready < w.desired:
+		return false, fmt.Sprintf("%d of %d pods are ready", w.ready, w.desired)
+	case !w.rolledOut:
+		return false, fmt.Sprintf("Rollout is not complete: %d of %d pods are ready, some from an earlier revision",
+			w.ready, w.desired)
+	}
+	return true, ""
+}
+
+// workloadPods describes the pods of an experiment's workload.
+type workloadPods struct {
+	ready, desired int32
+	// rolledOut is true when every pod runs the workload's current spec. The
+	// ready count includes pods of earlier revisions, which keep running when a
+	// new revision fails to start.
+	rolledOut bool
+}
+
+// workloadPods returns the pod state of the experiment's workload. The workload
+// is read from the cache, which Owns keeps current. ok is false when the
+// workload is not in the cache. The rollout checks are those of kubectl rollout
+// status.
+func (r *ExperimentReconciler) workloadPods(ctx context.Context, exp *experimentalv1.Experiment) (w workloadPods, ok bool) {
+	// A workload without spec.replicas runs one pod.
+	w.desired = 1
 	key := client.ObjectKey{Namespace: exp.Namespace, Name: exp.Name}
 	switch exp.Spec.WorkloadType {
 	case experimentalv1.WorkloadTypeDeployment:
 		var dep appsv1.Deployment
 		if err := r.Get(ctx, key, &dep); err != nil {
-			return 0, 0, false
+			return workloadPods{}, false
 		}
-		// A Deployment without spec.replicas runs one pod.
-		desired = 1
 		if dep.Spec.Replicas != nil {
-			desired = *dep.Spec.Replicas
+			w.desired = *dep.Spec.Replicas
 		}
-		return dep.Status.ReadyReplicas, desired, true
+		w.ready = dep.Status.ReadyReplicas
+		w.rolledOut = dep.Status.ObservedGeneration >= dep.Generation &&
+			dep.Status.UpdatedReplicas >= w.desired && dep.Status.Replicas <= dep.Status.UpdatedReplicas
+		return w, true
 	case experimentalv1.WorkloadTypeStatefulSet:
 		var sts appsv1.StatefulSet
 		if err := r.Get(ctx, key, &sts); err != nil {
-			return 0, 0, false
+			return workloadPods{}, false
 		}
-		desired = 1
 		if sts.Spec.Replicas != nil {
-			desired = *sts.Spec.Replicas
+			w.desired = *sts.Spec.Replicas
 		}
-		return sts.Status.ReadyReplicas, desired, true
+		w.ready = sts.Status.ReadyReplicas
+		w.rolledOut = sts.Status.ObservedGeneration >= sts.Generation &&
+			sts.Status.CurrentRevision == sts.Status.UpdateRevision
+		return w, true
 	}
-	return 0, 0, false
+	return workloadPods{}, false
 }
 
 // reconcileWorkload creates or updates the Deployment or StatefulSet
@@ -1290,7 +1406,8 @@ func (r *ExperimentReconciler) validateClusterTargeting(ctx context.Context, exp
 	return nil
 }
 
-// isExperimentReady checks if all prerequisites for Ready condition are met
+// isExperimentReady checks if the conditions that Ready depends on are met. Pod
+// health, the other prerequisite, is checked by podHealth.
 func (r *ExperimentReconciler) isExperimentReady(exp *experimentalv1.Experiment) bool {
 	// Check if all required conditions are true
 	for _, cond := range exp.Status.Conditions {

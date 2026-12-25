@@ -191,6 +191,30 @@ type HeaderMatch struct {
 	Value string `json:"value"`
 }
 
+// TrafficStatus records the traffic routing facts the controller observed
+type TrafficStatus struct {
+	// Backend is the traffic backend in effect for this experiment: nginx or
+	// gateway
+	// +optional
+	Backend string `json:"backend,omitempty"`
+
+	// Route is the production route that was examined. It is set only in split
+	// mode under the gateway backend, when a route matches the host
+	// +optional
+	Route *RouteStatus `json:"route,omitempty"`
+}
+
+// RouteStatus identifies the production route of a split experiment
+type RouteStatus struct {
+	// Name is the name of the matched HTTPRoute
+	Name string `json:"name"`
+
+	// ParentRef is the parent Gateway that was examined, as namespace/name. It
+	// is empty when the route names no parent
+	// +optional
+	ParentRef string `json:"parentRef,omitempty"`
+}
+
 // ExperimentStatus defines the observed state of Experiment
 type ExperimentStatus struct {
 	// Phase is the current lifecycle phase of the experiment
@@ -210,6 +234,10 @@ type ExperimentStatus struct {
 	// +listMapKey=type
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// Traffic holds the observed traffic routing facts
+	// +optional
+	Traffic *TrafficStatus `json:"traffic,omitempty"`
 
 	// ObservedGeneration reflects the generation of the most recently observed Experiment
 	// +optional

@@ -74,6 +74,13 @@ fields:
   being served (e.g., `10%`).
 - `conditions` ([]Condition): Detailed status conditions (e.g., `Reconciling`,
   `ConfigValid`, `TrafficRouted`).
+- `traffic` (object, optional): Observed traffic routing facts.
+  - `backend` (string): The traffic backend in effect for this experiment
+    (`nginx` or `gateway`).
+  - `route` (object, optional): For the `gateway` backend in `split` mode, the
+    production route that was examined.
+    - `name` (string): The matched `HTTPRoute` name.
+    - `parentRef` (string): The parent Gateway examined, as `namespace/name`.
 - `observedGeneration` (integer): Matches the resource's metadata.generation
   when status is current.
 - `message` (string, optional): Human-readable status message.
@@ -87,6 +94,10 @@ fields:
 - **WHEN** the controller encounters a reconciliation error (e.g., invalid
   ConfigMap data, conflicting canary Ingress)
 - **THEN** status.phase becomes `Failed` and status.message describes the error
+
+#### Scenario: Status records the traffic backend
+- **WHEN** an `Experiment` is reconciled under a configured traffic backend
+- **THEN** status.traffic.backend names that backend (`nginx` or `gateway`)
 
 ### Requirement: CRD validation accepts valid experiments and rejects invalid ones
 

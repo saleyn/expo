@@ -23,7 +23,7 @@ takes over the series.
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
 | `expo_experiment_info` | gauge | `experiment`, `namespace`, `branch`, `workload`, `traffic`, `phase`, `group` | One series per Experiment, always `1`. Count and group Experiments with it. `group` is the `experimentGroup` of the Experiment, empty when it has none. Join on it to map each experiment to its group. |
-| `expo_experiment_condition` | gauge | `experiment`, `namespace`, `type`, `status` | One series per status condition, always `1`. `status` is `true`, `false` or `unknown`. |
+| `expo_experiment_condition` | gauge | `experiment`, `namespace`, `type`, `status` | One series per status condition, always `1`. `status` is `true`, `false` or `unknown`. A disabled Experiment keeps the conditions of its last enabled pass. |
 | `expo_experiment_traffic_percent` | gauge | `experiment`, `namespace` | Traffic share a `split` Experiment serves, from 0 to 100. Only `split` Experiments have this series. |
 | `expo_experiment_pods_ready` | gauge | `experiment`, `namespace` | Ready pods of the workload, from `status.podsReady`, which the controller sets. |
 | `expo_experiment_pods_desired` | gauge | `experiment`, `namespace` | Desired pods of the workload, from `status.podsReady`. |
@@ -162,7 +162,15 @@ misconfigured secret or an attacker probing the endpoint:
 Experiments whose traffic routing is refused:
 
 ```promql
-count by (namespace, experiment) (expo_experiment_condition{type="TrafficRouted", status="false"})
+expo_experiment_condition{type="TrafficRouted", status="false"}
+  unless on (namespace, experiment) expo_experiment_info{phase="Disabled"}
+```
+
+Running experiments whose pods do not all run the current spec:
+
+```promql
+expo_experiment_condition{type="Ready", status="false"}
+  and on (namespace, experiment) expo_experiment_info{phase="Running"}
 ```
 
 Denied Experiment admissions by reason:

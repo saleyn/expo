@@ -255,6 +255,31 @@ spec:
                 description: PodsReady is a human-readable pod readiness count (e.g.,
                   "2/2")
                 type: string
+              traffic:
+                description: Traffic holds the observed traffic routing facts
+                properties:
+                  backend:
+                    description: |-
+                      Backend is the traffic backend in effect for this experiment: nginx or
+                      gateway
+                    type: string
+                  route:
+                    description: |-
+                      Route is the production route that was examined. It is set only in split
+                      mode under the gateway backend, when a route matches the host
+                    properties:
+                      name:
+                        description: Name is the name of the matched HTTPRoute
+                        type: string
+                      parentRef:
+                        description: |-
+                          ParentRef is the parent Gateway that was examined, as namespace/name. It
+                          is empty when the route names no parent
+                        type: string
+                    required:
+                    - name
+                    type: object
+                type: object
               trafficServing:
                 description: TrafficServing is the actual traffic percentage being
                   served

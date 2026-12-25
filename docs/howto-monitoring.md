@@ -61,6 +61,7 @@ Useful panels, all from the manager:
 | Experiments by traffic mode | `count by (traffic) (expo_experiment_info)` |
 | Traffic share of split experiments | `expo_experiment_traffic_percent` |
 | Pods not ready | `expo_experiment_pods_desired - expo_experiment_pods_ready > 0` |
+| Running experiments that are not ready | `expo_experiment_condition{type="Ready", status="false"} and on (namespace, experiment) expo_experiment_info{phase="Running"}` |
 | Experiments with a failing condition | `count by (namespace, experiment, type) (expo_experiment_condition{status="false"})` |
 | Auto-disables per day, by reason | `sum by (reason) (increase(expo_experiment_auto_disables_total[1d]))` |
 | Git webhook requests, by result | `sum by (provider, result) (rate(expo_git_webhook_events_total[5m]))` |
@@ -124,7 +125,9 @@ spec:
         description: "Run: expo get {{ $labels.experiment }} -n {{ $labels.namespace }}"
 
     - alert: ExpoExperimentPodsNotReady
-      expr: expo_experiment_pods_ready < expo_experiment_pods_desired
+      expr: |
+        expo_experiment_condition{type="Ready", status="false"}
+          and on (namespace, experiment) expo_experiment_info{phase="Running"}
       for: 15m
       labels:
         severity: warning
@@ -132,7 +135,9 @@ spec:
         summary: "Experiment {{ $labels.namespace }}/{{ $labels.experiment }} has pods that are not ready"
 
     - alert: ExpoTrafficNotRouted
-      expr: count by (namespace, experiment) (expo_experiment_condition{type="TrafficRouted", status="false"}) > 0
+      expr: |
+        expo_experiment_condition{type="TrafficRouted", status="false"}
+          unless on (namespace, experiment) expo_experiment_info{phase="Disabled"}
       for: 10m
       labels:
         severity: warning
@@ -160,6 +165,13 @@ Notes on the rules:
 
 - `ExpoExperimentFailed` names the experiment, so the first step is
   `expo get`; [Troubleshooting](troubleshooting.md) explains each condition.
+- `ExpoExperimentPodsNotReady` uses the `Ready` condition instead of the pod
+  counts. When a new image crashes, pods of the last image can keep the counts
+  equal, but `Ready` is `False`. It is also `False` during a normal rollout, so
+  keep `for` longer than your slowest one.
+- `ExpoTrafficNotRouted` leaves out disabled experiments, which keep the
+  conditions of their last enabled pass. The reason is on the Experiment:
+  `kubectl describe experiment` shows it with an Event for each change.
 - `ExpoWebhookSignatureRejections` usually means a provider's secret differs
   from the manager's; see [Webhook Setup](webhook-setup.md).
 - `ExpoNoLeader` fires when no replica leads, which also covers a manager that

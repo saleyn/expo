@@ -99,6 +99,15 @@ kubectl get experiment experiment-dyn-checkout-v2 -n production \
 `nginx` the canary Ingress is `experiment-dyn-checkout-v2-canary`; on `gateway`
 the production `HTTPRoute` now lists `experiment-dyn-checkout-v2-svc`.
 
+Then wait until the experiment is ready. `Ready` is `True` when the traffic is
+routed and every pod runs the current spec, so a new image that crashes keeps it
+`False` with reason `PodsNotReady`, even while pods of the last image still run:
+
+```bash
+kubectl wait --for=condition=Ready experiment/experiment-dyn-checkout-v2 \
+  -n production --timeout=5m
+```
+
 ## 4. Watch it
 
 Compare the experiment with production before each step up:
@@ -118,7 +127,8 @@ expo set-traffic experiment-dyn-checkout-v2 -n production --percent 25
 expo set-traffic experiment-dyn-checkout-v2 -n production --percent 50
 ```
 
-Each step needs enough replicas to carry its share. Raise `replicas` in the file
+After a step that changes the image or the replicas, check `Ready` again once the
+new rollout has started; until then it still describes the last one. Each step needs enough replicas to carry its share. Raise `replicas` in the file
 and apply it, or scale before the step.
 
 ## 6. Roll back

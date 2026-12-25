@@ -301,7 +301,8 @@ Shows full experiment status including:
 - Phase (Pending, Running, Disabled, Failed)
 - Pod readiness (e.g., "2/2")
 - Traffic serving percentage
-- Conditions (Reconciling, ConfigValid, TrafficRouted)
+- Conditions (such as SpecValid, ResourcesCreated, TrafficRouted and Ready)
+- Traffic backend, and on the gateway backend the route and parent Gateway
 - Last message
 
 **Flags:**

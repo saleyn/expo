@@ -37,7 +37,7 @@ import (
 // behavior across different environments.
 func TestE2E(t *testing.T) {
 	RegisterFailHandler(Fail)
-	_, _ = fmt.Fprintf(GinkgoWriter, "Starting experiment-k8s-controller e2e test suite\n")
+	_, _ = fmt.Fprintf(GinkgoWriter, "Starting expo e2e test suite\n")
 	RunSpecs(t, "e2e suite")
 }
 

@@ -1,4 +1,4 @@
-# experiment-k8s-controller - AI Agent Guide
+# expo - AI Agent Guide
 
 ## Project Structure
 

@@ -381,9 +381,15 @@ create the workload. The steps are in
 
 Allow only the traffic the controller serves: metrics from your monitoring
 namespace, admission requests from the API server, and git webhooks from the
-ingress controller. The chart can create the metrics policy with
-`networkPolicy.enabled=true`. A full policy looks like this; adjust the
-namespaces to your cluster:
+ingress controller. With `networkPolicy.enabled=true` the chart creates a policy
+that accepts metrics requests only from namespaces labeled `metrics=enabled` and
+leaves the other ports open:
+
+```bash
+kubectl label namespace monitoring metrics=enabled
+```
+
+A stricter policy looks like this; adjust the namespaces to your cluster:
 
 ```bash
 kubectl apply -f - <<EOF

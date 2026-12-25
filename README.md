@@ -85,7 +85,7 @@ kubectl apply -f https://github.com/saleyn/expo/releases/latest/download/install
 
 The manifest runs the `ghcr.io/saleyn/expo` image for that release in the
 `expo-system` namespace. To pin a version, use the release's own file, for example
-`https://github.com/saleyn/expo/releases/download/0.1.3/install.yaml`.
+`https://github.com/saleyn/expo/releases/download/0.2.0/install.yaml`.
 
 Wait for the controller to start:
 

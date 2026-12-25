@@ -31,6 +31,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
+// flagMode is the --mode flag the set-traffic command takes.
+const flagMode = "--mode"
+
 func TestRunListJSONAndUTC(t *testing.T) {
 	c := fakeCLIClient(t, cliExperiment(cliExpName, cliNamespaceOther, nil))
 	var buf bytes.Buffer
@@ -51,10 +54,12 @@ func TestRunListJSONAndUTC(t *testing.T) {
 func TestRunListRejectsBadSortAndOutput(t *testing.T) {
 	c := fakeCLIClient(t)
 	var buf bytes.Buffer
-	if err := runList(context.Background(), c, &ListOptions{Namespace: cliNamespaceOther, Output: outputTable, Sort: "nosuchcolumn"}, &buf); err == nil {
+	opts := &ListOptions{Namespace: cliNamespaceOther, Output: outputTable, Sort: "nosuchcolumn"}
+	if err := runList(context.Background(), c, opts, &buf); err == nil {
 		t.Error("runList() accepted an unknown sort column")
 	}
-	if err := runList(context.Background(), c, &ListOptions{Namespace: cliNamespaceOther, Output: "yaml"}, &buf); err == nil {
+	opts = &ListOptions{Namespace: cliNamespaceOther, Output: outputYAML}
+	if err := runList(context.Background(), c, opts, &buf); err == nil {
 		t.Error("runList() accepted an unknown output format")
 	}
 }
@@ -86,24 +91,23 @@ func mustScheme(t *testing.T) *runtime.Scheme {
 func TestCommandsRequireKubeconfig(t *testing.T) {
 	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "absent"))
 	t.Setenv("HOME", t.TempDir())
-	for name, cmd := range map[string]*cobra.Command{
-		"list":        NewListCmd(),
-		"get":         NewGetCmd(),
-		"disable":     NewDisableCmd(),
-		"set-traffic": NewSetTrafficCmd(),
-	} {
-		args := []string{"experiment-dyn-x", "-n", cliNamespaceOther}
-		if name == "list" {
-			args = []string{"-n", cliNamespaceOther}
-		}
-		if name == "set-traffic" {
-			args = append(args, "--mode", "none")
-		}
-		cmd.SetArgs(args)
-		cmd.SetOut(&bytes.Buffer{})
-		cmd.SetErr(&bytes.Buffer{})
-		if err := cmd.Execute(); err == nil {
-			t.Errorf("%s: no error without a kubeconfig", name)
+	cases := []struct {
+		cmd  *cobra.Command
+		args []string
+	}{
+		{NewListCmd(), []string{"-n", cliNamespaceOther}},
+		{NewGetCmd(), []string{cliExpName, "-n", cliNamespaceOther}},
+		{NewDisableCmd(), []string{cliExpName, "-n", cliNamespaceOther}},
+		{NewSetTrafficCmd(), []string{
+			cliExpName, "-n", cliNamespaceOther, flagMode, trafficNone,
+		}},
+	}
+	for _, tc := range cases {
+		tc.cmd.SetArgs(tc.args)
+		tc.cmd.SetOut(&bytes.Buffer{})
+		tc.cmd.SetErr(&bytes.Buffer{})
+		if err := tc.cmd.Execute(); err == nil {
+			t.Errorf("%s: no error without a kubeconfig", tc.cmd.Name())
 		}
 	}
 }
@@ -111,7 +115,7 @@ func TestCommandsRequireKubeconfig(t *testing.T) {
 func TestSetTrafficCommandRejectsBadFlagsBeforeConnecting(t *testing.T) {
 	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "absent"))
 	cmd := NewSetTrafficCmd()
-	cmd.SetArgs([]string{"experiment-dyn-x", "--mode", "bogus"})
+	cmd.SetArgs([]string{cliExpName, flagMode, "bogus"})
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	if err := cmd.Execute(); err == nil || strings.Contains(err.Error(), "kubeconfig") {
@@ -124,23 +128,23 @@ func TestCommandsReportMissingExperiment(t *testing.T) {
 	// its lookup, after it has connected.
 	s := newStubAPIServer(t, http.StatusCreated)
 	useKubeconfig(t, s.URL)
-	for name, cmd := range map[string]*cobra.Command{
-		"get":         NewGetCmd(),
-		"disable":     NewDisableCmd(),
-		"set-traffic": NewSetTrafficCmd(),
-	} {
-		args := []string{"experiment-dyn-absent", "-n", cliNamespaceOther}
-		if name == "disable" {
-			args = append(args, "--force")
-		}
-		if name == "set-traffic" {
-			args = append(args, "--mode", "none")
-		}
-		cmd.SetArgs(args)
-		cmd.SetOut(&bytes.Buffer{})
-		cmd.SetErr(&bytes.Buffer{})
-		if err := cmd.Execute(); err == nil {
-			t.Errorf("%s: no error for a missing experiment", name)
+	cases := []struct {
+		cmd  *cobra.Command
+		args []string
+	}{
+		{NewGetCmd(), []string{cliExpName, "-n", cliNamespaceOther}},
+		{NewDisableCmd(), []string{cliExpName, "-n", cliNamespaceOther, "--force"}},
+		{NewSetTrafficCmd(), []string{
+			cliExpName, "-n", cliNamespaceOther, flagMode, trafficNone,
+		}},
+	}
+	for _, tc := range cases {
+		tc.cmd.SetArgs(tc.args)
+		tc.cmd.SetOut(&bytes.Buffer{})
+		tc.cmd.SetErr(&bytes.Buffer{})
+		if err := tc.cmd.Execute(); err == nil {
+			t.Errorf("%s: no error for a missing experiment", tc.cmd.Name())
 		}
 	}
+
 }

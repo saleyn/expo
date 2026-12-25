@@ -137,7 +137,7 @@ func TestIsValidLabelKey(t *testing.T) {
 	}{
 		{"", false},
 		{strings.Repeat("a", 64), false},
-		{"app", true},
+		{labelApp, true},
 		{"app.kubernetes.io-name", true},
 		{"bad key", false},
 		{"Upper", false},

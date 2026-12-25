@@ -36,12 +36,13 @@ func TestExperimentRefIndexMatchesOnlyTheService(t *testing.T) {
 	other := gatewayv1.Group("example.com")
 	kind := gatewayv1.Kind("Deployment")
 	ns := gatewayv1.Namespace("elsewhere")
-	refs := []gatewayv1.HTTPBackendRef{
-		{BackendRef: gatewayv1.BackendRef{BackendObjectReference: gatewayv1.BackendObjectReference{Name: "prod"}}},
-		{BackendRef: gatewayv1.BackendRef{BackendObjectReference: gatewayv1.BackendObjectReference{Name: svc, Group: &other}}},
-		{BackendRef: gatewayv1.BackendRef{BackendObjectReference: gatewayv1.BackendObjectReference{Name: svc, Kind: &kind}}},
-		{BackendRef: gatewayv1.BackendRef{BackendObjectReference: gatewayv1.BackendObjectReference{Name: svc, Namespace: &ns}}},
-	}
+	refs := make([]gatewayv1.HTTPBackendRef, 0, 5)
+	refs = append(refs,
+		gatewayv1.HTTPBackendRef{BackendRef: gatewayv1.BackendRef{BackendObjectReference: gatewayv1.BackendObjectReference{Name: testProdCluster}}},
+		gatewayv1.HTTPBackendRef{BackendRef: gatewayv1.BackendRef{BackendObjectReference: gatewayv1.BackendObjectReference{Name: svc, Group: &other}}},
+		gatewayv1.HTTPBackendRef{BackendRef: gatewayv1.BackendRef{BackendObjectReference: gatewayv1.BackendObjectReference{Name: svc, Kind: &kind}}},
+		gatewayv1.HTTPBackendRef{BackendRef: gatewayv1.BackendRef{BackendObjectReference: gatewayv1.BackendObjectReference{Name: svc, Namespace: &ns}}},
+	)
 	if got := experimentRefIndex(refs, "exp-svc", "production"); got != -1 {
 		t.Errorf("experimentRefIndex() = %d, want -1 for refs that name another group, kind or namespace", got)
 	}
@@ -115,7 +116,7 @@ func TestApplyTagRulesRejectsTooManyRules(t *testing.T) {
 	for range 10 {
 		route.Spec.Rules = append(route.Spec.Rules, gatewayv1.HTTPRouteRule{
 			BackendRefs: []gatewayv1.HTTPBackendRef{{BackendRef: gatewayv1.BackendRef{
-				BackendObjectReference: gatewayv1.BackendObjectReference{Name: "prod"},
+				BackendObjectReference: gatewayv1.BackendObjectReference{Name: testProdCluster},
 			}}},
 		})
 	}

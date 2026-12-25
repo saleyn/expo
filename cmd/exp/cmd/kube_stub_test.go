@@ -40,6 +40,9 @@ type stubAPIServer struct {
 
 const experimentsPath = "/apis/expo.aleynikov.org/v1/namespaces/"
 
+// labelApp is the baseline label key the stub Experiment selects by.
+const labelApp = "app"
+
 func newStubAPIServer(t *testing.T, createStatus int) *stubAPIServer {
 	t.Helper()
 	s := &stubAPIServer{}
@@ -151,15 +154,15 @@ func TestRunCreateSendsExperiment(t *testing.T) {
 	s := newStubAPIServer(t, http.StatusCreated)
 	useKubeconfig(t, s.URL)
 	opts := &CreateOptions{
-		Namespace:      "production",
-		Workload:       "Deployment",
+		Namespace:      cliNamespaceOther,
+		Workload:       defaultWorkloadType,
 		Replicas:       2,
 		Traffic:        trafficSplit,
-		Host:           "api.example.com",
+		Host:           applyTestHost,
 		TrafficPercent: 5,
 		Enabled:        true,
 		TTL:            "7d",
-		Baseline:       map[string]string{"app": "checkout"},
+		Baseline:       map[string]string{labelApp: "payments"},
 	}
 	if err := runCreate("feature/checkout-v2", opts); err != nil {
 		t.Fatalf("runCreate() error: %v", err)
@@ -172,11 +175,11 @@ func TestRunCreateSendsExperiment(t *testing.T) {
 		t.Fatal(err)
 	}
 	meta := sent["metadata"].(map[string]any)
-	if meta["name"] != "experiment-dyn-checkout-v2" {
+	if meta["name"] != cliExpName {
 		t.Errorf("name = %v, want experiment-dyn-checkout-v2", meta["name"])
 	}
 	spec := sent["spec"].(map[string]any)
-	if spec["host"] != "api.example.com" || spec["ttl"] != "7d" {
+	if spec["host"] != applyTestHost || spec["ttl"] != "7d" {
 		t.Errorf("spec = %v, want host and ttl", spec)
 	}
 }
@@ -184,7 +187,7 @@ func TestRunCreateSendsExperiment(t *testing.T) {
 func TestRunCreateReportsServerRejection(t *testing.T) {
 	s := newStubAPIServer(t, http.StatusForbidden)
 	useKubeconfig(t, s.URL)
-	opts := &CreateOptions{Namespace: "production", Workload: "Deployment", Replicas: 1, Traffic: trafficNone}
+	opts := &CreateOptions{Namespace: cliNamespaceOther, Workload: defaultWorkloadType, Replicas: 1, Traffic: trafficNone}
 	err := runCreate("feature/x", opts)
 	if err == nil || !strings.Contains(err.Error(), "failed to create experiment") {
 		t.Fatalf("runCreate() error = %v, want a create failure", err)
@@ -194,7 +197,7 @@ func TestRunCreateReportsServerRejection(t *testing.T) {
 func TestRunCreateNeedsKubeconfig(t *testing.T) {
 	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "absent"))
 	t.Setenv("HOME", t.TempDir())
-	opts := &CreateOptions{Namespace: "production", Workload: "Deployment", Replicas: 1, Traffic: trafficNone}
+	opts := &CreateOptions{Namespace: cliNamespaceOther, Workload: defaultWorkloadType, Replicas: 1, Traffic: trafficNone}
 	if err := runCreate("feature/x", opts); err == nil {
 		t.Fatal("runCreate() returned no error without a kubeconfig")
 	}

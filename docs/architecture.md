@@ -155,15 +155,15 @@ Design choices in the loop:
 - **Spec errors wait; routing errors retry.** A spec problem found in
   validation (unknown cluster, missing baseline pods, a host conflict) sets
   `Failed` with a condition and waits for the next change. An error while
-  applying objects or routing, including a `TrafficConfigError` such as no
-  `HTTPRoute` for the host, is returned and retried with backoff; on the gateway
+  applying objects or routing, including a configuration error such as
+  `NoMatchingRoute`, is returned and retried with backoff; on the gateway
   backend, a change to a route for the host also triggers a pass.
 
 ### Conditions and phases
 
 The status carries the phase and five conditions: `ControllerActive`,
 `SpecValid`, `ResourcesCreated`, `TrafficRouted` and `Ready`, each with a reason
-and message. `Ready` is true when the others are. The [API
+and message. `Ready` is true when the others are and the pods are healthy. The [API
 reference](api.md#status-conditions) lists every reason.
 
 ```mermaid

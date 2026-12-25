@@ -31,7 +31,8 @@ type TrafficRouter interface {
 	// Name identifies the backend in logs and status messages.
 	Name() string
 	// ReconcileSplit creates or updates the weighted routing for exp, from its
-	// host, trafficPercent and match fields. It must be idempotent.
+	// host, trafficPercent and match fields. It must be idempotent. A backend
+	// that weights an existing route records it in exp.Status.Traffic.Route.
 	ReconcileSplit(ctx context.Context, exp *experimentalv1.Experiment) error
 	// CleanupSplit removes the routing that ReconcileSplit created. It is called
 	// before the experiment Service is deleted, so traffic stops reaching the
@@ -39,16 +40,48 @@ type TrafficRouter interface {
 	CleanupSplit(ctx context.Context, exp *experimentalv1.Experiment) error
 }
 
+// Reasons of the TrafficRouted condition for errors that are not failed API
+// calls.
+const (
+	// reasonTrafficConfigError is the default reason of a trafficConfigError.
+	reasonTrafficConfigError = "TrafficConfigError"
+	// reasonNoMatchingRoute means no HTTPRoute lists the experiment's host.
+	reasonNoMatchingRoute = "NoMatchingRoute"
+	// reasonParentNotAccepted means the route is weighted, but no parent
+	// Gateway accepts it, so it carries no traffic.
+	reasonParentNotAccepted = "ParentNotAccepted"
+	// reasonCRDsMissing means the cluster stopped serving the HTTPRoute kind
+	// after the manager started.
+	reasonCRDsMissing = "CRDsMissing"
+)
+
 // trafficConfigError is a split-mode error that the cluster's configuration or
 // the experiment's spec causes, rather than a failed API call: no route for the
-// host, or a field the backend cannot honor. The reconciler reports it with its
-// own condition reason.
-type trafficConfigError struct{ msg string }
+// host, or a field the backend cannot honor. The reconciler reports it with the
+// condition reason it carries.
+type trafficConfigError struct {
+	reason string
+	msg    string
+}
 
 func (e *trafficConfigError) Error() string { return e.msg }
 
+// Reason returns the TrafficRouted condition reason for the error.
+func (e *trafficConfigError) Reason() string {
+	if e.reason == "" {
+		return reasonTrafficConfigError
+	}
+	return e.reason
+}
+
+// configErrorf returns a trafficConfigError with the default reason.
 func configErrorf(format string, args ...any) error {
-	return &trafficConfigError{msg: fmt.Sprintf(format, args...)}
+	return configErrorWithReason(reasonTrafficConfigError, format, args...)
+}
+
+// configErrorWithReason returns a trafficConfigError with the given reason.
+func configErrorWithReason(reason, format string, args ...any) error {
+	return &trafficConfigError{reason: reason, msg: fmt.Sprintf(format, args...)}
 }
 
 // trafficRouter returns the router for the reconciler's backend: Router when a

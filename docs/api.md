@@ -105,6 +105,13 @@ routing and automatic cleanup.
   `10%`)
 - **conditions** ([]Condition): Detailed status conditions (see Status
   Conditions section below)
+- **traffic** (object): Observed traffic routing facts
+  - **backend** (string): The traffic backend in effect, `nginx` or `gateway`
+  - **route** (object): The production `HTTPRoute` that was examined. Set only in
+    `split` mode under the gateway backend, when a route matches the host
+    - **name** (string): The route's name
+    - **parentRef** (string): The parent Gateway that was examined, as
+      `namespace/name`
 - **message** (string): Human-readable error or status message
 - **observedGeneration** (integer): Reflects the generation of the most recently
   observed Experiment
@@ -166,8 +173,19 @@ experiment's traffic mode.
 | **True (split/all)** | Service and routing in place; traffic is routed. In split mode the message names the backend, for example `(backend: gateway)` |
 | **False (pending)** | Waiting for routing configuration to complete |
 | **False (error)** | Traffic routing failed or conflicts detected |
-| **Reason** | One of: `NoTrafficMode`, `CanaryConflict`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
-| **Watch For** | TrafficRouted=false with reason `CanaryConflict` → another experiment is using the same host. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example no `HTTPRoute` lists its host under the gateway backend |
+| **Reason** | One of: `NoTrafficMode`, `CanaryConflict`, `NoMatchingRoute`, `ParentNotAccepted`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
+| **Watch For** | TrafficRouted=false with reason `CanaryConflict` → another experiment is using the same host. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example several `HTTPRoute`s list its host under the gateway backend |
+
+Under the gateway backend, three more reasons explain `TrafficRouted=False`:
+
+| Reason | Meaning |
+|--------|---------|
+| `NoMatchingRoute` | No `HTTPRoute` in the namespace lists the host |
+| `ParentNotAccepted` | The route is weighted, but no parent Gateway reports `Accepted=True` for it, so no traffic flows. The message names the parent. The condition recovers on its own once the parent accepts the route |
+| `CRDsMissing` | The cluster stopped serving the `HTTPRoute` kind while the controller was running |
+
+The controller emits a Kubernetes Event when the status or reason of
+`TrafficRouted` changes. `kubectl describe experiment <name>` lists them.
 
 ### Ready
 
@@ -175,10 +193,10 @@ Aggregate condition indicating the experiment is fully ready and running.
 
 | Field | Value |
 |-------|-------|
-| **True** | SpecValid=true AND ResourcesCreated=true AND TrafficRouted=true |
+| **True** | SpecValid=true AND ResourcesCreated=true AND TrafficRouted=true AND the pods are healthy: the rollout of the current spec is complete and the desired number of pods are ready |
 | **False** | One or more prerequisites not met |
-| **Reason** | Either `Ready` (all prerequisites met) or `PrerequisitesPending` (waiting for prerequisites) |
-| **Watch For** | Ready=false with PrerequisitesPending → experiment is still starting up; check individual conditions for specific issues |
+| **Reason** | One of: `Ready` (all prerequisites met), `PrerequisitesPending` (a condition above is not true), `PodsNotReady` (only the pods are missing; the message has the counts) |
+| **Watch For** | Ready=false with PrerequisitesPending → experiment is still starting up, or a prerequisite failed after it was ready; check individual conditions for specific issues. Ready=false with `PodsNotReady` is normal during a rollout; if it lasts, check the pods. Pods of an earlier revision do not count, so a new image that crashes shows here even while old pods run |
 
 ### Status Condition Examples
 
@@ -647,9 +665,11 @@ Common causes:
 - Check only one experiment uses `split` per host
 - Confirm pods pass readiness probe
 - Check which backend the manager runs: the `TrafficRouted` message names it
-- Under the gateway backend, a `TrafficConfigError` names the problem: no
-  `HTTPRoute` lists the host, several do, or the route's weights or rule count
-  are past Gateway API limits. List the candidates with
+- Under the gateway backend, the `TrafficRouted` reason names the problem.
+  `NoMatchingRoute`: no `HTTPRoute` lists the host. `ParentNotAccepted`: the
+  route's Gateway has not accepted it. `TrafficConfigError`: several routes list
+  the host, or the route's weights or rule count are past Gateway API limits.
+  List the candidates with
   `kubectl get httproute -n <namespace> -o custom-columns=NAME:.metadata.name,HOSTS:.spec.hostnames`
 - With `experimentGroup`, the error can also name the manager flag, a missing
   `expo.aleynikov.org/tag-role` annotation, a missing edge strip, or the internal

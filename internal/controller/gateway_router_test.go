@@ -42,16 +42,25 @@ import (
 	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
 
+// httpRouteCRDPath returns the HTTPRoute CRD file of the gateway-api module in
+// go.mod.
+func httpRouteCRDPath() (string, error) {
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "sigs.k8s.io/gateway-api").Output()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(strings.TrimSpace(string(out)), "config", "crd", "standard",
+		"gateway.networking.k8s.io_httproutes.yaml"), nil
+}
+
 // installHTTPRouteCRD installs the HTTPRoute CRD of the gateway-api module in
 // go.mod, once. The suite's manager starts before it, as on a cluster without
 // Gateway API.
 var installHTTPRouteCRD = sync.OnceValue(func() error {
-	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "sigs.k8s.io/gateway-api").Output()
+	path, err := httpRouteCRDPath()
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(strings.TrimSpace(string(out)), "config", "crd", "standard",
-		"gateway.networking.k8s.io_httproutes.yaml")
 	_, err = envtest.InstallCRDs(cfg, envtest.CRDInstallOptions{Paths: []string{path}, ErrorIfPathMissing: true})
 	return err
 })
@@ -75,20 +84,54 @@ func pathRule(path string, refs ...gatewayv1.HTTPBackendRef) gatewayv1.HTTPRoute
 	}
 }
 
-// createRoute creates an HTTPRoute for host and returns it as the API server
-// stored it, defaults included.
+// testGateway is the parent Gateway of the routes the tests create.
+const testGateway = "shared-gw"
+
+func testParentRefs() gatewayv1.CommonRouteSpec {
+	return gatewayv1.CommonRouteSpec{ParentRefs: []gatewayv1.ParentReference{{Name: testGateway}}}
+}
+
+// setAccepted writes the Accepted condition of the route's first parent, as a
+// Gateway controller does.
+func setAccepted(ctx context.Context, name string, status metav1.ConditionStatus) {
+	GinkgoHelper()
+	route := getRoute(ctx, name)
+	route.Status.Parents = []gatewayv1.RouteParentStatus{{
+		ParentRef:      route.Spec.ParentRefs[0],
+		ControllerName: "example.com/gateway-controller",
+		Conditions: []metav1.Condition{{
+			Type:               string(gatewayv1.RouteConditionAccepted),
+			Status:             status,
+			Reason:             "Test",
+			LastTransitionTime: metav1.Now(),
+		}},
+	}}
+	Expect(k8sClient.Status().Update(ctx, route)).To(Succeed())
+}
+
+// createRoute creates an HTTPRoute for host that its parent accepts, and
+// returns it as the API server stored it, defaults included.
 func createRoute(ctx context.Context, name, host string, rules ...gatewayv1.HTTPRouteRule) *gatewayv1.HTTPRoute {
+	GinkgoHelper()
+	createPendingRoute(ctx, name, host, rules...)
+	setAccepted(ctx, name, metav1.ConditionTrue)
+	return getRoute(ctx, name)
+}
+
+// createPendingRoute creates an HTTPRoute for host that no Gateway controller
+// has reported on yet.
+func createPendingRoute(ctx context.Context, name, host string, rules ...gatewayv1.HTTPRouteRule) {
 	GinkgoHelper()
 	route := &gatewayv1.HTTPRoute{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
 		Spec: gatewayv1.HTTPRouteSpec{
-			Hostnames: []gatewayv1.Hostname{gatewayv1.Hostname(host)},
-			Rules:     rules,
+			CommonRouteSpec: testParentRefs(),
+			Hostnames:       []gatewayv1.Hostname{gatewayv1.Hostname(host)},
+			Rules:           rules,
 		},
 	}
 	Expect(k8sClient.Create(ctx, route)).To(Succeed())
 	DeferCleanup(func() { _ = k8sClient.Delete(context.Background(), route) })
-	return getRoute(ctx, name)
 }
 
 func getRoute(ctx context.Context, name string) *gatewayv1.HTTPRoute {
@@ -276,7 +319,7 @@ var _ = Describe("Gateway traffic router", func() {
 		cond := metaFindCondition(exp.Status.Conditions, experimentalv1.ConditionTrafficRouted)
 		Expect(cond).NotTo(BeNil())
 		Expect(cond.Status).To(Equal(metav1.ConditionFalse))
-		Expect(cond.Reason).To(Equal("TrafficConfigError"))
+		Expect(cond.Reason).To(Equal("NoMatchingRoute"))
 		Expect(cond.Message).To(ContainSubstring("gw-status.example.com"))
 		Expect(getRoute(ctx, other.Name).ResourceVersion).To(Equal(other.ResourceVersion))
 	})
@@ -789,12 +832,14 @@ var _ = Describe("Grouped experiment routing", func() {
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace,
 				Annotations: map[string]string{annotationTagRole: role}},
 			Spec: gatewayv1.HTTPRouteSpec{
-				Hostnames: []gatewayv1.Hostname{host},
-				Rules:     rules,
+				CommonRouteSpec: testParentRefs(),
+				Hostnames:       []gatewayv1.Hostname{host},
+				Rules:           rules,
 			},
 		}
 		Expect(k8sClient.Create(ctx, route)).To(Succeed())
 		DeferCleanup(func() { _ = k8sClient.Delete(context.Background(), route) })
+		setAccepted(ctx, name, metav1.ConditionTrue)
 	}
 	stripped := func(path string) gatewayv1.HTTPRouteRule {
 		rule := pathRule(path, prodRef("prod", nil))

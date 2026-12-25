@@ -142,9 +142,10 @@ kubectl get httproute api -n production -o jsonpath='{.spec.rules}{"\n"}'
 
 ## If the split is not applied
 
-`TrafficRouted` turns `False` with reason `TrafficConfigError`, and its message
-names the problem: no route for the host, more than one, or a Gateway API limit
-on weights or rules. [Split not applied on the gateway
+`TrafficRouted` turns `False`, and its reason and message name the problem:
+`NoMatchingRoute` for no route with the host, `ParentNotAccepted` for a route its
+Gateway has not accepted, or `TrafficConfigError` for more than one route or a
+Gateway API limit on weights or rules. [Split not applied on the gateway
 backend](troubleshooting.md#split-not-applied-on-the-gateway-backend) lists the
 fixes.
 

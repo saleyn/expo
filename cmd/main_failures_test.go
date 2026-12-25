@@ -24,7 +24,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	"sigs.k8s.io/controller-runtime/pkg/recorder"
 )
 
 const (
@@ -116,5 +118,36 @@ func TestSetupGitWebhookServerExitsWhenAddFails(t *testing.T) {
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
 		t.Fatalf("child exit = %v, want exit status 1", err)
+	}
+}
+
+// recorderManager records the names of the event recorders it hands out.
+type recorderManager struct {
+	manager.Manager
+	names []string
+}
+
+func (m *recorderManager) GetEventRecorder(name string) recorder.EventRecorder {
+	m.names = append(m.names, name)
+	return m.Manager.GetEventRecorder(name)
+}
+
+// TestSetupManagerRequestsEventRecorder stops at the missing Experiment kind,
+// as TestSetupManagerFailsWithoutExperimentKind does, because the controller
+// can be set up only once per process. The reconciler is built before that.
+func TestSetupManagerRequestsEventRecorder(t *testing.T) {
+	mgr, err := ctrl.NewManager(apiStub(t), ctrl.Options{
+		Scheme:  runtime.NewScheme(),
+		Metrics: metricsserver.Options{BindAddress: "0"},
+	})
+	if err != nil {
+		t.Fatalf("NewManager() error: %v", err)
+	}
+	rec := &recorderManager{Manager: mgr}
+	if err := setupManager(rec, quietFlags(), nginxBackend); err == nil {
+		t.Fatal("setupManager() succeeded without the Experiment kind")
+	}
+	if len(rec.names) != 1 || rec.names[0] != "experiment-controller" {
+		t.Fatalf("event recorders requested = %q, want experiment-controller", rec.names)
 	}
 }

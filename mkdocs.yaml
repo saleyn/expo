@@ -6,6 +6,9 @@ repo_name: saleyn/expo
 docs_dir: docs
 edit_uri: edit/main/docs/
 
+extra:
+  version: !include ./VERSION
+
 theme:
   name: material
   # Light and dark schemes. Visitors get the one that matches their system setting,

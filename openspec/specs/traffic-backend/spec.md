@@ -196,6 +196,51 @@ rules apply: the controller reports `ParentNotProgrammed` and writes no weights.
   `ParentNotAccepted`
 - **AND** the Experiment phase is `Pending`
 
+### Requirement: Split routing waits for a ready pod
+
+On every backend, the controller SHALL write split routing (the canary Ingress
+or the route weights and tag rules) only when at least one pod of the
+experiment's workload is ready, and SHALL remove it when none is. While no pod
+is ready, the controller SHALL report `TrafficRouted=False` with reason
+`WorkloadNotReady` and set the phase to `Pending`. Under the `gateway` backend,
+`ParentNotAccepted` and `ParentNotProgrammed` SHALL be reported before
+`WorkloadNotReady`. A change in the workload's ready pods SHALL reconcile the
+experiment.
+
+#### Scenario: New split experiment before its pods are ready
+- **WHEN** a `split` Experiment is created and none of its pods is ready
+- **THEN** no canary Ingress exists and the route carries no weights for it
+- **AND** the Experiment reports `TrafficRouted=False` with reason
+  `WorkloadNotReady` and phase `Pending`
+
+#### Scenario: Every pod stops being ready
+- **WHEN** a routed `split` Experiment's workload reports zero ready pods
+- **THEN** the controller removes its split routing and reports
+  `WorkloadNotReady`
+- **AND** writes it again once a pod is ready, with no spec change
+
+### Requirement: Starting on a backend removes the other backend's routing
+
+When the manager starts, as the leader, it SHALL remove the split routing that
+the backend it does not use left: under `gateway`, the canary Ingresses that an
+Experiment controls; under `nginx`, every experiment's split record, weights,
+match rules and tag rules on HTTPRoutes, read from the API server without
+starting an HTTPRoute informer. A cluster that does not serve the HTTPRoute
+kind SHALL be treated as having nothing to remove. The sweep SHALL retry until
+it succeeds or the manager stops.
+
+#### Scenario: Switching from nginx to gateway
+- **WHEN** the manager restarts with `--traffic-backend=gateway` while split
+  experiments have canary Ingresses
+- **THEN** the canary Ingresses are deleted, and each experiment gets its
+  weights on the production route on its next pass
+
+#### Scenario: Switching from gateway to nginx
+- **WHEN** the manager restarts with `--traffic-backend=nginx` while
+  production routes carry experiment weights
+- **THEN** every route is restored, and each experiment gets a canary Ingress on
+  its next pass
+
 ### Requirement: Gateway backend reports a missing HTTPRoute kind at reconcile
 
 Under the `gateway` backend, when the cluster stops serving the `HTTPRoute`

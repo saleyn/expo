@@ -66,7 +66,8 @@ experiment on a route that no parent Gateway accepts stays `Pending`, with
 `TrafficRouted=False` and reason `ParentNotAccepted`. An experiment whose parent
 Gateway, or the listener the route names, is not `Programmed` stays `Pending`
 with reason `ParentNotProgrammed`. The route keeps its platform rules until both
-hold. Then the controller applies the split weights, and the experiment's phase
+hold and a pod of the experiment is ready (reason `WorkloadNotReady` until
+then). Then the controller applies the split weights, and the experiment's phase
 becomes `Running`. Check every production route before you switch:
 
 ```bash
@@ -84,11 +85,18 @@ self-heal, tell it to ignore the route's rules, as
 [GitOps](api.md#traffic-backends) shows, or the tool and the controller keep
 undoing each other.
 
-## 3. Stop running split experiments
+## 3. Decide what happens to running split experiments
 
-Each backend undoes only its own routing, so a split experiment started on
-ingress-nginx would keep its canary Ingress after the switch. List them, then
-disable them or let them expire:
+When the manager starts on the new backend, it removes the routing that the old
+one left: under `gateway`, the canary Ingresses of experiments; under `nginx`,
+the experiment weights and rules on HTTPRoutes. Each running split experiment
+then gets its split from the new backend on its next pass, if its host has an
+accepted, `Programmed` route. Between the two, the experiment briefly gets no
+traffic. One whose host has no such route waits, with the reason in
+`TrafficRouted`.
+
+To move experiments over one at a time instead, disable the running split
+experiments first and enable each one again after the switch:
 
 ```bash
 kubectl get experiments -A \

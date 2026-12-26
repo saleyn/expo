@@ -116,8 +116,10 @@ skipping controller leaves the `Experiment`'s status unset, and logs
 
 Add the cluster to `clusters` and apply the file again everywhere. The new
 cluster creates the workload, and the others carry on. Removing a cluster from
-the list does not undo it there: disable the experiment in that cluster with
-`expo disable` first, then change the list.
+the list undoes the experiment there: that cluster's controller removes its
+workload, routing, Service and ConfigMap, as for a disabled experiment. If the
+controller cannot read its cluster name, it retries instead of treating the
+experiment as someone else's.
 
 Each cluster weights its own copy of the experiment, so `expo set-traffic`
 changes one cluster at a time. To change the share everywhere, change

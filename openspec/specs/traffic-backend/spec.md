@@ -145,25 +145,42 @@ that accepts it.
 
 ### Requirement: Gateway backend requires an accepting parent
 
-Under the `gateway` backend, after weighting the matched `HTTPRoute`, the
-controller SHALL treat the route as usable only when at least one of its
-`status.parents[]` entries has an `Accepted` condition of `True`. Otherwise the
-controller SHALL report `TrafficRouted=False` with reason `ParentNotAccepted`,
-naming the examined parent, rather than `TrafficRouted=True`.
+Under the `gateway` backend, the controller SHALL write the experiment's weights
+to the matched `HTTPRoute` only when at least one of its `status.parents[]`
+entries has an `Accepted` condition of `True`. Until then the controller SHALL
+write no weights, and SHALL remove any weights it previously wrote for the
+experiment. For a grouped experiment, the same holds for the internal route's
+tag rules. Without an accepting parent, the controller SHALL report
+`TrafficRouted=False` with reason `ParentNotAccepted`, naming the examined
+parent, rather than `TrafficRouted=True`, and SHALL set the Experiment phase to
+`Pending` rather than `Failed`.
 
 #### Scenario: Parent has not accepted the route
 - **WHEN** a `split` Experiment's host matches one `HTTPRoute`, and no entry in
   that route's `status.parents[]` has `Accepted=True`
 - **THEN** the Experiment reports `TrafficRouted=False` with reason
   `ParentNotAccepted` and a message naming the parent
-- **AND** the experiment's weights remain on the route
+- **AND** the Experiment phase is `Pending`
+- **AND** the route carries no weights for the experiment: its rules are the
+  platform's
 
 #### Scenario: Traffic becomes ready when the parent accepts
 - **WHEN** a route that previously reported `ParentNotAccepted` gains a
   `status.parents[]` entry with `Accepted=True`
-- **THEN** the controller re-reconciles and the Experiment reports
-  `TrafficRouted=True` with reason `TrafficReady`
+- **THEN** the controller re-reconciles, writes the experiment's weights to the
+  route, and the Experiment reports `TrafficRouted=True` with reason
+  `TrafficReady`
+- **AND** the Experiment phase is `Running`
 - **AND** no change to the experiment file is required
+
+#### Scenario: Parent withdraws acceptance after the split was applied
+- **WHEN** a route whose `status.parents[]` entry had `Accepted=True` and a
+  `split` Experiment weighting it gets an entry with `Accepted=False` or no
+  `Accepted=True` entry
+- **THEN** the controller removes the experiment's weights and tag rules from
+  the route, and the Experiment reports `TrafficRouted=False` with reason
+  `ParentNotAccepted`
+- **AND** the Experiment phase is `Pending`
 
 ### Requirement: Gateway backend reports a missing HTTPRoute kind at reconcile
 

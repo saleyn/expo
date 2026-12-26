@@ -250,7 +250,9 @@ whole header. Any other baggage a client sent is dropped at the edge too.
 The controller adds one rule per production rule to the internal route. That
 rule matches the promoted header `x-expo-group` with the group's value, and it
 sends the request to the experiment Service. Requests without the tag match
-no added rule, so they go to production. The edge route gets no tag rules.
+no added rule, so they go to production. The edge route gets no tag rules. The
+controller adds these rules only once a parent accepts the edge route, and it
+removes them again if acceptance is withdrawn.
 
 The internal route must not be reachable from outside the cluster. If an
 external client can reach it, the client can send the tag directly. Restrict

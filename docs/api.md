@@ -669,8 +669,9 @@ Common causes:
 - Check which backend the manager runs: the `TrafficRouted` message names it
 - Under the gateway backend, the `TrafficRouted` reason names the problem.
   `NoMatchingRoute`: no `HTTPRoute` lists the host. `ParentNotAccepted`: the
-  route's Gateway has not accepted it. `TrafficConfigError`: several routes list
-  the host, or the route's weights or rule count are past Gateway API limits.
+  route's Gateway has not accepted it, and the experiment stays `Pending`.
+  `TrafficConfigError`: several routes list the host, or the route's weights or
+  rule count are past Gateway API limits.
   List the candidates with
   `kubectl get httproute -n <namespace> -o custom-columns=NAME:.metadata.name,HOSTS:.spec.hostnames`
 - With `experimentGroup`, the error can also name the manager flag, a missing

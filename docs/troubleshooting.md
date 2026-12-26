@@ -153,9 +153,10 @@ kubectl get experiment <name> -o jsonpath='{.status.traffic}'
 **Solution:**
 - `NoMatchingRoute`: add the experiment's host to the production `HTTPRoute` in
   the same namespace.
-- `ParentNotAccepted`: the weights are on the route, but its Gateway does not
-  accept it. Check that the Gateway in `parentRefs` exists and allows the route,
-  and read the reason with `kubectl describe httproute <route>`.
+- `ParentNotAccepted`: the experiment is `Pending`, and the route keeps its
+  platform rules until its Gateway accepts it. Check that the Gateway in
+  `parentRefs` exists and allows the route, and read the reason with `kubectl
+  describe httproute <route>`.
 - `CRDsMissing`: install the Gateway API CRDs again.
 - Keep exactly one `HTTPRoute` per host, not counting routes marked
   `expo.aleynikov.org/tag-role: internal`.
@@ -804,7 +805,7 @@ kubectl get pod,deployment,experiment -A | grep experiment-<name>
      - name: checkout-v2-stable
        branch: feature/checkout
        mode: synced
-     
+
      # Dynamic: Expo manages this
      - name: checkout-v2-test
        branch: feature/checkout

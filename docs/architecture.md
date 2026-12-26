@@ -158,7 +158,10 @@ Design choices in the loop:
   `Failed` with a condition and waits for the next change. An error while
   applying objects or routing, including a configuration error such as
   `NoMatchingRoute`, is returned and retried with backoff; on the gateway
-  backend, a change to a route for the host also triggers a pass.
+  backend, a change to a route for the host also triggers a pass. A route that
+  no parent accepts is not a failure of the experiment: it is `Pending` with
+  reason `ParentNotAccepted`, and the route watch reconciles it once a parent
+  accepts the route.
 
 ### Conditions and phases
 
@@ -177,6 +180,7 @@ stateDiagram-v2
   Pending --> Failed: invalid spec or routing error
   Failed --> Running: next pass succeeds
   Running --> Failed: routing or workload error
+  Running --> Pending: no parent accepts the route
   Pending --> Disabled: enabled false
   Running --> Disabled: enabled false, TTL, merge or branch deleted
   Failed --> Disabled: enabled false
@@ -236,10 +240,12 @@ about the cluster, not about the experiment, so it is not an Experiment field:
 the same file runs on any cluster. The resolved backend is logged and named in
 each split experiment's `TrafficRouted` message, and `status.traffic` records it.
 
-The gateway router also reports whether traffic can flow. After it writes the
-weights, it reads the `Accepted` condition from the route's own
-`status.parents`, which the Gateway controller sets. The route watch triggers a
-new pass when that changes, so no access to Gateway objects is needed.
+The gateway router reports whether a parent Gateway accepted the route, not
+whether traffic can flow. It reads the `Accepted` condition from the route's own
+`status.parents`, which the Gateway controller sets, and writes the weights only
+once a parent has accepted the route. The route watch triggers a new pass when
+that changes, so no access to Gateway objects is needed. The `Programmed` status
+of the Gateway and its listeners is not read.
 
 ```mermaid
 flowchart LR
@@ -287,7 +293,9 @@ flowchart LR
   restores those weights, except in a rule someone else rewrote meanwhile.
 - Every pass undoes the experiment's change and applies the current spec, so a
   new weight replaces the old one and an unchanged spec writes nothing. Writes
-  use the route's resourceVersion and retry on conflict.
+  use the route's resourceVersion and retry on conflict. While no parent accepts
+  the route, a pass removes the experiment's earlier weights and writes nothing
+  else.
 - The controller never creates or deletes a route. It watches `HTTPRoute`s only
   on the gateway backend, so clusters without Gateway API never touch the type.
 

@@ -63,8 +63,8 @@ spec:
 
 The route's Gateway must accept it. An experiment on a route that no parent
 Gateway accepts stays `Pending`, with `TrafficRouted=False` and reason
-`ParentNotAccepted`. Its weights are already on the route, so they start to
-carry traffic as soon as a parent accepts it, and the experiment's phase then
+`ParentNotAccepted`. The route keeps its platform rules until a parent accepts
+it. Then the controller applies the split weights, and the experiment's phase
 becomes `Running`. Check every production route before you switch:
 
 ```bash

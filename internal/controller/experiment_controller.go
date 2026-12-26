@@ -545,16 +545,15 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		if cfgErr, ok := errors.AsType[*trafficConfigError](err); ok {
 			reason = cfgErr.Reason()
 			if reason == reasonParentNotAccepted {
-				// The weights are already on the route, which carries
-				// traffic as soon as a parent accepts it. The experiment
-				// waits for that instead of failing.
+				// Weights wait for an accepting parent, so the
+				// experiment waits instead of failing.
 				phase = experimentalv1.PhasePending
 			}
 		}
 		exp.Status.Phase = phase
 		if phase == experimentalv1.PhasePending {
 			log.Info("Traffic routing waits for a parent Gateway to accept the route", "mode", traffic, "reason", err.Error())
-			exp.Status.Message = fmt.Sprintf("Traffic routing is staged and waits for a parent Gateway: %v", err)
+			exp.Status.Message = fmt.Sprintf("Traffic routing waits for a parent Gateway to accept the route: %v", err)
 		} else {
 			log.Error(err, "Failed to reconcile traffic", "mode", traffic)
 			exp.Status.Message = fmt.Sprintf("Failed to reconcile traffic: %v", err)

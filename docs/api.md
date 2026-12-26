@@ -97,7 +97,7 @@ routing and automatic cleanup.
 - **phase** (string): Current lifecycle phase
   - `Pending`: Initial state, reconciliation in progress. Also a split
     experiment on the gateway backend whose route no parent Gateway accepts
-    yet; its weights are staged (see `TrafficRouted`)
+    yet; no weights reach the route until one does (see `TrafficRouted`)
   - `Running`: Pods are running and healthy
   - `Disabled`: Experiment disabled, resources being cleaned up
   - `Failed`: Reconciliation failed
@@ -183,7 +183,7 @@ Under the gateway backend, three more reasons explain `TrafficRouted=False`:
 | Reason | Meaning |
 |--------|---------|
 | `NoMatchingRoute` | No `HTTPRoute` in the namespace lists the host |
-| `ParentNotAccepted` | The route is weighted, but no parent Gateway reports `Accepted=True` for it, so no traffic flows yet. The message names the parent. The experiment is `Pending`, not `Failed`. Its weights are already on the route, so they carry traffic as soon as a parent accepts it, and the condition recovers on its own at that point. To keep the weights off the route until then, remove the experiment or disable it |
+| `ParentNotAccepted` | The route is not weighted yet, because no parent Gateway reports `Accepted=True` for it, so no traffic flows yet. The message names the parent. The experiment is `Pending`, not `Failed`. The route keeps its platform rules, with no split weights, until a parent accepts it. The controller applies the weights then, and the condition recovers on its own |
 | `CRDsMissing` | The cluster stopped serving the `HTTPRoute` kind while the controller was running |
 
 The controller emits a Kubernetes Event when the status or reason of

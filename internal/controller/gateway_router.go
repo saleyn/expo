@@ -94,9 +94,10 @@ func (g *gatewayRouter) Name() string { return TrafficBackendGateway }
 // ReconcileSplit weights the one HTTPRoute in the experiment's namespace that
 // lists its host. Each pass first undoes the experiment's earlier change and
 // then applies the current spec, so a trafficPercent or match change re-weights
-// the route, and an unchanged spec writes nothing. The weights are written even
-// when no parent accepts the route, so they take effect once one does; until
-// then the error carries reasonParentNotAccepted.
+// the route, and an unchanged spec writes nothing. The weights are written only
+// once a parent accepts the route. Until one does, the route keeps its platform
+// rules and the error carries reasonParentNotAccepted; the HTTPRoute watch then
+// reconciles the experiment again.
 func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.Experiment) error {
 	if exp.Spec.Host == nil || *exp.Spec.Host == "" {
 		return configErrorf("split mode needs spec.host under the %s backend", TrafficBackendGateway)
@@ -174,6 +175,11 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 				return err
 			}
 		}
+		if !accepted {
+			// No split is applied until a parent accepts the route.
+			// The HTTPRoute watch reconciles once one does.
+			return nil
+		}
 		return applySplit(rt, exp)
 	}); err != nil {
 		return err
@@ -181,6 +187,9 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 	if internal != nil {
 		if err := g.update(ctx, internal, func(rt *gatewayv1.HTTPRoute) error {
 			stripTagRules(rt, exp)
+			if !accepted {
+				return nil
+			}
 			return applyTagRules(rt, exp)
 		}); err != nil {
 			return err
@@ -242,7 +251,8 @@ func parentNotAccepted(route, parent string) error {
 func routeListError(err error) error {
 	if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
 		return configErrorWithReason(reasonCRDsMissing,
-			"the cluster does not serve the HTTPRoute kind of %s: %v", gatewayv1.GroupVersion, err)
+			"the cluster does not serve the HTTPRoute kind of %s: %v",
+			gatewayv1.GroupVersion, err)
 	}
 	return fmt.Errorf("failed to list HTTPRoutes: %w", err)
 }

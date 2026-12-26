@@ -27,7 +27,7 @@ import (
 )
 
 // TestParentNotAcceptedIsPending checks that a route that no parent accepts
-// leaves the experiment Pending, because its weights wait on the route, while
+// leaves the experiment Pending, because its weights wait for acceptance, while
 // an API failure still fails it.
 func TestParentNotAcceptedIsPending(t *testing.T) {
 	ctx := context.Background()
@@ -54,7 +54,7 @@ func TestParentNotAcceptedIsPending(t *testing.T) {
 		t.Errorf("phase = %q, want %q", stored.Status.Phase, experimentalv1.PhasePending)
 	}
 	if msg := stored.Status.Message; msg == "" {
-		t.Error("message is empty, want it to say that the routing is staged")
+		t.Error("message is empty, want it to say that the routing is waiting")
 	}
 
 	apiErr := errors.New("API failure")

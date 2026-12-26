@@ -266,8 +266,8 @@ func TestTrafficStatusAndEvents(t *testing.T) {
 	if err := c.Get(ctx, client.ObjectKeyFromObject(route), live); err != nil {
 		t.Fatal(err)
 	}
-	if got := ruleWeights(live.Spec.Rules[0]); len(got) != 2 || got[0] != 90 || got[1] != 10 {
-		t.Fatalf("weights = %v, want them kept on an unaccepted route", got)
+	if got := ruleWeights(live.Spec.Rules[0]); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("weights = %v, want only the platform backend on an unaccepted route", got)
 	}
 
 	reconcile(reasonParentNotAccepted)
@@ -369,7 +369,8 @@ var _ = Describe("Gateway route acceptance", func() {
 
 		err := r.reconcileResources(ctx, exp, nil)
 		Expect(errorReason(err)).To(Equal(reasonParentNotAccepted), "got %v", err)
-		Expect(ruleWeights(getRoute(ctx, name).Spec.Rules[0])).To(Equal([]int32{90, 10}))
+		Expect(ruleWeights(getRoute(ctx, name).Spec.Rules[0])).To(Equal([]int32{1}),
+			"the route keeps its platform backend until a parent accepts it")
 
 		By("keeping status.traffic through the API server, which prunes unknown fields")
 		var stored *experimentalv1.Experiment
@@ -396,6 +397,7 @@ var _ = Describe("Gateway route acceptance", func() {
 		By("becoming ready when the parent accepts")
 		setAccepted(ctx, name, metav1.ConditionTrue)
 		Expect(r.reconcileResources(ctx, exp, nil)).To(Succeed())
+		Expect(ruleWeights(getRoute(ctx, name).Spec.Rules[0])).To(Equal([]int32{90, 10}))
 		cond = meta.FindStatusCondition(exp.Status.Conditions, experimentalv1.ConditionTrafficRouted)
 		Expect(cond).To(HaveField("Status", metav1.ConditionTrue))
 		Expect(cond).To(HaveField("Reason", "TrafficReady"))

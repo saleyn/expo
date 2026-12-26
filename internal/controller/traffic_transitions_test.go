@@ -208,7 +208,7 @@ func TestRouteWithoutParentRefs(t *testing.T) {
 }
 
 // TestGroupedExperimentWithUnacceptedParent checks that the edge weights and
-// the internal route's tag rules are both written before the parent accepts.
+// the internal route's tag rules are both held back until the parent accepts.
 func TestGroupedExperimentWithUnacceptedParent(t *testing.T) {
 	ctx := context.Background()
 	route := func(name, role string) *gatewayv1.HTTPRoute {
@@ -240,11 +240,11 @@ func TestGroupedExperimentWithUnacceptedParent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(edge.Spec.Rules[0].BackendRefs) != 2 {
-		t.Error("the edge route is not weighted")
+	if len(edge.Spec.Rules[0].BackendRefs) != 1 {
+		t.Error("the edge route is weighted before the parent accepts it")
 	}
-	if !hasTagRules(internal, exp) {
-		t.Error("the internal route has no tag rules")
+	if hasTagRules(internal, exp) {
+		t.Error("the internal route has tag rules before the parent accepts the edge")
 	}
 	if got := exp.Status.Traffic.Route.Name; got != edge.Name {
 		t.Errorf("status route = %q, want the edge route", got)

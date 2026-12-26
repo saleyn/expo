@@ -70,8 +70,9 @@ func newTransitionFixture(t *testing.T, funcs interceptor.Funcs) *transitionFixt
 			Rules:           []gatewayv1.HTTPRouteRule{pathRule("/", prodRef("prod", nil))},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(exp, route).
-		WithStatusSubresource(exp, route).WithInterceptorFuncs(funcs).Build()
+	c := fake.NewClientBuilder().WithScheme(s).
+		WithObjects(exp, route, gatewayFor(metav1.ConditionTrue), readyWorkload(exp)).
+		WithStatusSubresource(append(workloadStatusKinds(), exp, route)...).WithInterceptorFuncs(funcs).Build()
 	recorder := events.NewFakeRecorder(10)
 	return &transitionFixture{t: t, c: c, recorder: recorder, key: client.ObjectKeyFromObject(exp),
 		r: &ExperimentReconciler{Client: c, Scheme: s, TrafficBackend: TrafficBackendGateway, Recorder: recorder}}
@@ -208,7 +209,7 @@ func TestRouteWithoutParentRefs(t *testing.T) {
 }
 
 // TestGroupedExperimentWithUnacceptedParent checks that the edge weights and
-// the internal route's tag rules are both written before the parent accepts.
+// the internal route's tag rules are both held back until the parent accepts.
 func TestGroupedExperimentWithUnacceptedParent(t *testing.T) {
 	ctx := context.Background()
 	route := func(name, role string) *gatewayv1.HTTPRoute {
@@ -240,11 +241,11 @@ func TestGroupedExperimentWithUnacceptedParent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(edge.Spec.Rules[0].BackendRefs) != 2 {
-		t.Error("the edge route is not weighted")
+	if len(edge.Spec.Rules[0].BackendRefs) != 1 {
+		t.Error("the edge route is weighted before the parent accepts it")
 	}
-	if !hasTagRules(internal, exp) {
-		t.Error("the internal route has no tag rules")
+	if hasTagRules(internal, exp) {
+		t.Error("the internal route has tag rules before the parent accepts the edge")
 	}
 	if got := exp.Status.Traffic.Route.Name; got != edge.Name {
 		t.Errorf("status route = %q, want the edge route", got)
@@ -260,8 +261,9 @@ var _ = Describe("Gateway backend manager", func() {
 		DeferCleanup(cancel)
 		routeCRD, err := httpRouteCRDPath()
 		Expect(err).NotTo(HaveOccurred())
+		gatewayCRD := filepath.Join(filepath.Dir(routeCRD), "gateway.networking.k8s.io_gateways.yaml")
 		env := &envtest.Environment{
-			CRDDirectoryPaths:     []string{filepath.Join("..", "..", configVolumeName, "crd", "bases"), routeCRD},
+			CRDDirectoryPaths:     []string{filepath.Join("..", "..", configVolumeName, "crd", "bases"), routeCRD, gatewayCRD},
 			ErrorIfCRDPathMissing: true,
 			BinaryAssetsDirectory: getFirstFoundEnvTestBinaryDir(),
 		}
@@ -318,6 +320,7 @@ var _ = Describe("Gateway backend manager", func() {
 			},
 		}
 		Expect(c.Create(ctx, route)).To(Succeed())
+		Expect(ensureProgrammedGateway(ctx, c)).To(Succeed())
 		exp := splitExperiment("experiment-dyn-watch", statusHost, 10)
 		Expect(c.Create(ctx, exp)).To(Succeed())
 
@@ -352,7 +355,7 @@ var _ = Describe("Gateway backend manager", func() {
 
 		Eventually(reason, 20*time.Second, 50*time.Millisecond).Should(Equal(reasonParentNotAccepted))
 		accept(metav1.ConditionTrue)
-		Eventually(reason, 20*time.Second, 50*time.Millisecond).Should(Equal("TrafficReady"))
+		Eventually(reason, 20*time.Second, 50*time.Millisecond).Should(Equal(reasonWorkloadNotReady))
 
 		By("becoming Ready when the Deployment reports its pods, with no spec change")
 		ready := func() string {
@@ -381,6 +384,7 @@ var _ = Describe("Gateway backend manager", func() {
 		Eventually(ready, 20*time.Second, 50*time.Millisecond).Should(Equal("False PodsNotReady"))
 		reportPods(1)
 		Eventually(ready, 20*time.Second, 50*time.Millisecond).Should(Equal("True Ready"))
+		Expect(reason()).To(Equal("TrafficReady"))
 		reportPods(0)
 		Eventually(ready, 20*time.Second, 50*time.Millisecond).Should(Equal("False PodsNotReady"))
 		reportPods(1)

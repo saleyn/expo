@@ -83,6 +83,7 @@ deliveries.
 | `denied` | `traffic_mode` | The traffic mode is not `none`, `split` or `all`. |
 | `denied` | `traffic_prereq` | A `split` Experiment has no `host`, or an `all` Experiment has no `baselineSelector`. |
 | `denied` | `unsupported_field` | A split field is not supported by the active traffic backend. |
+| `denied` | `policy` | `spec.image` is outside `--allowed-image-registries`, or `trafficPercent` is above `--max-traffic-percent`. |
 | `denied` | `workload_type` | The workload type is not `Deployment` or `StatefulSet`. |
 | `denied` | `cluster` | A `targetClusters` entry is not a configured cluster name. |
 | `denied` | `unmarshal` | The object could not be decoded. |

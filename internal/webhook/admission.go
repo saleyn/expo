@@ -124,6 +124,19 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 		}
 	}
 
+	// The cluster's policy for experiments: where their images may come
+	// from, and how much of a host's traffic one may take.
+	if msg := experimentalv1.ImageNotAllowed(&exp.Spec,
+		experimentalv1.GetAllowedImageRegistries()); msg != "" {
+		allErrors = append(allErrors, msg)
+		reason = firstReason(reason, expometrics.AdmissionReasonPolicy)
+	}
+	if msg := experimentalv1.TrafficPercentOverLimit(&exp.Spec,
+		experimentalv1.GetMaxTrafficPercent()); msg != "" {
+		allErrors = append(allErrors, msg)
+		reason = firstReason(reason, expometrics.AdmissionReasonPolicy)
+	}
+
 	// 4. Validate workload type
 	if exp.Spec.WorkloadType != experimentalv1.WorkloadTypeDeployment &&
 		exp.Spec.WorkloadType != experimentalv1.WorkloadTypeStatefulSet {

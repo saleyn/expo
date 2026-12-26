@@ -95,7 +95,10 @@ routing and automatic cleanup.
 ## Status Fields
 
 - **phase** (string): Current lifecycle phase
-  - `Pending`: Initial state, reconciliation in progress
+  - `Pending`: Initial state, reconciliation in progress. Also a split
+    experiment that has no ready pod yet, or, on the gateway backend, whose
+    route no parent Gateway accepts yet or whose parent is not `Programmed`;
+    no split routing is written until all of these hold (see `TrafficRouted`)
   - `Running`: Pods are running and healthy
   - `Disabled`: Experiment disabled, resources being cleaned up
   - `Failed`: Reconciliation failed
@@ -146,8 +149,14 @@ validation rules.
 |-------|-------|
 | **True** | Experiment name, cluster targeting, baseline selector, and traffic configuration are all valid |
 | **False** | One or more validation checks failed |
-| **Reason** | One of: `Valid`, `NamingConventionError`, `ClusterTargetingError`, `BaselineSelectorError`, `TrafficModeError` |
-| **Watch For** | SpecValid=false with reason `BaselineSelectorError` means no pods match the selector; ` ClusterTargetingError` means experiment targets different cluster |
+| **Reason** | One of: `Valid`, `NamingConventionError`, `ClusterTargetingError`, `BaselineSelectorError`, `TrafficModeError`, `ImagePolicyError`, `TrafficLimitError` |
+| **Watch For** | SpecValid=false with reason `BaselineSelectorError` means no pods match the selector; `ClusterTargetingError` means experiment targets different cluster; `ImagePolicyError` means `image` is outside `--allowed-image-registries`; `TrafficLimitError` means `trafficPercent` is above `--max-traffic-percent` |
+
+A spec error takes the experiment out of production traffic: its split routing
+is removed, and in `all` mode its workload is deleted, because its pods are in
+the production pool. Other workloads keep running without traffic. A failure to
+list the baseline pods is not a spec error; the pass is retried and the
+experiment keeps running.
 
 ### ResourcesCreated
 
@@ -158,7 +167,7 @@ have been successfully created.
 |-------|-------|
 | **False (pending)** | Resources being created; no pods running yet |
 | **False (error)** | Resource creation failed (e.g., image not found, quota exceeded) |
-| **True** | All required resources created and ready |
+| **True** | All required resources created. Whether their pods are ready is reported by `Ready` |
 | **Reason** | One of: `CreatingResources`, `ConfigError`, `WorkloadError`, `DeploymentReady` |
 | **Watch For** | Stuck at ResourcesCreated=false with reason `WorkloadError` → check image exists and is pullable |
 
@@ -170,18 +179,27 @@ experiment's traffic mode.
 | Field | Value |
 |-------|-------|
 | **True (none mode)** | No routing needed; condition satisfied immediately |
-| **True (split/all)** | Service and routing in place; traffic is routed. In split mode the message names the backend, for example `(backend: gateway)` |
+| **True (split/all)** | Service and routing in place. In split mode the message names the backend, for example `(backend: gateway)`, and True means that at least one pod of the experiment is ready. Under the gateway backend, True also means that a parent Gateway accepted the `HTTPRoute` and is `Programmed` for it, and that the listener the route names is `Programmed` too. A parent Gateway object that cannot be found is not `Programmed`, so the experiment waits |
 | **False (pending)** | Waiting for routing configuration to complete |
 | **False (error)** | Traffic routing failed or conflicts detected |
-| **Reason** | One of: `NoTrafficMode`, `CanaryConflict`, `NoMatchingRoute`, `ParentNotAccepted`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
+| **Reason** | One of: `NoTrafficMode`, `CanaryConflict`, `WorkloadNotReady`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
 | **Watch For** | TrafficRouted=false with reason `CanaryConflict` → another experiment is using the same host. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example several `HTTPRoute`s list its host under the gateway backend |
 
-Under the gateway backend, three more reasons explain `TrafficRouted=False`:
+In split mode on either backend, `WorkloadNotReady` means that no pod of the
+experiment is ready. A Service without a ready pod would fail every request it
+got, so the canary Ingress or the route weights are not written, and are
+removed again if every pod stops being ready. The experiment is `Pending`, and
+`Ready` reads `PodsNotReady`. The workload watch reconciles the experiment when
+a pod becomes ready. Under the gateway backend a route problem below is
+reported first.
+
+Under the gateway backend, more reasons explain `TrafficRouted=False`:
 
 | Reason | Meaning |
 |--------|---------|
 | `NoMatchingRoute` | No `HTTPRoute` in the namespace lists the host |
-| `ParentNotAccepted` | The route is weighted, but no parent Gateway reports `Accepted=True` for it, so no traffic flows. The message names the parent. The condition recovers on its own once the parent accepts the route |
+| `ParentNotAccepted` | The route is not weighted yet, because no parent Gateway reports `Accepted=True` for it, so no traffic flows yet. The message names the parent. The experiment is `Pending`, not `Failed`. The route keeps its platform rules, with no split weights, until a parent accepts it. The controller applies the weights then, and the condition recovers on its own |
+| `ParentNotProgrammed` | A parent accepts the route, but the parent Gateway, or the listener the route names, is not `Programmed`. The experiment is `Pending`, and the route keeps its platform rules until the Gateway is `Programmed`. Changes to the Gateway's status reconcile the experiment |
 | `CRDsMissing` | The cluster stopped serving the `HTTPRoute` kind while the controller was running |
 
 The controller emits a Kubernetes Event when the status or reason of
@@ -217,7 +235,7 @@ Message              Experiment specification is valid
 Name                 ResourcesCreated
 Status               True
 Reason               DeploymentReady
-Message              Workload deployment created and ready
+Message              Workload created
 
 Name                 TrafficRouted
 Status               True
@@ -611,7 +629,8 @@ spec:
 2. Controller validates gating conditions
 3. Controller creates ConfigMap (if config specified)
 4. Controller creates Deployment/StatefulSet
-5. Pods reconcile to ready state
+5. In split mode, the controller adds the finalizer `expo.aleynikov.org/routing`
+   and waits for a ready pod before it writes the split routing
 6. Status updates to `Running`
 
 ### Runtime
@@ -628,8 +647,14 @@ spec:
 
 **Manual:**
 - Set `enabled: false`
-- Delete resource with `kubectl delete experiment <name>`
+- Delete resource with `kubectl delete experiment <name>`. A split experiment
+  keeps its finalizer until the controller has removed its routing, so no route
+  sends traffic to its Service after Kubernetes deletes it
 - Branch deletion via webhook (if configured)
+
+**Leaving the cluster:** when a change to `targetClusters` drops the cluster,
+the controller there removes the experiment's workload, routing, Service and
+ConfigMap, as for a disabled experiment.
 
 ## Best Practices
 
@@ -663,12 +688,16 @@ Common causes:
 
 - Verify `host` field matches the production Ingress or `HTTPRoute` hostname
 - Check only one experiment uses `split` per host
-- Confirm pods pass readiness probe
+- Confirm pods pass readiness probe: `TrafficRouted` reads `WorkloadNotReady`
+  until one pod is ready, and no split routing is written before then
 - Check which backend the manager runs: the `TrafficRouted` message names it
 - Under the gateway backend, the `TrafficRouted` reason names the problem.
   `NoMatchingRoute`: no `HTTPRoute` lists the host. `ParentNotAccepted`: the
-  route's Gateway has not accepted it. `TrafficConfigError`: several routes list
-  the host, or the route's weights or rule count are past Gateway API limits.
+  route's Gateway has not accepted it, and the experiment stays `Pending`.
+  `ParentNotProgrammed`: the Gateway, or the listener the route names, is not
+  `Programmed` yet.
+  `TrafficConfigError`: several routes list the host, or the route's weights or
+  rule count are past Gateway API limits.
   List the candidates with
   `kubectl get httproute -n <namespace> -o custom-columns=NAME:.metadata.name,HOSTS:.spec.hostnames`
 - With `experimentGroup`, the error can also name the manager flag, a missing

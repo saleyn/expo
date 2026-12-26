@@ -134,10 +134,28 @@ kubectl logs -n ingress-nginx -l app.kubernetes.io/name=nginx-ingress
 - Verify host name matches: `kubectl get ingress -o yaml | grep host`
 - Increase traffic percentage: `expo set-traffic <name> --percent 50`
 
+### Split waits for a ready pod
+
+**Symptom:** The experiment is `Pending`, `TrafficRouted` is `False` with
+reason `WorkloadNotReady`, and `Ready` reads `PodsNotReady`.
+
+The controller writes no canary Ingress and no route weights until at least one
+pod of the experiment is ready, because its Service would fail every request
+it got. It removes them again if every pod stops being ready.
+
+```bash
+kubectl get pods -l experiment-name=<name>
+kubectl describe pod -l experiment-name=<name>
+```
+
+**Solution:** fix whatever keeps the pods from becoming ready: an image that
+does not pull, a crash, or a readiness probe that fails. The split appears on
+the next pass after a pod is ready, with no change to the Experiment.
+
 ### Split not applied on the gateway backend
 
 **Symptom:** `TrafficRouted` is `False` with reason `NoMatchingRoute`,
-`ParentNotAccepted`, `CRDsMissing` or `TrafficConfigError`.
+`ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing` or `TrafficConfigError`.
 
 ```bash
 # The message names the problem
@@ -153,9 +171,13 @@ kubectl get experiment <name> -o jsonpath='{.status.traffic}'
 **Solution:**
 - `NoMatchingRoute`: add the experiment's host to the production `HTTPRoute` in
   the same namespace.
-- `ParentNotAccepted`: the weights are on the route, but its Gateway does not
-  accept it. Check that the Gateway in `parentRefs` exists and allows the route,
-  and read the reason with `kubectl describe httproute <route>`.
+- `ParentNotAccepted`: the experiment is `Pending`, and the route keeps its
+  platform rules until its Gateway accepts it.
+- `ParentNotProgrammed`: the Gateway accepts the route but is not `Programmed`,
+  or the listener named by `sectionName` is not. Check the Gateway's status
+  conditions and its listeners' conditions with `kubectl describe gateway`.
+  Check that the Gateway in `parentRefs` exists and allows the route, and read
+  the reason with `kubectl describe httproute <route>`.
 - `CRDsMissing`: install the Gateway API CRDs again.
 - Keep exactly one `HTTPRoute` per host, not counting routes marked
   `expo.aleynikov.org/tag-role: internal`.
@@ -262,7 +284,12 @@ kubectl get pod,svc,ingress,configmap,deployment,statefulset \
 
 **Solution:**
 - Force delete resources: `kubectl delete -l experiment-name=<name>`
-- Check for finalizers blocking deletion: `kubectl get experiment <name> -o jsonpath='{.metadata.finalizers}'`
+- Check for finalizers blocking deletion: `kubectl get experiment <name> -o jsonpath='{.metadata.finalizers}'`.
+  A split experiment carries `expo.aleynikov.org/routing` until the controller
+  has undone its routing. If the controller is running, its logs say why the
+  cleanup fails. If it was uninstalled, restore the production route by hand and
+  remove the finalizer:
+  `kubectl patch experiment <name> --type=merge -p '{"metadata":{"finalizers":null}}'`
 - Restart controller and try again
 
 ## Webhook Issues
@@ -467,6 +494,19 @@ kubectl patch experiment <name> -n <namespace> --type merge \
   -p='{"spec":{"targetClusters":["<correct-cluster-name>"]}}'
 ```
 
+#### Image Policy or Traffic Limit Error
+
+**Symptom:** `SpecValid=false` with reason `ImagePolicyError` or
+`TrafficLimitError`.
+
+**Root cause:** The manager runs with `--allowed-image-registries` and `image`
+is under none of them, or with `--max-traffic-percent` and `trafficPercent` is
+above it. The message names the allowed registries or the limit.
+
+**Solution:** use an image from an allowed registry, or lower
+`trafficPercent`. Admission refuses both when it is enabled. As for every spec
+error, the experiment's split routing is removed until the spec is fixed.
+
 #### Baseline Selector Error
 
 **Symptom:** `SpecValid=false` with reason `BaselineSelectorError`
@@ -477,6 +517,11 @@ no pods found matching baseline selector: map[app:nonexistent]
 ```
 
 **Root cause:** The `baselineSelector` label selector doesn't match any existing pods in the cluster.
+
+A running experiment that hits this error, for example because the production
+pods were relabelled or scaled to zero, loses its split routing; in `all` mode
+its workload is deleted, since its pods would be all that the production
+Service selects.
 
 **Solution 1: Verify production pods exist with matching labels**
 ```bash
@@ -605,6 +650,9 @@ kubectl get experiment <name> -o yaml | \
 ### "Experiment not targeted for this cluster"
 
 **Cause:** `targetClusters` doesn't include current cluster
+
+When a change to `targetClusters` drops this cluster, the controller here
+removes what the experiment ran: its workload, routing, Service and ConfigMap.
 
 **Solution:**
 ```bash
@@ -804,7 +852,7 @@ kubectl get pod,deployment,experiment -A | grep experiment-<name>
      - name: checkout-v2-stable
        branch: feature/checkout
        mode: synced
-     
+
      # Dynamic: Expo manages this
      - name: checkout-v2-test
        branch: feature/checkout

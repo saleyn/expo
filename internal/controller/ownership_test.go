@@ -84,6 +84,7 @@ var _ = Describe("Owned resources", func() {
 			},
 		}
 		Expect(k8sClient.Create(ctx, exp)).Should(Succeed())
+		markWorkloadReady(ctx, k8sClient, key)
 
 		ingressKey := types.NamespacedName{Name: "test-weight-update-canary", Namespace: testNamespace}
 		canaryWeight := func() string {
@@ -121,6 +122,7 @@ var _ = Describe("Owned resources", func() {
 			},
 		}
 		Expect(k8sClient.Create(ctx, exp)).Should(Succeed())
+		markWorkloadReady(ctx, k8sClient, key)
 
 		ingressKey := types.NamespacedName{Name: "test-default-weight-canary", Namespace: testNamespace}
 		Eventually(func() string {
@@ -155,6 +157,7 @@ var _ = Describe("Owned resources", func() {
 			},
 		}
 		Expect(k8sClient.Create(ctx, exp)).Should(Succeed())
+		markWorkloadReady(ctx, k8sClient, key)
 
 		ingressKey := types.NamespacedName{Name: "test-disable-canary-canary", Namespace: testNamespace}
 		serviceKey := types.NamespacedName{Name: "test-disable-canary-svc", Namespace: testNamespace}

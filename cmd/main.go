@@ -19,6 +19,7 @@ import (
 	"context"
 	"crypto/tls"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,6 +98,9 @@ type flags struct {
 	trafficBackend            string
 	groupEdgeIsolation        bool
 	experimentImageRepository string
+	allowedImageRegistries    string
+	maxTrafficPercent         int
+	dropBaselineSA            bool
 	enableLeaderElection      bool
 	probeAddr                 string
 	secureMetrics             bool
@@ -138,6 +142,14 @@ func bindFlags(fs *flag.FlagSet) *flags {
 			"Gateway API HTTPRoute for the host) or auto (gateway when the cluster serves HTTPRoute, else nginx).")
 	fs.StringVar(&f.experimentImageRepository, "experiment-image-repository", controller.DefaultExperimentImageRepository,
 		"Image repository of experiments that set no spec.image; the branch is the tag, with each / as -.")
+	fs.StringVar(&f.allowedImageRegistries, "allowed-image-registries", "",
+		"Comma-separated registries or repository prefixes that spec.image may name, such as "+
+			"ghcr.io/my-org. Empty allows any image.")
+	fs.IntVar(&f.maxTrafficPercent, "max-traffic-percent", 100,
+		"Largest trafficPercent a split experiment may request, from 1 to 100. 100 sets no cap.")
+	fs.BoolVar(&f.dropBaselineSA, "drop-baseline-service-account", false,
+		"Run experiment pods copied from a baseline under the namespace's default service account, "+
+			"with no token mounted, instead of the baseline's service account.")
 	fs.BoolVar(&f.groupEdgeIsolation, "group-edge-isolation", false,
 		"Declare that the edge route strips inbound experiment tags, which experimentGroup needs. "+
 			"Each route that serves a grouped experiment must carry the annotation "+
@@ -148,9 +160,22 @@ func bindFlags(fs *flag.FlagSet) *flags {
 func main() {
 	f := bindFlags(flag.CommandLine)
 	flag.Parse()
+	if err := validateFlags(f); err != nil {
+		setupLog.Error(err, "Invalid flags")
+		os.Exit(2)
+	}
 	if err := run(ctrl.SetupSignalHandler(), f); err != nil {
 		os.Exit(1)
 	}
+}
+
+// validateFlags checks the values of parsed flags that their types do not
+// limit.
+func validateFlags(f *flags) error {
+	if f.maxTrafficPercent < 1 || f.maxTrafficPercent > 100 {
+		return fmt.Errorf("--max-traffic-percent must be from 1 to 100, got %d", f.maxTrafficPercent)
+	}
+	return nil
 }
 
 // run starts the manager and blocks until ctx is done or the manager fails.
@@ -300,6 +325,8 @@ func newManager(restConfig *rest.Config, f *flags, tlsOpts []func(*tls.Config)) 
 	}
 	experimentalv1.SetTrafficBackend(backend)
 	experimentalv1.SetGroupEdgeIsolation(f.groupEdgeIsolation)
+	experimentalv1.SetMaxTrafficPercent(int32(f.maxTrafficPercent))
+	experimentalv1.SetAllowedImageRegistries(strings.Split(f.allowedImageRegistries, ","))
 	expometrics.TrafficBackendInfo.WithLabelValues(backend).Set(1)
 
 	webhookServer := webhook.NewServer(webhookServerOptions(f.webhookPort,
@@ -343,13 +370,14 @@ func setupManager(mgr manager.Manager, f *flags, backend string) error {
 	requestWebhookServer(mgr, f)
 
 	if err := (&controller.ExperimentReconciler{
-		Client:             mgr.GetClient(),
-		Scheme:             mgr.GetScheme(),
-		APIReader:          mgr.GetAPIReader(),
-		Recorder:           mgr.GetEventRecorder("experiment-controller"),
-		TrafficBackend:     backend,
-		ImageRepository:    f.experimentImageRepository,
-		GroupEdgeIsolation: f.groupEdgeIsolation,
+		Client:                     mgr.GetClient(),
+		Scheme:                     mgr.GetScheme(),
+		APIReader:                  mgr.GetAPIReader(),
+		Recorder:                   mgr.GetEventRecorder("experiment-controller"),
+		TrafficBackend:             backend,
+		ImageRepository:            f.experimentImageRepository,
+		GroupEdgeIsolation:         f.groupEdgeIsolation,
+		DropBaselineServiceAccount: f.dropBaselineSA,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "experiment")
 		return err

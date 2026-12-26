@@ -61,8 +61,17 @@ var installHTTPRouteCRD = sync.OnceValue(func() error {
 	if err != nil {
 		return err
 	}
-	_, err = envtest.InstallCRDs(cfg, envtest.CRDInstallOptions{Paths: []string{path}, ErrorIfPathMissing: true})
-	return err
+	// The Gateway CRD sits beside the HTTPRoute one; the manager watches both.
+	gateways := filepath.Join(filepath.Dir(path), "gateway.networking.k8s.io_gateways.yaml")
+	_, err = envtest.InstallCRDs(cfg, envtest.CRDInstallOptions{
+		Paths: []string{path, gateways}, ErrorIfPathMissing: true,
+	})
+	if err != nil {
+		return err
+	}
+	// Routes that the specs accept name the test Gateway, which must exist and
+	// be Programmed for them to carry weights.
+	return ensureProgrammedGateway(context.Background(), k8sClient)
 })
 
 func prodRef(name string, weight *int32) gatewayv1.HTTPBackendRef {
@@ -178,7 +187,8 @@ var _ = Describe("Gateway traffic router", func() {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.Background(), 60*time.Second)
 		DeferCleanup(cancel)
-		r := &ExperimentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), TrafficBackend: TrafficBackendGateway}
+		r := &ExperimentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), TrafficBackend: TrafficBackendGateway,
+			podsReady: podsAlwaysReady}
 		router = r.trafficRouter()
 		Expect(router.Name()).To(Equal(TrafficBackendGateway))
 	})
@@ -314,7 +324,8 @@ var _ = Describe("Gateway traffic router", func() {
 		exp.Spec.Traffic = experimentalv1.TrafficModeSplit
 		exp.Spec.Host = new("gw-status.example.com")
 
-		r := &ExperimentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), TrafficBackend: TrafficBackendGateway}
+		r := &ExperimentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), TrafficBackend: TrafficBackendGateway,
+			podsReady: podsAlwaysReady}
 		Expect(r.reconcileResources(ctx, exp, nil)).NotTo(Succeed())
 		cond := metaFindCondition(exp.Status.Conditions, experimentalv1.ConditionTrafficRouted)
 		Expect(cond).NotTo(BeNil())
@@ -462,7 +473,8 @@ var _ = Describe("Gateway traffic router after an experiment is deleted", func()
 		defer cancel()
 
 		original := createRoute(ctx, "gw-deleted", "gw-deleted.example.com", pathRule("/", prodRef("prod", nil)))
-		r := &ExperimentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), TrafficBackend: TrafficBackendGateway}
+		r := &ExperimentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), TrafficBackend: TrafficBackendGateway,
+			podsReady: podsAlwaysReady}
 		exp := splitExperiment("experiment-dyn-gw-deleted", "gw-deleted.example.com", 30)
 		Expect(r.trafficRouter().ReconcileSplit(ctx, exp)).To(Succeed())
 		Expect(getRoute(ctx, "gw-deleted").Spec).NotTo(Equal(original.Spec))
@@ -858,6 +870,7 @@ var _ = Describe("Grouped experiment routing", func() {
 		exp := splitExperiment("experiment-dyn-tags", host, 10)
 		exp.Spec.ExperimentGroup = new("checkout-v2")
 		r := &gatewayRouter{r: &ExperimentReconciler{Client: k8sClient, TrafficBackend: TrafficBackendGateway,
+			podsReady:          podsAlwaysReady,
 			GroupEdgeIsolation: true}}
 
 		original := getRoute(ctx, "tags-edge").Spec
@@ -889,6 +902,7 @@ var _ = Describe("Grouped experiment routing", func() {
 		exp := splitExperiment("experiment-dyn-tags-none", host, 10)
 		exp.Spec.ExperimentGroup = new("checkout-v2")
 		r := &gatewayRouter{r: &ExperimentReconciler{Client: k8sClient, TrafficBackend: TrafficBackendGateway,
+			podsReady:          podsAlwaysReady,
 			GroupEdgeIsolation: true}}
 
 		err := r.ReconcileSplit(ctx, exp)

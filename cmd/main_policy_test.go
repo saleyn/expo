@@ -1,0 +1,55 @@
+/*
+Copyright (c) 2026 Serge Aleynikov.
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License. You may obtain a copy of the
+License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
+*/
+
+package main
+
+import (
+	"flag"
+	"testing"
+)
+
+func TestValidateFlagsChecksTrafficCap(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		ok   bool
+	}{
+		{nil, true},
+		{[]string{"--max-traffic-percent=1"}, true},
+		{[]string{"--max-traffic-percent=100"}, true},
+		{[]string{"--max-traffic-percent=0"}, false},
+		{[]string{"--max-traffic-percent=101"}, false},
+	} {
+		fs := flag.NewFlagSet("test", flag.ContinueOnError)
+		f := bindFlags(fs)
+		if err := fs.Parse(tc.args); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateFlags(f); (err == nil) != tc.ok {
+			t.Errorf("validateFlags(%v) = %v, want ok %v", tc.args, err, tc.ok)
+		}
+	}
+}
+
+func TestPolicyFlagsAreParsed(t *testing.T) {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	f := bindFlags(fs)
+	if err := fs.Parse([]string{"--allowed-image-registries=ghcr.io/team,registry.example.com",
+		"--max-traffic-percent=25", "--drop-baseline-service-account"}); err != nil {
+		t.Fatal(err)
+	}
+	if f.allowedImageRegistries != "ghcr.io/team,registry.example.com" || f.maxTrafficPercent != 25 || !f.dropBaselineSA {
+		t.Errorf("flags = %q, %d, %v", f.allowedImageRegistries, f.maxTrafficPercent, f.dropBaselineSA)
+	}
+}

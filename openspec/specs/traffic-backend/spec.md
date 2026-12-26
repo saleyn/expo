@@ -157,7 +157,8 @@ the controller SHALL report `TrafficRouted=False` with reason
 `ParentNotAccepted`, naming the examined parent. When the parent accepts the
 route but is not Programmed, it SHALL report `ParentNotProgrammed`. Either way
 the controller SHALL set the Experiment phase to `Pending` rather than `Failed`.
-A parent Gateway object that cannot be found is not checked.
+A parent Gateway object that cannot be found is not `Programmed`, so the same
+rules apply: the controller reports `ParentNotProgrammed` and writes no weights.
 
 #### Scenario: Parent accepts the route but is not Programmed
 - **WHEN** a `split` Experiment's host matches one `HTTPRoute` whose accepting

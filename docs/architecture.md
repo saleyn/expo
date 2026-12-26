@@ -247,8 +247,8 @@ The gateway router checks that a parent Gateway accepted the route and is
 `Programmed` condition, and the `Programmed` condition of the listener the route
 names when it names one. It writes the weights only once all of these hold. The
 route watch and a Gateway watch trigger a new pass when they change. A Gateway
-object that cannot be found is not checked, so only the route's `Accepted`
-condition counts for it.
+object that cannot be found is not `Programmed`, so the experiment waits. The
+same holds when the cluster does not serve the Gateway kind.
 
 ```mermaid
 flowchart LR

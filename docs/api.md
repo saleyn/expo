@@ -173,7 +173,7 @@ experiment's traffic mode.
 | Field | Value |
 |-------|-------|
 | **True (none mode)** | No routing needed; condition satisfied immediately |
-| **True (split/all)** | Service and routing in place. In split mode the message names the backend, for example `(backend: gateway)`. Under the gateway backend, True means that a parent Gateway accepted the `HTTPRoute` and is `Programmed` for it, and that the listener the route names is `Programmed` too. A parent Gateway object that cannot be found is not checked, so only the route's `Accepted` condition counts for it |
+| **True (split/all)** | Service and routing in place. In split mode the message names the backend, for example `(backend: gateway)`. Under the gateway backend, True means that a parent Gateway accepted the `HTTPRoute` and is `Programmed` for it, and that the listener the route names is `Programmed` too. A parent Gateway object that cannot be found is not `Programmed`, so the experiment waits |
 | **False (pending)** | Waiting for routing configuration to complete |
 | **False (error)** | Traffic routing failed or conflicts detected |
 | **Reason** | One of: `NoTrafficMode`, `CanaryConflict`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |

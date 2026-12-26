@@ -70,8 +70,9 @@ func newTransitionFixture(t *testing.T, funcs interceptor.Funcs) *transitionFixt
 			Rules:           []gatewayv1.HTTPRouteRule{pathRule("/", prodRef("prod", nil))},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(exp, route, gatewayFor(metav1.ConditionTrue)).
-		WithStatusSubresource(exp, route).WithInterceptorFuncs(funcs).Build()
+	c := fake.NewClientBuilder().WithScheme(s).
+		WithObjects(exp, route, gatewayFor(metav1.ConditionTrue), readyWorkload(exp)).
+		WithStatusSubresource(append(workloadStatusKinds(), exp, route)...).WithInterceptorFuncs(funcs).Build()
 	recorder := events.NewFakeRecorder(10)
 	return &transitionFixture{t: t, c: c, recorder: recorder, key: client.ObjectKeyFromObject(exp),
 		r: &ExperimentReconciler{Client: c, Scheme: s, TrafficBackend: TrafficBackendGateway, Recorder: recorder}}
@@ -354,7 +355,7 @@ var _ = Describe("Gateway backend manager", func() {
 
 		Eventually(reason, 20*time.Second, 50*time.Millisecond).Should(Equal(reasonParentNotAccepted))
 		accept(metav1.ConditionTrue)
-		Eventually(reason, 20*time.Second, 50*time.Millisecond).Should(Equal("TrafficReady"))
+		Eventually(reason, 20*time.Second, 50*time.Millisecond).Should(Equal(reasonWorkloadNotReady))
 
 		By("becoming Ready when the Deployment reports its pods, with no spec change")
 		ready := func() string {
@@ -383,6 +384,7 @@ var _ = Describe("Gateway backend manager", func() {
 		Eventually(ready, 20*time.Second, 50*time.Millisecond).Should(Equal("False PodsNotReady"))
 		reportPods(1)
 		Eventually(ready, 20*time.Second, 50*time.Millisecond).Should(Equal("True Ready"))
+		Expect(reason()).To(Equal("TrafficReady"))
 		reportPods(0)
 		Eventually(ready, 20*time.Second, 50*time.Millisecond).Should(Equal("False PodsNotReady"))
 		reportPods(1)

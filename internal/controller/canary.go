@@ -48,9 +48,17 @@ type nginxRouter struct {
 
 func (n *nginxRouter) Name() string { return TrafficBackendNginx }
 
-// ReconcileSplit applies the canary Ingress for exp's host.
+// ReconcileSplit applies the canary Ingress for exp's host once a pod of the
+// experiment is ready, and deletes it while none is.
 func (n *nginxRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.Experiment) error {
 	log := logf.FromContext(ctx)
+
+	if !n.r.podsServe(ctx, exp) {
+		if err := n.CleanupSplit(ctx, exp); err != nil {
+			return err
+		}
+		return workloadNotReady(exp)
+	}
 
 	serviceName := serviceNameFor(exp)
 	ingressName := ingressNameFor(exp)

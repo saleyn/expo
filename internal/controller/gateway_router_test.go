@@ -187,7 +187,8 @@ var _ = Describe("Gateway traffic router", func() {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.Background(), 60*time.Second)
 		DeferCleanup(cancel)
-		r := &ExperimentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), TrafficBackend: TrafficBackendGateway}
+		r := &ExperimentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), TrafficBackend: TrafficBackendGateway,
+			podsReady: podsAlwaysReady}
 		router = r.trafficRouter()
 		Expect(router.Name()).To(Equal(TrafficBackendGateway))
 	})
@@ -323,7 +324,8 @@ var _ = Describe("Gateway traffic router", func() {
 		exp.Spec.Traffic = experimentalv1.TrafficModeSplit
 		exp.Spec.Host = new("gw-status.example.com")
 
-		r := &ExperimentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), TrafficBackend: TrafficBackendGateway}
+		r := &ExperimentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), TrafficBackend: TrafficBackendGateway,
+			podsReady: podsAlwaysReady}
 		Expect(r.reconcileResources(ctx, exp, nil)).NotTo(Succeed())
 		cond := metaFindCondition(exp.Status.Conditions, experimentalv1.ConditionTrafficRouted)
 		Expect(cond).NotTo(BeNil())
@@ -471,7 +473,8 @@ var _ = Describe("Gateway traffic router after an experiment is deleted", func()
 		defer cancel()
 
 		original := createRoute(ctx, "gw-deleted", "gw-deleted.example.com", pathRule("/", prodRef("prod", nil)))
-		r := &ExperimentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), TrafficBackend: TrafficBackendGateway}
+		r := &ExperimentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), TrafficBackend: TrafficBackendGateway,
+			podsReady: podsAlwaysReady}
 		exp := splitExperiment("experiment-dyn-gw-deleted", "gw-deleted.example.com", 30)
 		Expect(r.trafficRouter().ReconcileSplit(ctx, exp)).To(Succeed())
 		Expect(getRoute(ctx, "gw-deleted").Spec).NotTo(Equal(original.Spec))
@@ -867,6 +870,7 @@ var _ = Describe("Grouped experiment routing", func() {
 		exp := splitExperiment("experiment-dyn-tags", host, 10)
 		exp.Spec.ExperimentGroup = new("checkout-v2")
 		r := &gatewayRouter{r: &ExperimentReconciler{Client: k8sClient, TrafficBackend: TrafficBackendGateway,
+			podsReady:          podsAlwaysReady,
 			GroupEdgeIsolation: true}}
 
 		original := getRoute(ctx, "tags-edge").Spec
@@ -898,6 +902,7 @@ var _ = Describe("Grouped experiment routing", func() {
 		exp := splitExperiment("experiment-dyn-tags-none", host, 10)
 		exp.Spec.ExperimentGroup = new("checkout-v2")
 		r := &gatewayRouter{r: &ExperimentReconciler{Client: k8sClient, TrafficBackend: TrafficBackendGateway,
+			podsReady:          podsAlwaysReady,
 			GroupEdgeIsolation: true}}
 
 		err := r.ReconcileSplit(ctx, exp)

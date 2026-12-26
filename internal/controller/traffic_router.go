@@ -54,10 +54,23 @@ const (
 	// parent Gateway, or the listener the route names, is not Programmed, so
 	// the route carries no traffic yet.
 	reasonParentNotProgrammed = "ParentNotProgrammed"
+	// reasonWorkloadNotReady means no pod of the experiment is ready, so
+	// its Service would fail every request it got and the split is not
+	// written.
+	reasonWorkloadNotReady = "WorkloadNotReady"
 	// reasonCRDsMissing means the cluster stopped serving the HTTPRoute kind
 	// after the manager started.
 	reasonCRDsMissing = "CRDsMissing"
 )
+
+// waitingReasons are the reasons that leave an experiment Pending rather than
+// Failed: the split waits for something that is expected to happen, and a
+// watch reconciles the experiment when it does.
+var waitingReasons = map[string]bool{
+	reasonWorkloadNotReady:    true,
+	reasonParentNotAccepted:   true,
+	reasonParentNotProgrammed: true,
+}
 
 // trafficConfigError is a split-mode error that the cluster's configuration or
 // the experiment's spec causes, rather than a failed API call: no route for the

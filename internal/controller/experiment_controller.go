@@ -41,9 +41,12 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
@@ -62,6 +65,10 @@ const (
 // by another experiment. The experiment status is already set to Failed when it
 // is returned, so Reconcile must stop without updating the status again.
 var errCanaryConflict = errors.New("canary host already in use by another experiment")
+
+// errNoBaselinePods reports that baselineSelector matches no pod, which is a
+// spec error, unlike a failed list.
+var errNoBaselinePods = errors.New("no pods found matching baseline selector")
 
 // ExperimentReconciler reconciles a Experiment object
 type ExperimentReconciler struct {
@@ -86,10 +93,17 @@ type ExperimentReconciler struct {
 	// ImageRepository is the repository of experiments that set no spec.image.
 	// Empty means DefaultExperimentImageRepository.
 	ImageRepository string
+	// DropBaselineServiceAccount is the --drop-baseline-service-account
+	// setting: pods copied from a baseline run under the namespace's
+	// default service account, with no token mounted.
+	DropBaselineServiceAccount bool
 
 	// applied records the last apply of each owned object, so unchanged objects
 	// are not applied again on every pass.
 	applied appliedTracker
+	// podsReady overrides the check that the experiment has a ready pod.
+	// Router tests that run no workload set it.
+	podsReady func(context.Context, *experimentalv1.Experiment) bool
 }
 
 // The objects an experiment owns are named from the experiment name plus a
@@ -98,6 +112,12 @@ type ExperimentReconciler struct {
 func configMapNameFor(exp *experimentalv1.Experiment) string { return exp.Name + "-config" }
 func serviceNameFor(exp *experimentalv1.Experiment) string   { return exp.Name + "-svc" }
 func ingressNameFor(exp *experimentalv1.Experiment) string   { return exp.Name + "-canary" }
+
+// routingFinalizer holds a split experiment's deletion until its routing is
+// undone. Kubernetes deletes the experiment Service with the experiment, and
+// the production HTTPRoute is not owned, so without the finalizer the route
+// would send the experiment's share to a deleted Service until the next pass.
+const routingFinalizer = "expo.aleynikov.org/routing"
 
 // legacyNamePrefix is the prefix that earlier releases put in front of the
 // experiment name, which doubled it, as in experiment-experiment-dyn-x-svc.
@@ -193,6 +213,15 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
+	if !exp.DeletionTimestamp.IsZero() {
+		return r.finalize(ctx, exp)
+	}
+	// The finalizer is added before the status is copied, because the patch
+	// returns the stored object, status included.
+	if err := r.ensureFinalizer(ctx, exp); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	// The reconcile computes the status in memory, and the status is written once
 	// here, so a pass costs at most one status write.
 	before := exp.Status.DeepCopy()
@@ -201,7 +230,7 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// Ready becomes True, so Ready is lowered here for every way it can stop. A
 	// disabled experiment keeps the conditions of its last enabled pass.
 	if isEnabled(exp) && !r.isExperimentReady(exp) {
-		setNotReady(&exp.Status)
+		r.lowerReady(ctx, exp)
 	}
 	statusResult, statusErr := r.persistStatus(ctx, exp, before)
 	if err != nil {
@@ -217,6 +246,48 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return statusResult, nil
 	}
 	return result, nil
+}
+
+// ensureFinalizer adds routingFinalizer to an enabled split experiment before
+// any routing is written for it. Other experiments route nothing that owner
+// references cannot remove, so they get none. The finalizer stays when the
+// spec changes later: it costs nothing, and finalize removes it.
+func (r *ExperimentReconciler) ensureFinalizer(ctx context.Context, exp *experimentalv1.Experiment) error {
+	if !isEnabled(exp) || exp.Spec.Traffic != experimentalv1.TrafficModeSplit ||
+		controllerutil.ContainsFinalizer(exp, routingFinalizer) {
+		return nil
+	}
+	patch := client.MergeFrom(exp.DeepCopy())
+	controllerutil.AddFinalizer(exp, routingFinalizer)
+	if err := r.Patch(ctx, exp, patch); err != nil {
+		return fmt.Errorf("failed to add finalizer: %w", err)
+	}
+	return nil
+}
+
+// finalize undoes the split routing of an experiment that is being deleted,
+// then removes routingFinalizer so Kubernetes deletes the experiment and the
+// objects it owns. The routing goes first, so no route sends traffic to the
+// experiment Service once it is gone.
+func (r *ExperimentReconciler) finalize(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
+	r.applied.forget(client.ObjectKeyFromObject(exp))
+	if !controllerutil.ContainsFinalizer(exp, routingFinalizer) {
+		return ctrl.Result{}, nil
+	}
+	router := r.trafficRouter()
+	if err := router.CleanupSplit(ctx, exp); err != nil {
+		log.Error(err, "Failed to remove split routing of deleted Experiment",
+			"experiment", exp.Name, "backend", router.Name())
+		return ctrl.Result{}, err
+	}
+	patch := client.MergeFrom(exp.DeepCopy())
+	controllerutil.RemoveFinalizer(exp, routingFinalizer)
+	if err := r.Patch(ctx, exp, patch); err != nil && !apierrors.IsNotFound(err) {
+		return ctrl.Result{}, fmt.Errorf("failed to remove finalizer: %w", err)
+	}
+	log.Info("Removed split routing of deleted Experiment", "experiment", exp.Name)
+	return ctrl.Result{}, nil
 }
 
 // persistStatus writes the status only when it differs from the copy taken
@@ -338,41 +409,44 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 	// Unknown cluster names are a spec error, so they are reported before the
 	// experiment is skipped for not targeting this cluster.
 	if err := validateClusterNames(exp); err != nil {
-		log.Error(err, "Cluster targeting validation failed", "experiment", exp.Name)
-		exp.Status.Phase = experimentalv1.PhaseFailed
-		exp.Status.Message = fmt.Sprintf("Cluster targeting validation failed: %v", err)
-		setCondition(&exp.Status, experimentalv1.ConditionSpecValid, metav1.ConditionFalse, "ClusterTargetingError", err.Error())
-		return ctrl.Result{}, nil
+		return r.failSpec(ctx, exp, "ClusterTargetingError", "Cluster targeting", err)
 	}
 
-	if skip := r.validateTargetCluster(ctx, exp); skip {
-		return ctrl.Result{}, nil
+	skip, err := r.validateTargetCluster(ctx, exp)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if skip {
+		// An experiment that no longer targets this cluster stops
+		// running here. Nothing is left to remove when it never did.
+		return ctrl.Result{}, r.cleanupResources(ctx, exp)
 	}
 
 	if exp.Spec.Traffic == experimentalv1.TrafficModeAll && len(exp.Spec.BaselineSelector) == 0 {
 		err := errors.New("traffic mode 'all' requires baselineSelector to choose the production pods the experiment joins")
-		log.Error(err, "Traffic mode validation failed", "experiment", exp.Name)
-		exp.Status.Phase = experimentalv1.PhaseFailed
-		exp.Status.Message = fmt.Sprintf("Traffic mode validation failed: %v", err)
-		setCondition(&exp.Status, experimentalv1.ConditionSpecValid, metav1.ConditionFalse, "TrafficModeError", err.Error())
-		return ctrl.Result{}, nil
+		return r.failSpec(ctx, exp, "TrafficModeError", "Traffic mode", err)
+	}
+
+	if msg := experimentalv1.ImageNotAllowed(&exp.Spec, experimentalv1.GetAllowedImageRegistries()); msg != "" {
+		return r.failSpec(ctx, exp, "ImagePolicyError", "Image policy", errors.New(msg))
+	}
+	if msg := experimentalv1.TrafficPercentOverLimit(&exp.Spec, experimentalv1.GetMaxTrafficPercent()); msg != "" {
+		return r.failSpec(ctx, exp, "TrafficLimitError", "Traffic limit", errors.New(msg))
 	}
 
 	baselinePods, err := r.validateBaselineSelector(ctx, exp)
 	if err != nil {
-		log.Error(err, "Baseline selector validation failed", "experiment", exp.Name)
-		exp.Status.Phase = experimentalv1.PhaseFailed
-		exp.Status.Message = fmt.Sprintf("Baseline selector validation failed: %v", err)
-		setCondition(&exp.Status, experimentalv1.ConditionSpecValid, metav1.ConditionFalse, "BaselineSelectorError", err.Error())
-		return ctrl.Result{}, nil
+		if !errors.Is(err, errNoBaselinePods) {
+			// A failed list says nothing about the spec, so the
+			// experiment keeps running and the pass is retried.
+			log.Error(err, "Failed to list baseline pods", "experiment", exp.Name)
+			return ctrl.Result{}, err
+		}
+		return r.failSpec(ctx, exp, "BaselineSelectorError", "Baseline selector", err)
 	}
 
 	if err := r.validateClusterTargeting(ctx, exp); err != nil {
-		log.Error(err, "Cluster targeting validation failed", "experiment", exp.Name)
-		exp.Status.Phase = experimentalv1.PhaseFailed
-		exp.Status.Message = fmt.Sprintf("Cluster targeting validation failed: %v", err)
-		setCondition(&exp.Status, experimentalv1.ConditionSpecValid, metav1.ConditionFalse, "ClusterTargetingError", err.Error())
-		return ctrl.Result{}, nil
+		return r.failSpec(ctx, exp, "ClusterTargetingError", "Cluster targeting", err)
 	}
 
 	// All validations passed, set SpecValid=true
@@ -390,6 +464,72 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 	log.Info("Reconciliation complete", "experiment", exp.Name)
 
 	return r.requeueIfTTLSet(ctx, exp)
+}
+
+// failSpec records a spec error and takes the experiment out of production
+// traffic with withdrawTraffic. An experiment that was running when its spec
+// became invalid, such as one whose baseline pods are gone, must not keep its
+// share of production traffic while it reads Failed. The Experiment stays,
+// and the next change to it is checked again.
+func (r *ExperimentReconciler) failSpec(ctx context.Context, exp *experimentalv1.Experiment,
+	reason, what string, err error) (ctrl.Result, error) {
+	logf.FromContext(ctx).Error(err, what+" validation failed", "experiment", exp.Name)
+	exp.Status.Phase = experimentalv1.PhaseFailed
+	exp.Status.Message = fmt.Sprintf("%s validation failed: %v", what, err)
+	setCondition(&exp.Status, experimentalv1.ConditionSpecValid, metav1.ConditionFalse, reason, err.Error())
+	if err := r.withdrawTraffic(ctx, exp); err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to withdraw invalid experiment from traffic: %w", err)
+	}
+	return ctrl.Result{}, nil
+}
+
+// withdrawTraffic undoes the experiment's split routing and, when its pods
+// are in the production pool because they carry baseline labels, deletes its
+// workload. Other pods keep running without traffic, so a spec error does not
+// throw away a running workload that someone may be inspecting.
+func (r *ExperimentReconciler) withdrawTraffic(ctx context.Context, exp *experimentalv1.Experiment) error {
+	router := r.trafficRouter()
+	if err := router.CleanupSplit(ctx, exp); err != nil {
+		return fmt.Errorf("%s backend: %w", router.Name(), err)
+	}
+	workload, inPool := r.pooledWorkload(ctx, exp)
+	if !inPool {
+		return nil
+	}
+	if err := r.Delete(ctx, workload); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("failed to delete workload in the production pool: %w", err)
+	}
+	logf.FromContext(ctx).Info("Deleted workload of invalid experiment from the production pool",
+		"experiment", exp.Name)
+	return nil
+}
+
+// pooledWorkload returns the experiment's workload and whether its pod
+// template carries a label beyond the controller's own, which only the
+// baseline labels of all mode add. Such pods are selected by production
+// Services. The workload is read from the cache.
+func (r *ExperimentReconciler) pooledWorkload(ctx context.Context, exp *experimentalv1.Experiment) (client.Object, bool) {
+	key := client.ObjectKeyFromObject(exp)
+	var obj client.Object
+	var template *corev1.PodTemplateSpec
+	switch exp.Spec.WorkloadType {
+	case experimentalv1.WorkloadTypeStatefulSet:
+		sts := &appsv1.StatefulSet{}
+		obj, template = sts, &sts.Spec.Template
+	default:
+		dep := &appsv1.Deployment{}
+		obj, template = dep, &dep.Spec.Template
+	}
+	if err := r.Get(ctx, key, obj); err != nil {
+		return nil, false
+	}
+	own := ownedLabels(exp)
+	for k := range template.Labels {
+		if _, ok := own[k]; !ok {
+			return obj, true
+		}
+	}
+	return obj, false
 }
 
 // initializeStatus marks a new Experiment as Pending. Reconcile writes the
@@ -439,19 +579,25 @@ func validateClusterNames(exp *experimentalv1.Experiment) error {
 	return nil
 }
 
-func (r *ExperimentReconciler) validateTargetCluster(ctx context.Context, exp *experimentalv1.Experiment) bool {
+// validateTargetCluster reports whether the experiment does not target this
+// cluster. A failure to read the cluster name is returned, not taken as "not
+// targeted", since the caller removes an untargeted experiment.
+func (r *ExperimentReconciler) validateTargetCluster(ctx context.Context, exp *experimentalv1.Experiment) (bool, error) {
 	log := logf.FromContext(ctx)
 
 	if len(exp.Spec.TargetClusters) == 0 {
-		return false
+		return false, nil
 	}
 
-	clusterName := getClusterName(ctx, r.reader())
+	clusterName, err := clusterNameOf(ctx, r.reader())
+	if err != nil {
+		return false, err
+	}
 	if !isTargetCluster(clusterName, exp.Spec.TargetClusters) {
 		log.V(1).Info("Skipping experiment, not targeted for this cluster", "experiment", exp.Name, "clusterName", clusterName, "targetClusters", exp.Spec.TargetClusters)
-		return true
+		return true, nil
 	}
-	return false
+	return false, nil
 }
 
 func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *experimentalv1.Experiment, baselinePods []corev1.Pod) error {
@@ -487,8 +633,10 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		return err
 	}
 
-	// Set ResourcesCreated=true after workload is successfully created
-	setCondition(&exp.Status, experimentalv1.ConditionResourcesCreated, metav1.ConditionTrue, "DeploymentReady", "Workload deployment created and ready")
+	// ResourcesCreated means the objects exist. Whether their pods are
+	// ready is the Ready condition's part, and split traffic waits for a
+	// ready pod.
+	setCondition(&exp.Status, experimentalv1.ConditionResourcesCreated, metav1.ConditionTrue, "DeploymentReady", "Workload created")
 
 	// Keep status.podsReady current, so the fleet metrics and expo list show the
 	// pods that are ready. An unset value is kept while the workload is not in the
@@ -546,21 +694,30 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		phase := experimentalv1.PhaseFailed
 		if cfgErr, ok := errors.AsType[*trafficConfigError](err); ok {
 			reason = cfgErr.Reason()
-			if reason == reasonParentNotAccepted || reason == reasonParentNotProgrammed {
-				// Weights wait for an accepting parent, so the
-				// experiment waits instead of failing.
+			if waitingReasons[reason] {
+				// Weights wait for a ready pod and an accepting
+				// parent, so the experiment waits instead of
+				// failing.
 				phase = experimentalv1.PhasePending
 			}
 		}
 		exp.Status.Phase = phase
-		if phase == experimentalv1.PhasePending {
+		switch {
+		case reason == reasonWorkloadNotReady:
+			log.Info("Traffic routing waits for a ready pod", "mode", traffic, "reason", err.Error())
+			exp.Status.Message = fmt.Sprintf("Traffic routing waits for a ready pod: %v", err)
+		case phase == experimentalv1.PhasePending:
 			log.Info("Traffic routing waits for a parent Gateway to accept the route", "mode", traffic, "reason", err.Error())
 			exp.Status.Message = fmt.Sprintf("Traffic routing waits for a parent Gateway to accept the route: %v", err)
-		} else {
+		default:
 			log.Error(err, "Failed to reconcile traffic", "mode", traffic)
 			exp.Status.Message = fmt.Sprintf("Failed to reconcile traffic: %v", err)
 		}
-		setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, reason, fmt.Sprintf("Failed to configure traffic routing: %v", err))
+		condMessage := fmt.Sprintf("Failed to configure traffic routing: %v", err)
+		if phase == experimentalv1.PhasePending {
+			condMessage = fmt.Sprintf("Traffic routing is waiting: %v", err)
+		}
+		setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, reason, condMessage)
 		return err
 	}
 	message := fmt.Sprintf("Traffic routing configured for mode: %s", traffic)
@@ -589,6 +746,22 @@ func (r *ExperimentReconciler) updateReconcilationStatus(ctx context.Context, ex
 		return
 	}
 	setCondition(&exp.Status, experimentalv1.ConditionReady, metav1.ConditionTrue, "Ready", "Experiment is ready and running")
+}
+
+// lowerReady sets Ready to False. When split traffic waits only for a ready
+// pod, the reason is PodsNotReady with what the pods lack, as it is once the
+// routing is in place; otherwise it is PrerequisitesPending.
+func (r *ExperimentReconciler) lowerReady(ctx context.Context, exp *experimentalv1.Experiment) {
+	traffic := meta.FindStatusCondition(exp.Status.Conditions, experimentalv1.ConditionTrafficRouted)
+	if traffic != nil && traffic.Reason == reasonWorkloadNotReady &&
+		meta.IsStatusConditionTrue(exp.Status.Conditions, experimentalv1.ConditionSpecValid) &&
+		meta.IsStatusConditionTrue(exp.Status.Conditions, experimentalv1.ConditionResourcesCreated) {
+		if healthy, message := r.podHealth(ctx, exp); !healthy {
+			setCondition(&exp.Status, experimentalv1.ConditionReady, metav1.ConditionFalse, "PodsNotReady", message)
+			return
+		}
+	}
+	setNotReady(&exp.Status)
 }
 
 // setNotReady sets the Ready condition to False.
@@ -649,28 +822,46 @@ func shouldDisableDueToTTL(exp *experimentalv1.Experiment) bool {
 	return time.Now().After(expirationTime)
 }
 
-// getClusterName returns the name of the current cluster
+// defaultClusterName is the cluster name when neither CLUSTER_NAME nor the
+// cluster-info ConfigMap names one.
+const defaultClusterName = "default-cluster"
+
+// clusterInfoConfigMap is the ConfigMap in expo-system whose cluster-name key
+// names the cluster.
+const clusterInfoConfigMap = "cluster-info"
+
+// getClusterName returns the name of the current cluster, or the default when
+// it cannot be read.
 func getClusterName(ctx context.Context, c client.Reader) string {
-	// First, try environment variable
+	name, err := clusterNameOf(ctx, c)
+	if err != nil {
+		return defaultClusterName
+	}
+	return name
+}
+
+// clusterNameOf returns the name of the current cluster: the CLUSTER_NAME
+// environment variable, else the cluster-name key of the
+// expo-system/cluster-info ConfigMap, else defaultClusterName. A missing
+// ConfigMap or key gives the default; any other read error is returned, so a
+// transient failure is not mistaken for another cluster's name.
+func clusterNameOf(ctx context.Context, c client.Reader) (string, error) {
 	if clusterName := os.Getenv("CLUSTER_NAME"); clusterName != "" {
-		return clusterName
+		return clusterName, nil
 	}
 
-	// Try to read from ConfigMap in expo-system namespace
 	configMap := &corev1.ConfigMap{}
-	if err := c.Get(ctx, client.ObjectKey{
-		Namespace: "expo-system",
-		Name:      "cluster-info",
-	}, configMap); err == nil {
-		if name, exists := configMap.Data["cluster-name"]; exists {
-			return name
-		}
+	err := c.Get(ctx, client.ObjectKey{Namespace: "expo-system", Name: clusterInfoConfigMap}, configMap)
+	switch {
+	case apierrors.IsNotFound(err):
+		return defaultClusterName, nil
+	case err != nil:
+		return "", fmt.Errorf("failed to read the cluster name: %w", err)
 	}
-
-	// Fall back to reading from kube-system/kube-apiserver-audit-policy or use a
-	// default Try to infer from kubeconfig current context (would need kubeconfig
-	// access) For now, default to "default-cluster"
-	return "default-cluster"
+	if name, exists := configMap.Data["cluster-name"]; exists {
+		return name, nil
+	}
+	return defaultClusterName, nil
 }
 
 // isTargetCluster checks if the given cluster name is in the target list
@@ -859,6 +1050,24 @@ func (r *ExperimentReconciler) podHealth(ctx context.Context, exp *experimentalv
 	return true, ""
 }
 
+// podsServe reports whether a pod of exp's workload is ready, so that its
+// Service can answer requests. A Service without a ready pod fails every
+// request it gets, so the routers write a split only when this holds. The
+// workload watch reconciles the experiment when its pods change.
+func (r *ExperimentReconciler) podsServe(ctx context.Context, exp *experimentalv1.Experiment) bool {
+	if r.podsReady != nil {
+		return r.podsReady(ctx, exp)
+	}
+	w, ok := r.workloadPods(ctx, exp)
+	return ok && w.ready > 0
+}
+
+// workloadNotReady is the error of a split that waits for a ready pod.
+func workloadNotReady(exp *experimentalv1.Experiment) error {
+	return configErrorWithReason(reasonWorkloadNotReady,
+		"no pod of %s is ready, so the split waits for one", exp.Name)
+}
+
 // workloadPods describes the pods of an experiment's workload.
 type workloadPods struct {
 	ready, desired int32
@@ -953,6 +1162,9 @@ func (r *ExperimentReconciler) getPodTemplateFromBaseline(ctx context.Context, e
 
 	podSpec := baselinePod.Spec.DeepCopy()
 	sanitizeBaselinePodSpec(podSpec)
+	if r.DropBaselineServiceAccount {
+		dropServiceAccount(podSpec)
+	}
 	// The experiment runs its own image in the production template. Without an
 	// explicit image the baseline image is kept: the derived default names an
 	// image that the baseline application does not publish.
@@ -1392,7 +1604,7 @@ func (r *ExperimentReconciler) validateBaselineSelector(ctx context.Context, exp
 
 	if len(pods) == 0 {
 		log.Info("No baseline pods found", "experiment", exp.Name, "selector", exp.Spec.BaselineSelector)
-		return nil, fmt.Errorf("no pods found matching baseline selector: %v", exp.Spec.BaselineSelector)
+		return nil, fmt.Errorf("%w: %v", errNoBaselinePods, exp.Spec.BaselineSelector)
 	}
 
 	log.V(1).Info("Baseline selector validation passed", "experiment", exp.Name, "pod", pods[0].Name)
@@ -1443,9 +1655,24 @@ func (r *ExperimentReconciler) isExperimentReady(exp *experimentalv1.Experiment)
 // appears for a waiting experiment's host, or a revert of an experiment's
 // weights by another writer, triggers a reconcile. Under nginx nothing refers to
 // HTTPRoute, so a cluster without the Gateway API CRDs never watches it.
+//
+// It also adds a run of sweepOtherBackend at startup, and keeps the controller
+// at one worker: checkCanaryConflict compares Experiment specs, which is safe
+// only while no two experiments are reconciled at once.
 func (r *ExperimentReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if err := mgr.Add(manager.RunnableFunc(r.runSweep)); err != nil {
+		return err
+	}
+	// A deletion of an experiment that holds routingFinalizer sets its
+	// deletion timestamp, which must reach finalize whether or not the
+	// generation changes with it.
+	deleting := predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+		return !e.ObjectNew.GetDeletionTimestamp().IsZero()
+	}}
 	b := ctrl.NewControllerManagedBy(mgr).
-		For(&experimentalv1.Experiment{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		WithOptions(controller.Options{MaxConcurrentReconciles: 1}).
+		For(&experimentalv1.Experiment{}, builder.WithPredicates(
+			predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, deleting))).
 		Owns(&appsv1.Deployment{}).
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&corev1.ConfigMap{}).

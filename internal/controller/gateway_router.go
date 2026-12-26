@@ -95,10 +95,11 @@ func (g *gatewayRouter) Name() string { return TrafficBackendGateway }
 // lists its host. Each pass first undoes the experiment's earlier change and
 // then applies the current spec, so a trafficPercent or match change re-weights
 // the route, and an unchanged spec writes nothing. The weights are written only
-// once a parent accepts the route and is Programmed for it. Until then the route
-// keeps its platform rules, and the error carries reasonParentNotAccepted or
-// reasonParentNotProgrammed. The HTTPRoute and Gateway watches reconcile the
-// experiment again when either changes.
+// once a parent accepts the route and is Programmed for it, and a pod of the
+// experiment is ready. Until then the route keeps its platform rules, and the
+// error carries reasonParentNotAccepted, reasonParentNotProgrammed or
+// reasonWorkloadNotReady, in that order. The HTTPRoute, Gateway and workload
+// watches reconcile the experiment again when any of them changes.
 func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.Experiment) error {
 	if exp.Spec.Host == nil || *exp.Spec.Host == "" {
 		return configErrorf("split mode needs spec.host under the %s backend", TrafficBackendGateway)
@@ -118,15 +119,16 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 		return err
 	}
 	parent, accepted := examinedParent(target)
-	// The weights are written only when a parent accepts the route and that
-	// parent is Programmed for it, so ready is true when both hold.
+	// The weights are written only when a parent accepts the route, that
+	// parent is Programmed for it, and the experiment has a ready pod.
 	programmed := false
 	if accepted {
 		if programmed, err = g.parentProgrammed(ctx, target); err != nil {
 			return err
 		}
 	}
-	ready := accepted && programmed
+	serving := g.r.podsServe(ctx, exp)
+	ready := accepted && programmed && serving
 	if exp.Status.Traffic == nil {
 		exp.Status.Traffic = &experimentalv1.TrafficStatus{Backend: g.Name()}
 	}
@@ -166,8 +168,8 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 			}
 		}
 		if !ready {
-			// No split is applied until a parent accepts the route and is
-			// Programmed for it. The route and Gateway watches reconcile then.
+			// No split is applied until it can carry traffic. A
+			// watch reconciles the experiment when that changes.
 			return nil
 		}
 		return applySplit(rt, exp)
@@ -186,11 +188,20 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 		}
 	}
 
-	if !accepted {
-		return parentNotAccepted(target.Name, parent)
-	}
-	if !programmed {
-		return parentNotProgrammed(target.Name, parent)
+	return splitWaitError(exp, target.Name, parent, accepted, programmed, serving)
+}
+
+// splitWaitError returns the error of a split that is not written yet, or nil
+// when it is: the route's parent is checked first, then the experiment's pods.
+func splitWaitError(exp *experimentalv1.Experiment, route, parent string,
+	accepted, programmed, serving bool) error {
+	switch {
+	case !accepted:
+		return parentNotAccepted(route, parent)
+	case !programmed:
+		return parentNotProgrammed(route, parent)
+	case !serving:
+		return workloadNotReady(exp)
 	}
 	return nil
 }
@@ -381,8 +392,15 @@ func (g *gatewayRouter) CleanupSplit(ctx context.Context, exp *experimentalv1.Ex
 		}
 		return fmt.Errorf("failed to list HTTPRoutes: %w", err)
 	}
-	for i := range routes.Items {
-		route := &routes.Items[i]
+	return g.cleanupRoutes(ctx, routes.Items, exp)
+}
+
+// cleanupRoutes restores each of routes that exp weighted and removes the tag
+// rules exp added to internal routes. Other routes are left alone.
+func (g *gatewayRouter) cleanupRoutes(ctx context.Context, routes []gatewayv1.HTTPRoute,
+	exp *experimentalv1.Experiment) error {
+	for i := range routes {
+		route := &routes[i]
 		switch {
 		case weightedBy(route, exp):
 			if err := g.update(ctx, route, func(rt *gatewayv1.HTTPRoute) error {
@@ -790,15 +808,7 @@ func ownsRule(rule gatewayv1.HTTPRouteRule, exp *experimentalv1.Experiment) bool
 		return false
 	}
 	rest, ok := strings.CutPrefix(string(*rule.Name), matchRuleNamePrefix(exp))
-	if !ok || rest == "" {
-		return false
-	}
-	for _, c := range rest {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return true
+	return ok && isDigits(rest)
 }
 
 // hasTagRules reports whether route holds tag rules of exp.

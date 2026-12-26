@@ -210,8 +210,8 @@ func TestTrafficStatusAndEvents(t *testing.T) {
 			Rules:     []gatewayv1.HTTPRouteRule{pathRule("/", prodRef("prod", nil))},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(exp, route, programmedGatewayIn("prod-ns")).
-		WithStatusSubresource(exp, route).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(exp, route, programmedGatewayIn("prod-ns"), readyWorkload(exp)).
+		WithStatusSubresource(append(workloadStatusKinds(), exp, route)...).Build()
 	recorder := events.NewFakeRecorder(10)
 	r := &ExperimentReconciler{Client: c, Scheme: s, TrafficBackend: TrafficBackendGateway, Recorder: recorder}
 	key := client.ObjectKeyFromObject(exp)
@@ -305,7 +305,8 @@ func TestTrafficStatusUnderNginx(t *testing.T) {
 	s := statusScheme(t)
 	exp := splitExperiment("experiment-dyn-nginx", statusHost, 10)
 	exp.UID = "nginx"
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(exp).WithStatusSubresource(exp).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(exp, readyWorkload(exp)).
+		WithStatusSubresource(append(workloadStatusKinds(), exp)...).Build()
 	r := &ExperimentReconciler{Client: c, Scheme: s}
 	key := client.ObjectKeyFromObject(exp)
 	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
@@ -338,7 +339,8 @@ var _ = Describe("Gateway route acceptance", func() {
 	})
 
 	It("should tell a missing route from several routes", func(ctx context.Context) {
-		r := &ExperimentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), TrafficBackend: TrafficBackendGateway}
+		r := &ExperimentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), TrafficBackend: TrafficBackendGateway,
+			podsReady: podsAlwaysReady}
 		exp := splitExperiment("experiment-dyn-gw-reason", "gw-reason.example.com", 10)
 		Expect(errorReason(r.trafficRouter().ReconcileSplit(ctx, exp))).To(Equal(reasonNoMatchingRoute))
 		Expect(exp.Status.Traffic).To(BeNil(), "no route was examined")
@@ -366,7 +368,8 @@ var _ = Describe("Gateway route acceptance", func() {
 		exp.Spec.Traffic = experimentalv1.TrafficModeSplit
 		exp.Spec.Host = new("gw-accept.example.com")
 		exp.Spec.TrafficPercent = new(int32(10))
-		r := &ExperimentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), TrafficBackend: TrafficBackendGateway}
+		r := &ExperimentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), TrafficBackend: TrafficBackendGateway,
+			podsReady: podsAlwaysReady}
 
 		err := r.reconcileResources(ctx, exp, nil)
 		Expect(errorReason(err)).To(Equal(reasonParentNotAccepted), "got %v", err)

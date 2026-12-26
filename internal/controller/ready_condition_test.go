@@ -209,20 +209,31 @@ func TestPodHealth(t *testing.T) {
 	}
 }
 
-// TestReadyWaitsForPods checks that missing pods change only Ready: the phase
-// and TrafficRouted keep their values.
+// TestReadyWaitsForPods checks that a split experiment with no ready pod
+// waits: the phase is Pending, TrafficRouted is False with WorkloadNotReady,
+// and Ready reads PodsNotReady with the counts. A ready pod routes it.
 func TestReadyWaitsForPods(t *testing.T) {
 	f := newTransitionFixture(t, interceptor.Funcs{})
 	f.accept(metav1.ConditionTrue)
-	_, exp := f.reconcile("")
+	ctx := context.Background()
+	dep := &appsv1.Deployment{}
+	if err := f.c.Get(ctx, f.key, dep); err != nil {
+		t.Fatal(err)
+	}
+	dep.Status.ReadyReplicas = 0
+	if err := f.c.Status().Update(ctx, dep); err != nil {
+		t.Fatal(err)
+	}
+	_, exp := f.reconcile(reasonWorkloadNotReady)
 	wantReady(t, exp, metav1.ConditionFalse)
 	cond := meta.FindStatusCondition(exp.Status.Conditions, experimentalv1.ConditionReady)
 	if cond.Reason != "PodsNotReady" || cond.Message != "0 of 1 pods are ready" {
 		t.Fatalf("Ready = %s %q, want PodsNotReady with the counts", cond.Reason, cond.Message)
 	}
-	if exp.Status.Phase != experimentalv1.PhaseRunning ||
-		!meta.IsStatusConditionTrue(exp.Status.Conditions, experimentalv1.ConditionTrafficRouted) {
-		t.Fatalf("status = %+v, want Running and TrafficRouted", exp.Status)
+	traffic := meta.FindStatusCondition(exp.Status.Conditions, experimentalv1.ConditionTrafficRouted)
+	if exp.Status.Phase != experimentalv1.PhasePending ||
+		traffic == nil || traffic.Status != metav1.ConditionFalse || traffic.Reason != reasonWorkloadNotReady {
+		t.Fatalf("status = %+v, want Pending and TrafficRouted False with %s", exp.Status, reasonWorkloadNotReady)
 	}
 
 	f.runPods()

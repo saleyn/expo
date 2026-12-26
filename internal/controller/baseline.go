@@ -99,6 +99,15 @@ func sanitizeBaselinePodSpec(spec *corev1.PodSpec) {
 	strip(spec.Containers)
 }
 
+// dropServiceAccount makes a copied baseline pod spec run under the
+// namespace's default service account with no token mounted, so experiment
+// pods do not carry the production workload's API credentials.
+func dropServiceAccount(spec *corev1.PodSpec) {
+	spec.ServiceAccountName = ""
+	spec.DeprecatedServiceAccount = ""
+	spec.AutomountServiceAccountToken = new(false)
+}
+
 // podTemplateLabels returns the labels for experiment pods. In all mode they
 // also carry the baseline labels, so Services that select production pods by
 // those labels route to the experiment pods too. A baseline label overrides one

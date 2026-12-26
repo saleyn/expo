@@ -178,3 +178,73 @@ func UnsupportedSplitFields(spec *ExperimentSpec, backend string) []string {
 	}
 	return messages
 }
+
+// allowedImageRegistries is the manager's --allowed-image-registries setting.
+// Empty allows every image.
+var allowedImageRegistries []string
+
+// SetAllowedImageRegistries records the registries or repository prefixes
+// that spec.image may name, for the reconciler and admission checks. Empty
+// entries are dropped, and a trailing "/" is removed.
+func SetAllowedImageRegistries(prefixes []string) {
+	allowedImageRegistries = nil
+	for _, p := range prefixes {
+		if p = strings.TrimSuffix(strings.TrimSpace(p), "/"); p != "" {
+			allowedImageRegistries = append(allowedImageRegistries, p)
+		}
+	}
+}
+
+// GetAllowedImageRegistries returns the prefixes set by
+// SetAllowedImageRegistries.
+func GetAllowedImageRegistries() []string { return allowedImageRegistries }
+
+// ImageNotAllowed returns a message when spec.image is set and is under none
+// of the allowed prefixes, and "" otherwise. An image is under a prefix when
+// it starts with the prefix and a "/", so ghcr.io/team does not allow
+// ghcr.io/teamx/app. Without prefixes every image is allowed. An experiment
+// without spec.image runs the operator's repository or the baseline's own
+// image, so it is not checked.
+func ImageNotAllowed(spec *ExperimentSpec, prefixes []string) string {
+	if len(prefixes) == 0 || spec.Image == nil {
+		return ""
+	}
+	image := *spec.Image
+	for _, p := range prefixes {
+		if strings.HasPrefix(image, p+"/") {
+			return ""
+		}
+	}
+	return fmt.Sprintf("spec.image %q is not under an allowed registry (%s)",
+		image, strings.Join(prefixes, ", "))
+}
+
+// maxTrafficPercent is the manager's --max-traffic-percent setting. Zero
+// means no cap below 100.
+var maxTrafficPercent int32
+
+// SetMaxTrafficPercent records the largest trafficPercent a split experiment
+// may request, for the reconciler and admission checks.
+func SetMaxTrafficPercent(limit int32) { maxTrafficPercent = limit }
+
+// GetMaxTrafficPercent returns the cap set by SetMaxTrafficPercent.
+func GetMaxTrafficPercent() int32 { return maxTrafficPercent }
+
+// TrafficPercentOverLimit returns a message when a split spec asks for more
+// than limit percent of the host's traffic, counting the default when
+// trafficPercent is unset, and "" otherwise. A limit of 0 or 100 or more is
+// no cap. Requests that match spec.match are not counted, since they reach the
+// experiment whatever the percentage.
+func TrafficPercentOverLimit(spec *ExperimentSpec, limit int32) string {
+	if spec.Traffic != TrafficModeSplit || limit <= 0 || limit >= 100 {
+		return ""
+	}
+	percent := DefaultTrafficPercent
+	if spec.TrafficPercent != nil {
+		percent = *spec.TrafficPercent
+	}
+	if percent <= limit {
+		return ""
+	}
+	return fmt.Sprintf("spec.trafficPercent %d is above the cluster limit of %d", percent, limit)
+}

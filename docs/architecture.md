@@ -241,6 +241,15 @@ about the cluster, not about the experiment, so it is not an Experiment field:
 the same file runs on any cluster. The resolved backend is logged and named in
 each split experiment's `TrafficRouted` message, and `status.traffic` records it.
 
+**Parent Gateway acceptance.** An HTTPRoute lists one or more Gateways in
+`parentRefs`. The Gateway controller (e.g., Envoy Gateway) becomes a "parent" by
+processing the route and writing its decision to `status.parents[*].conditions`,
+marking it `Accepted: True` or `Accepted: False`. Expo applies weights only
+after a parent accepts. While no parent accepts, the experiment stays `Pending`
+with reason `ParentNotAccepted` and the route is unmodified. When acceptance
+changes (parent accepts, or withdraws acceptance), the HTTPRoute watch triggers a
+reconciliation.
+
 The gateway router checks that a parent Gateway accepted the route and is
 `Programmed` for it. It reads the `Accepted` condition from the route's own
 `status.parents`, which the Gateway controller sets, then the parent Gateway's

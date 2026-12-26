@@ -147,13 +147,26 @@ that accepts it.
 
 Under the `gateway` backend, the controller SHALL write the experiment's weights
 to the matched `HTTPRoute` only when at least one of its `status.parents[]`
-entries has an `Accepted` condition of `True`. Until then the controller SHALL
-write no weights, and SHALL remove any weights it previously wrote for the
-experiment. For a grouped experiment, the same holds for the internal route's
-tag rules. Without an accepting parent, the controller SHALL report
-`TrafficRouted=False` with reason `ParentNotAccepted`, naming the examined
-parent, rather than `TrafficRouted=True`, and SHALL set the Experiment phase to
-`Pending` rather than `Failed`.
+entries has an `Accepted` condition of `True` and the parent Gateway is
+`Programmed`: its `Programmed` condition is `True`, and, when the parentRef
+names a listener with `sectionName`, that listener's `Programmed` condition is
+`True` too. Until then the controller SHALL write no weights, and SHALL remove
+any weights it previously wrote for the experiment. For a grouped experiment,
+the same holds for the internal route's tag rules. Without an accepting parent,
+the controller SHALL report `TrafficRouted=False` with reason
+`ParentNotAccepted`, naming the examined parent. When the parent accepts the
+route but is not Programmed, it SHALL report `ParentNotProgrammed`. Either way
+the controller SHALL set the Experiment phase to `Pending` rather than `Failed`.
+A parent Gateway object that cannot be found is not checked.
+
+#### Scenario: Parent accepts the route but is not Programmed
+- **WHEN** a `split` Experiment's host matches one `HTTPRoute` whose accepting
+  parent Gateway has a `Programmed` condition that is not `True`, or whose
+  parentRef names a listener that is not `Programmed`
+- **THEN** the Experiment reports `TrafficRouted=False` with reason
+  `ParentNotProgrammed` and a message naming the parent
+- **AND** the controller writes no weights for the experiment
+- **AND** the Experiment phase is `Pending`
 
 #### Scenario: Parent has not accepted the route
 - **WHEN** a `split` Experiment's host matches one `HTTPRoute`, and no entry in

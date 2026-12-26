@@ -159,9 +159,10 @@ Design choices in the loop:
   applying objects or routing, including a configuration error such as
   `NoMatchingRoute`, is returned and retried with backoff; on the gateway
   backend, a change to a route for the host also triggers a pass. A route that
-  no parent accepts is not a failure of the experiment: it is `Pending` with
-  reason `ParentNotAccepted`, and the route watch reconciles it once a parent
-  accepts the route.
+  no parent accepts, or whose parent is not `Programmed`, is not a failure of
+  the experiment: it is `Pending` with reason `ParentNotAccepted` or
+  `ParentNotProgrammed`, and the route and Gateway watches reconcile it once the
+  parent catches up.
 
 ### Conditions and phases
 
@@ -240,12 +241,14 @@ about the cluster, not about the experiment, so it is not an Experiment field:
 the same file runs on any cluster. The resolved backend is logged and named in
 each split experiment's `TrafficRouted` message, and `status.traffic` records it.
 
-The gateway router reports whether a parent Gateway accepted the route, not
-whether traffic can flow. It reads the `Accepted` condition from the route's own
-`status.parents`, which the Gateway controller sets, and writes the weights only
-once a parent has accepted the route. The route watch triggers a new pass when
-that changes, so no access to Gateway objects is needed. The `Programmed` status
-of the Gateway and its listeners is not read.
+The gateway router checks that a parent Gateway accepted the route and is
+`Programmed` for it. It reads the `Accepted` condition from the route's own
+`status.parents`, which the Gateway controller sets, then the parent Gateway's
+`Programmed` condition, and the `Programmed` condition of the listener the route
+names when it names one. It writes the weights only once all of these hold. The
+route watch and a Gateway watch trigger a new pass when they change. A Gateway
+object that cannot be found is not checked, so only the route's `Accepted`
+condition counts for it.
 
 ```mermaid
 flowchart LR

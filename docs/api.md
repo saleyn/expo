@@ -97,7 +97,8 @@ routing and automatic cleanup.
 - **phase** (string): Current lifecycle phase
   - `Pending`: Initial state, reconciliation in progress. Also a split
     experiment on the gateway backend whose route no parent Gateway accepts
-    yet; no weights reach the route until one does (see `TrafficRouted`)
+    yet, or whose parent is not `Programmed`; no weights reach the route until
+    both hold (see `TrafficRouted`)
   - `Running`: Pods are running and healthy
   - `Disabled`: Experiment disabled, resources being cleaned up
   - `Failed`: Reconciliation failed
@@ -172,10 +173,10 @@ experiment's traffic mode.
 | Field | Value |
 |-------|-------|
 | **True (none mode)** | No routing needed; condition satisfied immediately |
-| **True (split/all)** | Service and routing in place. In split mode the message names the backend, for example `(backend: gateway)`. Under the gateway backend, True means only that a parent Gateway accepted the `HTTPRoute`. It does not report whether that Gateway or its listener is `Programmed`, so check those separately if traffic does not arrive |
+| **True (split/all)** | Service and routing in place. In split mode the message names the backend, for example `(backend: gateway)`. Under the gateway backend, True means that a parent Gateway accepted the `HTTPRoute` and is `Programmed` for it, and that the listener the route names is `Programmed` too. A parent Gateway object that cannot be found is not checked, so only the route's `Accepted` condition counts for it |
 | **False (pending)** | Waiting for routing configuration to complete |
 | **False (error)** | Traffic routing failed or conflicts detected |
-| **Reason** | One of: `NoTrafficMode`, `CanaryConflict`, `NoMatchingRoute`, `ParentNotAccepted`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
+| **Reason** | One of: `NoTrafficMode`, `CanaryConflict`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
 | **Watch For** | TrafficRouted=false with reason `CanaryConflict` → another experiment is using the same host. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example several `HTTPRoute`s list its host under the gateway backend |
 
 Under the gateway backend, three more reasons explain `TrafficRouted=False`:
@@ -184,6 +185,7 @@ Under the gateway backend, three more reasons explain `TrafficRouted=False`:
 |--------|---------|
 | `NoMatchingRoute` | No `HTTPRoute` in the namespace lists the host |
 | `ParentNotAccepted` | The route is not weighted yet, because no parent Gateway reports `Accepted=True` for it, so no traffic flows yet. The message names the parent. The experiment is `Pending`, not `Failed`. The route keeps its platform rules, with no split weights, until a parent accepts it. The controller applies the weights then, and the condition recovers on its own |
+| `ParentNotProgrammed` | A parent accepts the route, but the parent Gateway, or the listener the route names, is not `Programmed`. The experiment is `Pending`, and the route keeps its platform rules until the Gateway is `Programmed`. Changes to the Gateway's status reconcile the experiment |
 | `CRDsMissing` | The cluster stopped serving the `HTTPRoute` kind while the controller was running |
 
 The controller emits a Kubernetes Event when the status or reason of
@@ -670,6 +672,8 @@ Common causes:
 - Under the gateway backend, the `TrafficRouted` reason names the problem.
   `NoMatchingRoute`: no `HTTPRoute` lists the host. `ParentNotAccepted`: the
   route's Gateway has not accepted it, and the experiment stays `Pending`.
+  `ParentNotProgrammed`: the Gateway, or the listener the route names, is not
+  `Programmed` yet.
   `TrafficConfigError`: several routes list the host, or the route's weights or
   rule count are past Gateway API limits.
   List the candidates with

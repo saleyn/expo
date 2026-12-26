@@ -137,7 +137,7 @@ kubectl logs -n ingress-nginx -l app.kubernetes.io/name=nginx-ingress
 ### Split not applied on the gateway backend
 
 **Symptom:** `TrafficRouted` is `False` with reason `NoMatchingRoute`,
-`ParentNotAccepted`, `CRDsMissing` or `TrafficConfigError`.
+`ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing` or `TrafficConfigError`.
 
 ```bash
 # The message names the problem
@@ -154,9 +154,12 @@ kubectl get experiment <name> -o jsonpath='{.status.traffic}'
 - `NoMatchingRoute`: add the experiment's host to the production `HTTPRoute` in
   the same namespace.
 - `ParentNotAccepted`: the experiment is `Pending`, and the route keeps its
-  platform rules until its Gateway accepts it. Check that the Gateway in
-  `parentRefs` exists and allows the route, and read the reason with `kubectl
-  describe httproute <route>`.
+  platform rules until its Gateway accepts it.
+- `ParentNotProgrammed`: the Gateway accepts the route but is not `Programmed`,
+  or the listener named by `sectionName` is not. Check the Gateway's status
+  conditions and its listeners' conditions with `kubectl describe gateway`.
+  Check that the Gateway in `parentRefs` exists and allows the route, and read
+  the reason with `kubectl describe httproute <route>`.
 - `CRDsMissing`: install the Gateway API CRDs again.
 - Keep exactly one `HTTPRoute` per host, not counting routes marked
   `expo.aleynikov.org/tag-role: internal`.

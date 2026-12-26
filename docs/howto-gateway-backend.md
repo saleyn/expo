@@ -61,10 +61,12 @@ spec:
       port: 80
 ```
 
-The route's Gateway must accept it. An experiment on a route that no parent
-Gateway accepts stays `Pending`, with `TrafficRouted=False` and reason
-`ParentNotAccepted`. The route keeps its platform rules until a parent accepts
-it. Then the controller applies the split weights, and the experiment's phase
+The route's Gateway must accept it, and the Gateway must be `Programmed`. An
+experiment on a route that no parent Gateway accepts stays `Pending`, with
+`TrafficRouted=False` and reason `ParentNotAccepted`. An experiment whose parent
+Gateway, or the listener the route names, is not `Programmed` stays `Pending`
+with reason `ParentNotProgrammed`. The route keeps its platform rules until both
+hold. Then the controller applies the split weights, and the experiment's phase
 becomes `Running`. Check every production route before you switch:
 
 ```bash
@@ -150,10 +152,9 @@ kubectl get httproute api -n production -o yaml
 ```
 
 `status.traffic` shows the backend, the route and the parent Gateway that the
-controller examined. `TrafficRouted` reflects only the route's `Accepted`
-condition on that parent. It does not check the Gateway's or the listener's
-`Programmed` status, so inspect the Gateway itself when traffic does not arrive
-on an accepted route:
+controller examined. `TrafficRouted=True` means that parent accepted the route
+and is `Programmed` for it. If traffic still does not arrive, inspect the
+Gateway's data plane, which the controller does not read:
 
 ```json
 {"backend":"gateway","route":{"name":"api","parentRef":"production/public"}}
@@ -174,7 +175,8 @@ kubectl get httproute api -n production -o jsonpath='{.spec.rules}{"\n"}'
 
 `TrafficRouted` turns `False`, and its reason and message name the problem:
 `NoMatchingRoute` for no route with the host, `ParentNotAccepted` for a route its
-Gateway has not accepted, or `TrafficConfigError` for more than one route or a
+Gateway has not accepted, `ParentNotProgrammed` for a route whose Gateway or
+listener is not `Programmed`, or `TrafficConfigError` for more than one route or a
 Gateway API limit on weights or rules. `CRDsMissing` means the cluster no longer
 serves `HTTPRoute`. `kubectl describe experiment` also lists an Event for each
 change. [Split not applied on the gateway

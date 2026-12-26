@@ -16,7 +16,10 @@ specific language governing permissions and limitations under the License.
 package main
 
 import (
+	"errors"
 	"flag"
+	"os"
+	"os/exec"
 	"testing"
 )
 
@@ -51,5 +54,22 @@ func TestPolicyFlagsAreParsed(t *testing.T) {
 	}
 	if f.allowedImageRegistries != "ghcr.io/team,registry.example.com" || f.maxTrafficPercent != 25 || !f.dropBaselineSA {
 		t.Errorf("flags = %q, %d, %v", f.allowedImageRegistries, f.maxTrafficPercent, f.dropBaselineSA)
+	}
+}
+
+// TestMainExitsOnInvalidFlags runs main in a child process, since main exits
+// the process when a flag is out of range.
+func TestMainExitsOnInvalidFlags(t *testing.T) {
+	if os.Getenv(childEnv) == "1" {
+		os.Args = []string{"manager", "--max-traffic-percent=0"}
+		main()
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestMainExitsOnInvalidFlags$")
+	cmd.Env = append(os.Environ(), childEnv+"=1")
+	err := cmd.Run()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+		t.Fatalf("child exit = %v, want exit status 2", err)
 	}
 }

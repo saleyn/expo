@@ -61,9 +61,14 @@ spec:
       port: 80
 ```
 
-The route's Gateway must accept it. An experiment on a route that no parent
-Gateway accepts is reported as failed, because no traffic can flow. Check every
-production route before you switch:
+The route's Gateway must accept it, and the Gateway must be `Programmed`. An
+experiment on a route that no parent Gateway accepts stays `Pending`, with
+`TrafficRouted=False` and reason `ParentNotAccepted`. An experiment whose parent
+Gateway, or the listener the route names, is not `Programmed` stays `Pending`
+with reason `ParentNotProgrammed`. The route keeps its platform rules until both
+hold and a pod of the experiment is ready (reason `WorkloadNotReady` until
+then). Then the controller applies the split weights, and the experiment's phase
+becomes `Running`. Check every production route before you switch:
 
 ```bash
 kubectl get httproute api -n production \
@@ -80,11 +85,18 @@ self-heal, tell it to ignore the route's rules, as
 [GitOps](api.md#traffic-backends) shows, or the tool and the controller keep
 undoing each other.
 
-## 3. Stop running split experiments
+## 3. Decide what happens to running split experiments
 
-Each backend undoes only its own routing, so a split experiment started on
-ingress-nginx would keep its canary Ingress after the switch. List them, then
-disable them or let them expire:
+When the manager starts on the new backend, it removes the routing that the old
+one left: under `gateway`, the canary Ingresses of experiments; under `nginx`,
+the experiment weights and rules on HTTPRoutes. Each running split experiment
+then gets its split from the new backend on its next pass, if its host has an
+accepted, `Programmed` route. Between the two, the experiment briefly gets no
+traffic. One whose host has no such route waits, with the reason in
+`TrafficRouted`.
+
+To move experiments over one at a time instead, disable the running split
+experiments first and enable each one again after the switch:
 
 ```bash
 kubectl get experiments -A \
@@ -112,6 +124,10 @@ With kustomize, set `--traffic-backend=gateway` in the manager's `args` in
 otherwise, once at startup. An explicit `gateway` on a cluster without the
 `HTTPRoute` kind stops the manager at startup, which makes a missing
 prerequisite obvious.
+
+The manager logs `Resolved traffic backend` once at startup with the requested
+and the resolved value. Installing the Gateway API CRDs later does not change
+the backend of a running `auto` manager: restart the manager to pick them up.
 
 Confirm the backend the manager resolved:
 
@@ -144,7 +160,9 @@ kubectl get httproute api -n production -o yaml
 ```
 
 `status.traffic` shows the backend, the route and the parent Gateway that the
-controller examined:
+controller examined. `TrafficRouted=True` means that parent accepted the route
+and is `Programmed` for it. If traffic still does not arrive, inspect the
+Gateway's data plane, which the controller does not read:
 
 ```json
 {"backend":"gateway","route":{"name":"api","parentRef":"production/public"}}
@@ -165,7 +183,8 @@ kubectl get httproute api -n production -o jsonpath='{.spec.rules}{"\n"}'
 
 `TrafficRouted` turns `False`, and its reason and message name the problem:
 `NoMatchingRoute` for no route with the host, `ParentNotAccepted` for a route its
-Gateway has not accepted, or `TrafficConfigError` for more than one route or a
+Gateway has not accepted, `ParentNotProgrammed` for a route whose Gateway or
+listener is not `Programmed`, or `TrafficConfigError` for more than one route or a
 Gateway API limit on weights or rules. `CRDsMissing` means the cluster no longer
 serves `HTTPRoute`. `kubectl describe experiment` also lists an Event for each
 change. [Split not applied on the gateway

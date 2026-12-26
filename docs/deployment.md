@@ -64,7 +64,9 @@ pod starts, so after changing the name restart the manager:
 `kubectl rollout restart deployment/expo-controller-manager -n expo-system`.
 
 An experiment with `targetClusters` runs only on a controller whose name is in
-that list; the others skip it. See
+that list; the others skip it, and remove what it ran there when a change to the
+list drops their cluster. A failure to read the cluster name is retried, never
+taken as another cluster's name. See
 [Run experiments across several clusters](howto-multi-cluster.md).
 
 ### 3. Choose the Traffic Backend (Optional)
@@ -103,8 +105,11 @@ kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager | 
 Experiment files do not change between backends. The gateway backend's
 prerequisites, and how it edits the production route, are in
 [Traffic backends](api.md#traffic-backends); the steps are in
-[Switch to the Gateway API backend](howto-gateway-backend.md). Disable running
-split experiments before switching backends.
+[Switch to the Gateway API backend](howto-gateway-backend.md). When the
+manager starts, it removes the split routing the other backend left: canary
+Ingresses under `gateway`, and experiment weights and rules on HTTPRoutes under
+`nginx`. Running split experiments then move to the new backend on their next
+pass.
 
 ## Manager Flags
 
@@ -128,6 +133,9 @@ helm upgrade --install expo dist/chart --namespace expo-system \
 | `--git-webhook-addr` | empty (off) | `manager.args` (default `:8444`) | Address of the git webhook server. Empty turns it off. |
 | `--valid-cluster-names` | empty (any) | `manager.args` | Comma-separated cluster names that `targetClusters` may use. The admission webhook enforces it. |
 | `--experiment-image-repository` | `ghcr.io/saleyn/expo` | `manager.args` | Repository of experiments that set no `image`. The branch is the tag, with each `/` as `-`. |
+| `--allowed-image-registries` | empty (any) | `manager.args` | Comma-separated registries or repository prefixes that `image` may name, such as `ghcr.io/my-org`. Other images are a spec error, and admission refuses them. |
+| `--max-traffic-percent` | `100` (no cap) | `manager.args` | Largest `trafficPercent` a split experiment may request, from 1 to 100. Requests that match `match` are not counted. |
+| `--drop-baseline-service-account` | `false` | `manager.args` | Run pods copied from a baseline under the namespace's default service account, with no token mounted. |
 
 **Controller-runtime flags**
 
@@ -461,7 +469,29 @@ kubectl auth can-i create events.events.k8s.io \
   --as=system:serviceaccount:expo-system:expo-controller-manager
 ```
 
-### 4. Secret Management
+### 4. Who May Create Experiments
+
+Creating an Experiment amounts to deploying to production in its namespace:
+
+- `image` can name any image, unless `--allowed-image-registries` limits it.
+- With `baselineSelector`, the experiment copies a production pod, including
+  its service account, environment and mounted Secrets, and Kubernetes gives
+  each new pod a token for that service account. `--drop-baseline-service-account`
+  runs the copy under the default service account instead; the environment and
+  Secret volumes stay, because the application usually needs them to start.
+- A split experiment can take up to `trafficPercent` of a host's requests,
+  plus every request that matches `match`. `--max-traffic-percent` caps the
+  percentage.
+- In `all` mode the experiment's pods join the production pool, with a share
+  set by their replica count.
+
+Grant `create` and `update` on `experiments` only to people and CI identities
+that may deploy to those namespaces, and set the flags above to the cluster's
+policy. Admission (see [Admission Validation](#admission-validation)) refuses
+violations before they are stored; without it, the reconciler marks them
+`Failed` and runs nothing.
+
+### 5. Secret Management
 
 Use sealed secrets or external secret management for git webhook secrets:
 
@@ -532,8 +562,11 @@ kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager
 
 ## Uninstall
 
-Disable running experiments first, so that each one restores the production
-routing it changed. Then remove the controller:
+Delete or disable running experiments first, while the controller still runs,
+so that each one restores the production routing it changed. A split
+experiment carries the finalizer `expo.aleynikov.org/routing`, which the
+controller removes once the routing is undone; without a controller, its
+deletion waits. Then remove the controller:
 
 ```bash
 helm uninstall expo -n expo-system   # Helm; the chart keeps the CRD
@@ -547,6 +580,14 @@ Deleting the CRD deletes every Experiment:
 
 ```bash
 kubectl delete crd experiments.expo.aleynikov.org
+```
+
+If an Experiment is stuck deleting because the controller is already gone,
+restore the production route by hand (see the `expo.aleynikov.org/split`
+annotation on it) and remove the finalizer:
+
+```bash
+kubectl patch experiment <name> -n <namespace> --type=merge -p '{"metadata":{"finalizers":null}}'
 ```
 
 ## See Also

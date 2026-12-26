@@ -119,6 +119,19 @@ resource exists in etcd.
 - **THEN** the experiment is reconciled on staging-eu and staging-us only, and
   not on production
 
+#### Scenario: A cluster is dropped from targetClusters
+- **WHEN** an Experiment running on staging-us changes `targetClusters` to
+  `[staging-eu]`
+- **THEN** the controller on staging-us removes the experiment's workload,
+  split routing, Service and ConfigMap there, as for a disabled experiment
+- **AND** the Experiment resource stays
+
+#### Scenario: The cluster name cannot be read
+- **WHEN** `CLUSTER_NAME` is unset and reading the `expo-system/cluster-info`
+  ConfigMap fails with an error other than NotFound
+- **THEN** the controller returns the error and retries the pass
+- **AND** it removes nothing, since the failure says nothing about the cluster
+
 ### Requirement: Controller creates necessary supporting resources for traffic modes
 
 The controller creates Service and Ingress resources based on the `traffic` mode
@@ -276,7 +289,7 @@ The controller MUST set a `Ready` status condition as an aggregate signal that t
 
 Pod replicas are healthy when the workload's rollout of the current spec is complete and at least the desired number of pods are ready. Pods of an earlier revision MUST NOT count as healthy replicas of the current spec. A workload that requests zero replicas is healthy.
 
-The controller MUST re-evaluate `Ready` on every pass of an enabled experiment, including a pass that stops at a failed prerequisite. When only pod health is missing, the reason MUST be `PodsNotReady`; when another prerequisite fails, the reason MUST be `PrerequisitesPending`. Pod health MUST NOT change `phase` or `TrafficRouted`.
+The controller MUST re-evaluate `Ready` on every pass of an enabled experiment, including a pass that stops at a failed prerequisite. When only pod health is missing, the reason MUST be `PodsNotReady`; when another prerequisite fails, the reason MUST be `PrerequisitesPending`. Pod health MUST NOT change `phase` or `TrafficRouted`, with one exception: a `split` experiment with no ready pod at all gets no split routing (see the traffic-backend spec), so it reports `TrafficRouted=False` with reason `WorkloadNotReady` and phase `Pending`, and `Ready` keeps the reason `PodsNotReady`, since only the pods are missing.
 
 #### Scenario: Experiment is fully ready
 - **WHEN** all previous conditions are satisfied and pod replicas are running
@@ -294,6 +307,14 @@ The controller MUST re-evaluate `Ready` on every pass of an enabled experiment, 
 - **WHEN** an Experiment with `Ready: true` reconciles and TrafficRouted becomes `false`
 - **THEN** status shows `Ready: false` with reason `PrerequisitesPending`
 
+#### Scenario: A split experiment has no ready pod
+- **WHEN** a `split` Experiment is otherwise valid and created, and none of its
+  pods is ready
+- **THEN** status shows `TrafficRouted: false` with reason `WorkloadNotReady`,
+  phase `Pending`, and `Ready: false` with reason `PodsNotReady` and the counts
+- **AND** once a pod is ready, the split is written, `TrafficRouted` becomes
+  `true` and the phase `Running`, without a spec change
+
 #### Scenario: Pods are not ready
 - **WHEN** the other prerequisites are satisfied and 1 of 2 desired pods is ready
 - **THEN** status shows `Ready: false` with reason `PodsNotReady` and a message with the ready and desired counts
@@ -302,6 +323,72 @@ The controller MUST re-evaluate `Ready` on every pass of an enabled experiment, 
 #### Scenario: New revision crashes while old pods still run
 - **WHEN** a ready Experiment changes its image and the new pods never become ready, while pods of the earlier revision keep running
 - **THEN** status shows `Ready: false` with reason `PodsNotReady`
+
+### Requirement: Controller withdraws an invalid experiment from traffic
+
+When validation of an enabled experiment fails with a spec error (cluster
+names, traffic mode, image policy, traffic limit, baseline selector), the
+controller MUST set phase `Failed` and `SpecValid=False`, MUST remove the
+experiment's split routing, and MUST delete its workload when the workload's
+pods carry baseline labels and so are in the production pool. Other workloads
+SHALL keep running without traffic. A failure to list baseline pods is not a
+spec error: the controller SHALL return it for a retry and withdraw nothing.
+
+#### Scenario: Baseline pods disappear under a running all-mode experiment
+- **WHEN** an Experiment in `all` mode is running and its `baselineSelector`
+  stops matching any pod
+- **THEN** status shows `Failed` with `SpecValid=False` and reason
+  `BaselineSelectorError`
+- **AND** the experiment's workload is deleted, so production Services do not
+  select only experiment pods
+
+#### Scenario: A split experiment's spec becomes invalid
+- **WHEN** a running `split` Experiment changes to an image outside the
+  allowed registries
+- **THEN** status shows `Failed` with reason `ImagePolicyError`
+- **AND** the split routing is removed, and the workload keeps running
+
+### Requirement: Deleting a split experiment waits for its routing cleanup
+
+The controller MUST add the finalizer `expo.aleynikov.org/routing` to an
+enabled `split` Experiment before it writes split routing for it. When such an
+Experiment is deleted, the controller MUST remove its split routing, including
+changes to a production `HTTPRoute`, and only then remove the finalizer. If the
+cleanup fails, the finalizer MUST stay and the pass MUST be retried.
+
+#### Scenario: A split experiment is deleted
+- **WHEN** a running `split` Experiment on the gateway backend is deleted
+- **THEN** the controller restores the production route
+- **AND** then removes the finalizer, and Kubernetes deletes the Experiment and
+  the objects it owns
+
+#### Scenario: Cleanup fails during deletion
+- **WHEN** the route write fails while a deleted `split` Experiment is
+  finalized
+- **THEN** the Experiment keeps its finalizer and the controller retries
+
+### Requirement: Cluster policy limits what an experiment may run
+
+The manager MAY be started with `--allowed-image-registries`,
+`--max-traffic-percent` and `--drop-baseline-service-account`. A `spec.image`
+that is not under one of the allowed prefixes, or a `split` experiment whose
+`trafficPercent` (or the default) exceeds the cap, MUST be a spec error, with
+reason `ImagePolicyError` or `TrafficLimitError`, and the admission webhook
+MUST refuse it. With `--drop-baseline-service-account`, pods copied from a
+baseline MUST run under the namespace's default service account with no token
+mounted.
+
+#### Scenario: Image outside the allowed registries
+- **WHEN** the manager allows `ghcr.io/team` and an Experiment sets
+  `image: docker.io/evil/app:1`
+- **THEN** admission refuses it, and the reconciler reports `SpecValid=False`
+  with reason `ImagePolicyError` if it was stored
+
+#### Scenario: Percentage above the cap
+- **WHEN** the manager caps split traffic at 20 and an Experiment sets
+  `trafficPercent: 50`
+- **THEN** admission refuses it, and the reconciler reports `SpecValid=False`
+  with reason `TrafficLimitError` if it was stored
 
 ### Requirement: Controller provides early validation in admission webhook
 

@@ -308,8 +308,11 @@ spec:
 
 		By("creating one experiment per traffic mode, and one with a one-minute TTL")
 		apply(experiment("experiment-dyn-m-none", "  traffic: none\n"))
+		// The split is routed, and its share exported, only once a pod is
+		// ready, so the pods run an image that k3s already holds.
 		apply(experiment("experiment-dyn-m-split", fmt.Sprintf(
-			"  traffic: split\n  trafficPercent: %d\n  host: metrics-split.example.test\n", metricsSplitPercent)))
+			"  image: rancher/mirrored-pause:3.6\n  traffic: split\n  trafficPercent: %d\n"+
+				"  host: metrics-split.example.test\n", metricsSplitPercent)))
 		apply(experiment("experiment-dyn-m-all",
 			"  traffic: all\n  baselineSelector:\n    app: "+metricsProdName+"\n"))
 		apply(experiment("experiment-dyn-m-ttl", "  traffic: none\n  ttl: 1m\n"))
@@ -330,6 +333,13 @@ spec:
 				"experiment-dyn-m-ttl":   "none",
 			}))
 		}, 120*time.Second, 3*time.Second).Should(Succeed())
+
+		By("waiting until the split experiment is routed, which needs a ready pod")
+		Eventually(func() string {
+			out, _ := utils.Run(exec.Command("kubectl", "get", "experiment", "experiment-dyn-m-split",
+				"-n", metricsTestNamespace, "-o", "jsonpath={.status.trafficServing}"))
+			return strings.TrimSpace(out)
+		}, 120*time.Second, 2*time.Second).Should(Equal(fmt.Sprintf("%d%%", metricsSplitPercent)))
 
 		By("checking that only the split experiment has a traffic share")
 		percent, _ := exporting(fleetSamples(scrape(), "expo_experiment_traffic_percent", nil))

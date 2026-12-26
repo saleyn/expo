@@ -422,6 +422,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 
 			By("Creating first canary experiment")
 			Expect(k8sClient.Create(ctx, exp1)).Should(Succeed())
+			markWorkloadReady(ctx, k8sClient, types.NamespacedName{Name: exp1.Name, Namespace: namespace})
 
 			By("Waiting for first experiment to reach Running state")
 			Eventually(func() experimentalv1.ExperimentPhase {
@@ -518,6 +519,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 
 			By("Creating Experiment with traffic: split")
 			Expect(k8sClient.Create(ctx, exp)).Should(Succeed())
+			markWorkloadReady(ctx, k8sClient, types.NamespacedName{Name: exp.Name, Namespace: namespace})
 
 			By("Verifying Deployment is created")
 			deployment := &appsv1.Deployment{}

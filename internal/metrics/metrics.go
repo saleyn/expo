@@ -50,6 +50,7 @@ const (
 	AdmissionReasonField  = "unsupported_field"
 	AdmissionReasonWork   = "workload_type"
 	AdmissionReasonClust  = "cluster"
+	AdmissionReasonPolicy = "policy"
 )
 
 var (

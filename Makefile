@@ -294,7 +294,8 @@ $(GOLANGCI_LINT): $(LOCALBIN)
 
 # Usage: make bump-version            (increments the patch number, e.g. 0.1.0 -> 0.1.1)
 #        make bump-version VSN=0.2.0  (sets the version explicitly)
-# Afterwards it asks whether to commit VERSION and README.md; only y or Y commits.
+# It also sets appVersion in dist/chart/Chart.yaml and charts/expo-experiments/Chart.yaml.
+# Afterwards it asks whether to commit those files; only y or Y commits.
 .PHONY: bump-version
 bump-version: ## Set VERSION (patch bump by default, or VSN=<x.y.z>) and update README version references.
 	@OLD=$$(tr -d '[:space:]' < VERSION); \
@@ -307,12 +308,16 @@ bump-version: ## Set VERSION (patch bump by default, or VSN=<x.y.z>) and update 
 	OLD_RE=$$(echo "$$OLD" | sed 's/\./\\./g'); \
 	printf '%s\n' "$$NEW" > VERSION; \
 	sed -i.bak -e "s/\\b$$OLD_RE\\b/$$NEW/g" README.md && rm -f README.md.bak; \
-	echo "Bumped version $$OLD -> $$NEW (VERSION and README.md updated)"; \
-	printf 'Commit VERSION and README.md as "Bump version to %s"? [y/N] ' "$$NEW"; \
+	for c in dist/chart/Chart.yaml charts/expo-experiments/Chart.yaml; do \
+		sed -i.bak -e "s/^appVersion: \"$$OLD_RE\"/appVersion: \"$$NEW\"/" $$c && rm -f $$c.bak; \
+		grep -q "^appVersion: \"$$NEW\"" $$c || { echo "ERROR: $$c appVersion is not $$NEW" >&2; exit 1; }; \
+	done; \
+	echo "Bumped version $$OLD -> $$NEW (VERSION, README.md and chart appVersion updated)"; \
+	printf 'Commit VERSION, README.md and the chart files as "Bump version to %s"? [y/N] ' "$$NEW"; \
 	read -r ANSWER || ANSWER=; \
 	case "$$ANSWER" in \
-		[yY]) git commit -m "Bump version to $$NEW" -- VERSION README.md && echo "Committed version $$NEW" ;; \
-		*) echo "Not committed. To commit later: git commit -m 'Bump version to $$NEW' -- VERSION README.md" ;; \
+		[yY]) git commit -m "Bump version to $$NEW" -- VERSION README.md dist/chart/Chart.yaml charts/expo-experiments/Chart.yaml && echo "Committed version $$NEW" ;; \
+		*) echo "Not committed. To commit later: git commit -m 'Bump version to $$NEW' -- VERSION README.md dist/chart/Chart.yaml charts/expo-experiments/Chart.yaml" ;; \
 	esac
 
 define go-install-tool

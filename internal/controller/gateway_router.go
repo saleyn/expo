@@ -94,9 +94,12 @@ func (g *gatewayRouter) Name() string { return TrafficBackendGateway }
 // ReconcileSplit weights the one HTTPRoute in the experiment's namespace that
 // lists its host. Each pass first undoes the experiment's earlier change and
 // then applies the current spec, so a trafficPercent or match change re-weights
-// the route, and an unchanged spec writes nothing. The weights are written even
-// when no parent accepts the route, so they take effect once one does; until
-// then the error carries reasonParentNotAccepted.
+// the route, and an unchanged spec writes nothing. The weights are written only
+// once a parent accepts the route and is Programmed for it, and a pod of the
+// experiment is ready. Until then the route keeps its platform rules, and the
+// error carries reasonParentNotAccepted, reasonParentNotProgrammed or
+// reasonWorkloadNotReady, in that order. The HTTPRoute, Gateway and workload
+// watches reconcile the experiment again when any of them changes.
 func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.Experiment) error {
 	if exp.Spec.Host == nil || *exp.Spec.Host == "" {
 		return configErrorf("split mode needs spec.host under the %s backend", TrafficBackendGateway)
@@ -116,6 +119,16 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 		return err
 	}
 	parent, accepted := examinedParent(target)
+	// The weights are written only when a parent accepts the route, that
+	// parent is Programmed for it, and the experiment has a ready pod.
+	programmed := false
+	if accepted {
+		if programmed, err = g.parentProgrammed(ctx, target); err != nil {
+			return err
+		}
+	}
+	serving := g.r.podsServe(ctx, exp)
+	ready := accepted && programmed && serving
 	if exp.Status.Traffic == nil {
 		exp.Status.Traffic = &experimentalv1.TrafficStatus{Backend: g.Name()}
 	}
@@ -138,9 +151,70 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 	}
 
 	// Routes that this experiment changed for an earlier host are restored first.
-	for i := range routes.Items {
-		route := &routes.Items[i]
-		if route.Name == target.Name {
+	if err := g.restoreEarlierRoutes(ctx, routes.Items, exp, target.Name, internal); err != nil {
+		return err
+	}
+
+	if err := g.update(ctx, target, func(rt *gatewayv1.HTTPRoute) error {
+		if rec := readSplitRecord(rt); rec != nil && rec.Experiment != exp.Name {
+			return configErrorf("HTTPRoute %s is already weighted for experiment %s", rt.Name, rec.Experiment)
+		}
+		// stripSplit puts back the rule-level strip that an earlier apply moved
+		// onto the backend refs, so the check sees the platform's route.
+		stripSplit(rt, exp)
+		if grouped {
+			if err := checkEdgeRoute(rt); err != nil {
+				return err
+			}
+		}
+		if !ready {
+			// No split is applied until it can carry traffic. A
+			// watch reconciles the experiment when that changes.
+			return nil
+		}
+		return applySplit(rt, exp)
+	}); err != nil {
+		return err
+	}
+	if internal != nil {
+		if err := g.update(ctx, internal, func(rt *gatewayv1.HTTPRoute) error {
+			stripTagRules(rt, exp)
+			if !ready {
+				return nil
+			}
+			return applyTagRules(rt, exp)
+		}); err != nil {
+			return err
+		}
+	}
+
+	return splitWaitError(exp, target.Name, parent, accepted, programmed, serving)
+}
+
+// splitWaitError returns the error of a split that is not written yet, or nil
+// when it is: the route's parent is checked first, then the experiment's pods.
+func splitWaitError(exp *experimentalv1.Experiment, route, parent string,
+	accepted, programmed, serving bool) error {
+	switch {
+	case !accepted:
+		return parentNotAccepted(route, parent)
+	case !programmed:
+		return parentNotProgrammed(route, parent)
+	case !serving:
+		return workloadNotReady(exp)
+	}
+	return nil
+}
+
+// restoreEarlierRoutes undoes the changes that exp made to routes other than
+// target, the route for its current host. The internal route is skipped when
+// it is the one that the current host needs, since the caller writes it.
+func (g *gatewayRouter) restoreEarlierRoutes(ctx context.Context,
+	routes []gatewayv1.HTTPRoute, exp *experimentalv1.Experiment, target string,
+	internal *gatewayv1.HTTPRoute) error {
+	for i := range routes {
+		route := &routes[i]
+		if route.Name == target {
 			continue
 		}
 		if weightedBy(route, exp) {
@@ -160,35 +234,6 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 				return err
 			}
 		}
-	}
-
-	if err := g.update(ctx, target, func(rt *gatewayv1.HTTPRoute) error {
-		if rec := readSplitRecord(rt); rec != nil && rec.Experiment != exp.Name {
-			return configErrorf("HTTPRoute %s is already weighted for experiment %s", rt.Name, rec.Experiment)
-		}
-		// stripSplit puts back the rule-level strip that an earlier apply moved
-		// onto the backend refs, so the check sees the platform's route.
-		stripSplit(rt, exp)
-		if grouped {
-			if err := checkEdgeRoute(rt); err != nil {
-				return err
-			}
-		}
-		return applySplit(rt, exp)
-	}); err != nil {
-		return err
-	}
-	if internal != nil {
-		if err := g.update(ctx, internal, func(rt *gatewayv1.HTTPRoute) error {
-			stripTagRules(rt, exp)
-			return applyTagRules(rt, exp)
-		}); err != nil {
-			return err
-		}
-	}
-
-	if !accepted {
-		return parentNotAccepted(target.Name, parent)
 	}
 	return nil
 }
@@ -235,6 +280,67 @@ func parentNotAccepted(route, parent string) error {
 		"HTTPRoute %s is not accepted by its parent Gateway %s", route, parent)
 }
 
+// parentNotProgrammed returns the error for a route that a parent accepts while
+// that parent, or the listener the route names, is not Programmed.
+func parentNotProgrammed(route, parent string) error {
+	return configErrorWithReason(reasonParentNotProgrammed,
+		"HTTPRoute %s is accepted by its parent Gateway %s, which is not Programmed for it",
+		route, parent)
+}
+
+// acceptedParentRef returns the parentRef of the first parent that accepts
+// route, or nil when none does. It matches examinedParent's choice.
+func acceptedParentRef(route *gatewayv1.HTTPRoute) *gatewayv1.ParentReference {
+	for i := range route.Status.Parents {
+		p := &route.Status.Parents[i]
+		if meta.IsStatusConditionTrue(p.Conditions, string(gatewayv1.RouteConditionAccepted)) {
+			return &p.ParentRef
+		}
+	}
+	return nil
+}
+
+// parentProgrammed reports whether the accepting parent Gateway of route is
+// Programmed, and, when the parentRef names a listener with its sectionName,
+// whether that listener is Programmed too. A Gateway that does not exist is not
+// Programmed, and neither is a listener missing from the Gateway status.
+func (g *gatewayRouter) parentProgrammed(ctx context.Context, route *gatewayv1.HTTPRoute) (bool, error) {
+	ref := acceptedParentRef(route)
+	if ref == nil {
+		return false, nil
+	}
+	namespace := route.Namespace
+	if ref.Namespace != nil {
+		namespace = string(*ref.Namespace)
+	}
+	gw := &gatewayv1.Gateway{}
+	err := g.r.reader().Get(ctx, client.ObjectKey{Namespace: namespace, Name: string(ref.Name)}, gw)
+	// A Gateway that does not exist, or a cluster that does not serve the
+	// kind, cannot program a route, so the route is not Programmed.
+	if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("failed to get parent Gateway %s/%s: %w", namespace, ref.Name, err)
+	}
+	// A Gateway that is not Programmed serves no listener, so its own status
+	// is checked first, whether or not the parentRef names a listener.
+	if !meta.IsStatusConditionTrue(gw.Status.Conditions,
+		string(gatewayv1.GatewayConditionProgrammed)) {
+		return false, nil
+	}
+	if ref.SectionName == nil {
+		return true, nil
+	}
+	for _, l := range gw.Status.Listeners {
+		if l.Name == *ref.SectionName {
+			return meta.IsStatusConditionTrue(l.Conditions,
+				string(gatewayv1.ListenerConditionProgrammed)), nil
+		}
+	}
+	return false, nil
+}
+
 // routeListError wraps a failed List of HTTPRoutes. It is a configuration error
 // with reasonCRDsMissing when the cluster does not serve the kind: the client
 // finds no mapping for it, or the API server answers 404, which a List in a
@@ -242,7 +348,8 @@ func parentNotAccepted(route, parent string) error {
 func routeListError(err error) error {
 	if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
 		return configErrorWithReason(reasonCRDsMissing,
-			"the cluster does not serve the HTTPRoute kind of %s: %v", gatewayv1.GroupVersion, err)
+			"the cluster does not serve the HTTPRoute kind of %s: %v",
+			gatewayv1.GroupVersion, err)
 	}
 	return fmt.Errorf("failed to list HTTPRoutes: %w", err)
 }
@@ -285,8 +392,15 @@ func (g *gatewayRouter) CleanupSplit(ctx context.Context, exp *experimentalv1.Ex
 		}
 		return fmt.Errorf("failed to list HTTPRoutes: %w", err)
 	}
-	for i := range routes.Items {
-		route := &routes.Items[i]
+	return g.cleanupRoutes(ctx, routes.Items, exp)
+}
+
+// cleanupRoutes restores each of routes that exp weighted and removes the tag
+// rules exp added to internal routes. Other routes are left alone.
+func (g *gatewayRouter) cleanupRoutes(ctx context.Context, routes []gatewayv1.HTTPRoute,
+	exp *experimentalv1.Experiment) error {
+	for i := range routes {
+		route := &routes[i]
 		switch {
 		case weightedBy(route, exp):
 			if err := g.update(ctx, route, func(rt *gatewayv1.HTTPRoute) error {
@@ -694,15 +808,7 @@ func ownsRule(rule gatewayv1.HTTPRouteRule, exp *experimentalv1.Experiment) bool
 		return false
 	}
 	rest, ok := strings.CutPrefix(string(*rule.Name), matchRuleNamePrefix(exp))
-	if !ok || rest == "" {
-		return false
-	}
-	for _, c := range rest {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return true
+	return ok && isDigits(rest)
 }
 
 // hasTagRules reports whether route holds tag rules of exp.

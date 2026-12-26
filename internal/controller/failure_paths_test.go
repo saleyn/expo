@@ -44,8 +44,10 @@ var errAPI = errors.New("API server unavailable")
 // returns an error. A nil hook never fails.
 func failureClient(t *testing.T, funcs interceptor.Funcs, objs ...client.Object) client.Client {
 	t.Helper()
+	objs = append(withReadyWorkloads(objs), gatewayFor(metav1.ConditionTrue))
 	return fake.NewClientBuilder().WithScheme(statusScheme(t)).WithObjects(objs...).
-		WithStatusSubresource(&experimentalv1.Experiment{}).WithInterceptorFuncs(funcs).Build()
+		WithStatusSubresource(append(workloadStatusKinds(), &experimentalv1.Experiment{})...).
+		WithInterceptorFuncs(funcs).Build()
 }
 
 // prodRoute returns a route for host that is not stored yet.
@@ -253,6 +255,7 @@ func TestApplySplitRefusesFullRule(t *testing.T) {
 // TestRouteUpdateRetriesOnConflict checks that a conflicting write is applied
 // to the route as the other writer left it.
 func TestRouteUpdateRetriesOnConflict(t *testing.T) {
+	exp := splitExperiment("experiment-dyn-conflict", statusHost, 10)
 	conflicts := 1
 	c := failureClient(t, interceptor.Funcs{
 		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
@@ -269,8 +272,7 @@ func TestRouteUpdateRetriesOnConflict(t *testing.T) {
 			}
 			return c.Update(ctx, obj, opts...)
 		},
-	}, prodRoute(statusRoute, statusHost, ""))
-	exp := splitExperiment("experiment-dyn-conflict", statusHost, 10)
+	}, prodRoute(statusRoute, statusHost, ""), readyWorkload(exp))
 	if err := gatewayReconciler(c).trafficRouter().ReconcileSplit(context.Background(), exp); err != nil {
 		t.Fatal(err)
 	}
@@ -316,9 +318,9 @@ func groupRoutes() []client.Object {
 }
 
 func TestGroupedExperimentMovesBetweenHosts(t *testing.T) {
-	c := failureClient(t, interceptor.Funcs{}, groupRoutes()...)
-	router := gatewayReconciler(c).trafficRouter()
 	exp := groupedExperiment("experiment-dyn-move", statusHost)
+	c := failureClient(t, interceptor.Funcs{}, append(groupRoutes(), readyWorkload(exp))...)
+	router := gatewayReconciler(c).trafficRouter()
 	if err := router.ReconcileSplit(context.Background(), exp); err != nil {
 		t.Fatal(err)
 	}
@@ -348,6 +350,7 @@ func TestRouteWriteFailuresAreReturned(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("%s cleanup=%v", tc.failing, tc.cleanup), func(t *testing.T) {
 			fail := false
+			exp := groupedExperiment("experiment-dyn-write", statusHost)
 			c := failureClient(t, interceptor.Funcs{
 				Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
 					if fail && obj.GetName() == tc.failing {
@@ -355,9 +358,8 @@ func TestRouteWriteFailuresAreReturned(t *testing.T) {
 					}
 					return c.Update(ctx, obj, opts...)
 				},
-			}, groupRoutes()...)
+			}, append(groupRoutes(), readyWorkload(exp))...)
 			router := gatewayReconciler(c).trafficRouter()
-			exp := groupedExperiment("experiment-dyn-write", statusHost)
 			if err := router.ReconcileSplit(ctx, exp); err != nil {
 				t.Fatal(err)
 			}

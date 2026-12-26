@@ -145,25 +145,101 @@ that accepts it.
 
 ### Requirement: Gateway backend requires an accepting parent
 
-Under the `gateway` backend, after weighting the matched `HTTPRoute`, the
-controller SHALL treat the route as usable only when at least one of its
-`status.parents[]` entries has an `Accepted` condition of `True`. Otherwise the
-controller SHALL report `TrafficRouted=False` with reason `ParentNotAccepted`,
-naming the examined parent, rather than `TrafficRouted=True`.
+Under the `gateway` backend, the controller SHALL write the experiment's weights
+to the matched `HTTPRoute` only when at least one of its `status.parents[]`
+entries has an `Accepted` condition of `True` and the parent Gateway is
+`Programmed`: its `Programmed` condition is `True`, and, when the parentRef
+names a listener with `sectionName`, that listener's `Programmed` condition is
+`True` too. Until then the controller SHALL write no weights, and SHALL remove
+any weights it previously wrote for the experiment. For a grouped experiment,
+the same holds for the internal route's tag rules. Without an accepting parent,
+the controller SHALL report `TrafficRouted=False` with reason
+`ParentNotAccepted`, naming the examined parent. When the parent accepts the
+route but is not Programmed, it SHALL report `ParentNotProgrammed`. Either way
+the controller SHALL set the Experiment phase to `Pending` rather than `Failed`.
+A parent Gateway object that cannot be found is not `Programmed`, so the same
+rules apply: the controller reports `ParentNotProgrammed` and writes no weights.
+
+#### Scenario: Parent accepts the route but is not Programmed
+- **WHEN** a `split` Experiment's host matches one `HTTPRoute` whose accepting
+  parent Gateway has a `Programmed` condition that is not `True`, or whose
+  parentRef names a listener that is not `Programmed`
+- **THEN** the Experiment reports `TrafficRouted=False` with reason
+  `ParentNotProgrammed` and a message naming the parent
+- **AND** the controller writes no weights for the experiment
+- **AND** the Experiment phase is `Pending`
 
 #### Scenario: Parent has not accepted the route
 - **WHEN** a `split` Experiment's host matches one `HTTPRoute`, and no entry in
   that route's `status.parents[]` has `Accepted=True`
 - **THEN** the Experiment reports `TrafficRouted=False` with reason
   `ParentNotAccepted` and a message naming the parent
-- **AND** the experiment's weights remain on the route
+- **AND** the Experiment phase is `Pending`
+- **AND** the route carries no weights for the experiment: its rules are the
+  platform's
 
 #### Scenario: Traffic becomes ready when the parent accepts
 - **WHEN** a route that previously reported `ParentNotAccepted` gains a
   `status.parents[]` entry with `Accepted=True`
-- **THEN** the controller re-reconciles and the Experiment reports
-  `TrafficRouted=True` with reason `TrafficReady`
+- **THEN** the controller re-reconciles, writes the experiment's weights to the
+  route, and the Experiment reports `TrafficRouted=True` with reason
+  `TrafficReady`
+- **AND** the Experiment phase is `Running`
 - **AND** no change to the experiment file is required
+
+#### Scenario: Parent withdraws acceptance after the split was applied
+- **WHEN** a route whose `status.parents[]` entry had `Accepted=True` and a
+  `split` Experiment weighting it gets an entry with `Accepted=False` or no
+  `Accepted=True` entry
+- **THEN** the controller removes the experiment's weights and tag rules from
+  the route, and the Experiment reports `TrafficRouted=False` with reason
+  `ParentNotAccepted`
+- **AND** the Experiment phase is `Pending`
+
+### Requirement: Split routing waits for a ready pod
+
+On every backend, the controller SHALL write split routing (the canary Ingress
+or the route weights and tag rules) only when at least one pod of the
+experiment's workload is ready, and SHALL remove it when none is. While no pod
+is ready, the controller SHALL report `TrafficRouted=False` with reason
+`WorkloadNotReady` and set the phase to `Pending`. Under the `gateway` backend,
+`ParentNotAccepted` and `ParentNotProgrammed` SHALL be reported before
+`WorkloadNotReady`. A change in the workload's ready pods SHALL reconcile the
+experiment.
+
+#### Scenario: New split experiment before its pods are ready
+- **WHEN** a `split` Experiment is created and none of its pods is ready
+- **THEN** no canary Ingress exists and the route carries no weights for it
+- **AND** the Experiment reports `TrafficRouted=False` with reason
+  `WorkloadNotReady` and phase `Pending`
+
+#### Scenario: Every pod stops being ready
+- **WHEN** a routed `split` Experiment's workload reports zero ready pods
+- **THEN** the controller removes its split routing and reports
+  `WorkloadNotReady`
+- **AND** writes it again once a pod is ready, with no spec change
+
+### Requirement: Starting on a backend removes the other backend's routing
+
+When the manager starts, as the leader, it SHALL remove the split routing that
+the backend it does not use left: under `gateway`, the canary Ingresses that an
+Experiment controls; under `nginx`, every experiment's split record, weights,
+match rules and tag rules on HTTPRoutes, read from the API server without
+starting an HTTPRoute informer. A cluster that does not serve the HTTPRoute
+kind SHALL be treated as having nothing to remove. The sweep SHALL retry until
+it succeeds or the manager stops.
+
+#### Scenario: Switching from nginx to gateway
+- **WHEN** the manager restarts with `--traffic-backend=gateway` while split
+  experiments have canary Ingresses
+- **THEN** the canary Ingresses are deleted, and each experiment gets its
+  weights on the production route on its next pass
+
+#### Scenario: Switching from gateway to nginx
+- **WHEN** the manager restarts with `--traffic-backend=nginx` while
+  production routes carry experiment weights
+- **THEN** every route is restored, and each experiment gets a canary Ingress on
+  its next pass
 
 ### Requirement: Gateway backend reports a missing HTTPRoute kind at reconcile
 

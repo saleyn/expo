@@ -143,6 +143,7 @@ var _ = Describe("Reconcile failure and cleanup paths", func() {
 		}
 		Expect(k8sClient.Create(ctx, exp)).Should(Succeed())
 		DeferCleanup(func() { _ = k8sClient.Delete(context.Background(), exp) })
+		markWorkloadReady(ctx, k8sClient, key)
 
 		configKey := types.NamespacedName{Name: key.Name + "-config", Namespace: testNamespace}
 		ingressKey := types.NamespacedName{Name: key.Name + "-canary", Namespace: testNamespace}

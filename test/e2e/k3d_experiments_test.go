@@ -172,6 +172,9 @@ metadata:
 spec:
   branch: main
   workloadType: Deployment
+  # The canary is written only once a pod is ready, so the pods run an
+  # image that k3s already holds and that starts at once.
+  image: rancher/mirrored-pause:3.6
   replicas: 2
   traffic: split
   host: api-canary.example.com

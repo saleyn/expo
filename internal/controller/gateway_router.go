@@ -291,10 +291,8 @@ func acceptedParentRef(route *gatewayv1.HTTPRoute) *gatewayv1.ParentReference {
 
 // parentProgrammed reports whether the accepting parent Gateway of route is
 // Programmed, and, when the parentRef names a listener with its sectionName,
-// whether that listener is Programmed too. A Gateway that does not exist is
-// not checked, so the route's Accepted status is then the only evidence, as it
-// was before this check. A listener missing from the Gateway status is not
-// Programmed.
+// whether that listener is Programmed too. A Gateway that does not exist is not
+// Programmed, and neither is a listener missing from the Gateway status.
 func (g *gatewayRouter) parentProgrammed(ctx context.Context, route *gatewayv1.HTTPRoute) (bool, error) {
 	ref := acceptedParentRef(route)
 	if ref == nil {
@@ -306,8 +304,10 @@ func (g *gatewayRouter) parentProgrammed(ctx context.Context, route *gatewayv1.H
 	}
 	gw := &gatewayv1.Gateway{}
 	err := g.r.reader().Get(ctx, client.ObjectKey{Namespace: namespace, Name: string(ref.Name)}, gw)
+	// A Gateway that does not exist, or a cluster that does not serve the
+	// kind, cannot program a route, so the route is not Programmed.
 	if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
-		return true, nil
+		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("failed to get parent Gateway %s/%s: %w", namespace, ref.Name, err)

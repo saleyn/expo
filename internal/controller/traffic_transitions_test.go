@@ -70,7 +70,7 @@ func newTransitionFixture(t *testing.T, funcs interceptor.Funcs) *transitionFixt
 			Rules:           []gatewayv1.HTTPRouteRule{pathRule("/", prodRef("prod", nil))},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(exp, route).
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(exp, route, gatewayFor(metav1.ConditionTrue)).
 		WithStatusSubresource(exp, route).WithInterceptorFuncs(funcs).Build()
 	recorder := events.NewFakeRecorder(10)
 	return &transitionFixture{t: t, c: c, recorder: recorder, key: client.ObjectKeyFromObject(exp),
@@ -260,8 +260,9 @@ var _ = Describe("Gateway backend manager", func() {
 		DeferCleanup(cancel)
 		routeCRD, err := httpRouteCRDPath()
 		Expect(err).NotTo(HaveOccurred())
+		gatewayCRD := filepath.Join(filepath.Dir(routeCRD), "gateway.networking.k8s.io_gateways.yaml")
 		env := &envtest.Environment{
-			CRDDirectoryPaths:     []string{filepath.Join("..", "..", configVolumeName, "crd", "bases"), routeCRD},
+			CRDDirectoryPaths:     []string{filepath.Join("..", "..", configVolumeName, "crd", "bases"), routeCRD, gatewayCRD},
 			ErrorIfCRDPathMissing: true,
 			BinaryAssetsDirectory: getFirstFoundEnvTestBinaryDir(),
 		}
@@ -318,6 +319,7 @@ var _ = Describe("Gateway backend manager", func() {
 			},
 		}
 		Expect(c.Create(ctx, route)).To(Succeed())
+		Expect(ensureProgrammedGateway(ctx, c)).To(Succeed())
 		exp := splitExperiment("experiment-dyn-watch", statusHost, 10)
 		Expect(c.Create(ctx, exp)).To(Succeed())
 

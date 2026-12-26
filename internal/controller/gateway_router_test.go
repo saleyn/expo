@@ -66,7 +66,12 @@ var installHTTPRouteCRD = sync.OnceValue(func() error {
 	_, err = envtest.InstallCRDs(cfg, envtest.CRDInstallOptions{
 		Paths: []string{path, gateways}, ErrorIfPathMissing: true,
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	// Routes that the specs accept name the test Gateway, which must exist and
+	// be Programmed for them to carry weights.
+	return ensureProgrammedGateway(context.Background(), k8sClient)
 })
 
 func prodRef(name string, weight *int32) gatewayv1.HTTPBackendRef {

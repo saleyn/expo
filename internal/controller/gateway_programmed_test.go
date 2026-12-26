@@ -19,6 +19,7 @@ import (
 	"context"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -134,14 +135,62 @@ func TestParentProgrammedChecksTheNamedListener(t *testing.T) {
 	f.wantWeights([]int32{1})
 }
 
-// TestMissingParentGatewayIsNotChecked checks the documented limit: when the
-// parent Gateway object cannot be found, the route's Accepted status alone
-// decides, so the split is applied as it was before the Programmed check.
-func TestMissingParentGatewayIsNotChecked(t *testing.T) {
+// programmedGatewayIn returns the test Gateway, Programmed, in namespace.
+func programmedGatewayIn(namespace string) *gatewayv1.Gateway {
+	gw := gatewayFor(metav1.ConditionTrue)
+	gw.Namespace = namespace
+	return gw
+}
+
+// ensureProgrammedGateway creates the test Gateway in the envtest API server,
+// or replaces its status, so that routes it accepts are Programmed for it.
+func ensureProgrammedGateway(ctx context.Context, c client.Client) error {
+	gw := &gatewayv1.Gateway{
+		ObjectMeta: metav1.ObjectMeta{Name: testGateway, Namespace: testNamespace},
+		Spec: gatewayv1.GatewaySpec{
+			GatewayClassName: "test-class",
+			Listeners: []gatewayv1.Listener{{
+				Name: "http", Port: 80, Protocol: gatewayv1.HTTPProtocolType,
+			}},
+		},
+	}
+	status := gatewayv1.GatewayStatus{Conditions: []metav1.Condition{{
+		Type:               string(gatewayv1.GatewayConditionProgrammed),
+		Status:             metav1.ConditionTrue,
+		Reason:             string(gatewayv1.GatewayReasonProgrammed),
+		Message:            "Programmed by the test",
+		LastTransitionTime: metav1.Now(),
+	}}}
+	stored := &gatewayv1.Gateway{}
+	err := c.Get(ctx, client.ObjectKeyFromObject(gw), stored)
+	switch {
+	case apierrors.IsNotFound(err):
+		if err := c.Create(ctx, gw); err != nil {
+			return err
+		}
+		stored = gw
+	case err != nil:
+		return err
+	}
+	stored.Status = status
+	return c.Status().Update(ctx, stored)
+}
+
+// TestMissingParentGatewayBlocks checks that a route accepted by a parent
+// Gateway object that does not exist is not Programmed, so no weights are
+// written and the experiment waits.
+func TestMissingParentGatewayBlocks(t *testing.T) {
 	f := newTransitionFixture(t, interceptor.Funcs{})
+	if err := f.c.Delete(context.Background(), gatewayFor(metav1.ConditionTrue)); err != nil {
+		t.Fatal(err)
+	}
 	f.accept(metav1.ConditionTrue)
-	f.reconcile("")
-	f.wantWeights([]int32{90, 10})
+	_, exp := f.reconcile(reasonParentNotProgrammed)
+	f.wantWeights([]int32{1})
+	if exp.Status.Phase != experimentalv1.PhasePending {
+		t.Fatalf("phase = %q for a missing parent Gateway, want %q",
+			exp.Status.Phase, experimentalv1.PhasePending)
+	}
 }
 
 // TestExperimentsForGatewayFollowsRouteParents checks that a Gateway change

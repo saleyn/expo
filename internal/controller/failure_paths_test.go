@@ -44,6 +44,7 @@ var errAPI = errors.New("API server unavailable")
 // returns an error. A nil hook never fails.
 func failureClient(t *testing.T, funcs interceptor.Funcs, objs ...client.Object) client.Client {
 	t.Helper()
+	objs = append(objs, gatewayFor(metav1.ConditionTrue))
 	return fake.NewClientBuilder().WithScheme(statusScheme(t)).WithObjects(objs...).
 		WithStatusSubresource(&experimentalv1.Experiment{}).WithInterceptorFuncs(funcs).Build()
 }

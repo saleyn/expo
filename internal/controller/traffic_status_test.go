@@ -210,7 +210,8 @@ func TestTrafficStatusAndEvents(t *testing.T) {
 			Rules:     []gatewayv1.HTTPRouteRule{pathRule("/", prodRef("prod", nil))},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(exp, route).WithStatusSubresource(exp, route).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(exp, route, programmedGatewayIn("prod-ns")).
+		WithStatusSubresource(exp, route).Build()
 	recorder := events.NewFakeRecorder(10)
 	r := &ExperimentReconciler{Client: c, Scheme: s, TrafficBackend: TrafficBackendGateway, Recorder: recorder}
 	key := client.ObjectKeyFromObject(exp)

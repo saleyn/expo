@@ -113,7 +113,8 @@ func TestGroupedSplitHoldsInternalRouteBack(t *testing.T) {
 	}
 	edge, internal := route("group-edge", tagRoleEdge), route("group-internal", tagRoleInternal)
 	c := fake.NewClientBuilder().WithScheme(statusScheme(t)).
-		WithObjects(edge, internal).WithStatusSubresource(edge, internal).Build()
+		WithObjects(edge, internal, gatewayFor(metav1.ConditionTrue)).
+		WithStatusSubresource(edge, internal).Build()
 	r := &ExperimentReconciler{Client: c, TrafficBackend: TrafficBackendGateway, GroupEdgeIsolation: true}
 	exp := splitExperiment("experiment-dyn-group-gate", statusHost, 10)
 	exp.Spec.ExperimentGroup = new("checkout-v2")

@@ -61,7 +61,11 @@ var installHTTPRouteCRD = sync.OnceValue(func() error {
 	if err != nil {
 		return err
 	}
-	_, err = envtest.InstallCRDs(cfg, envtest.CRDInstallOptions{Paths: []string{path}, ErrorIfPathMissing: true})
+	// The Gateway CRD sits beside the HTTPRoute one; the manager watches both.
+	gateways := filepath.Join(filepath.Dir(path), "gateway.networking.k8s.io_gateways.yaml")
+	_, err = envtest.InstallCRDs(cfg, envtest.CRDInstallOptions{
+		Paths: []string{path, gateways}, ErrorIfPathMissing: true,
+	})
 	return err
 })
 

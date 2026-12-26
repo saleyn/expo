@@ -47,9 +47,13 @@ const (
 	reasonTrafficConfigError = "TrafficConfigError"
 	// reasonNoMatchingRoute means no HTTPRoute lists the experiment's host.
 	reasonNoMatchingRoute = "NoMatchingRoute"
-	// reasonParentNotAccepted means the route is weighted, but no parent
-	// Gateway accepts it, so it carries no traffic.
+	// reasonParentNotAccepted means no parent Gateway accepts the route, so
+	// the experiment's weights are not on it.
 	reasonParentNotAccepted = "ParentNotAccepted"
+	// reasonParentNotProgrammed means a parent accepts the route, but the
+	// parent Gateway, or the listener the route names, is not Programmed, so
+	// the route carries no traffic yet.
+	reasonParentNotProgrammed = "ParentNotProgrammed"
 	// reasonCRDsMissing means the cluster stopped serving the HTTPRoute kind
 	// after the manager started.
 	reasonCRDsMissing = "CRDsMissing"

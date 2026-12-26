@@ -95,9 +95,10 @@ func (g *gatewayRouter) Name() string { return TrafficBackendGateway }
 // lists its host. Each pass first undoes the experiment's earlier change and
 // then applies the current spec, so a trafficPercent or match change re-weights
 // the route, and an unchanged spec writes nothing. The weights are written only
-// once a parent accepts the route. Until one does, the route keeps its platform
-// rules and the error carries reasonParentNotAccepted; the HTTPRoute watch then
-// reconciles the experiment again.
+// once a parent accepts the route and is Programmed for it. Until then the route
+// keeps its platform rules, and the error carries reasonParentNotAccepted or
+// reasonParentNotProgrammed. The HTTPRoute and Gateway watches reconcile the
+// experiment again when either changes.
 func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.Experiment) error {
 	if exp.Spec.Host == nil || *exp.Spec.Host == "" {
 		return configErrorf("split mode needs spec.host under the %s backend", TrafficBackendGateway)
@@ -117,6 +118,15 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 		return err
 	}
 	parent, accepted := examinedParent(target)
+	// The weights are written only when a parent accepts the route and that
+	// parent is Programmed for it, so ready is true when both hold.
+	programmed := false
+	if accepted {
+		if programmed, err = g.parentProgrammed(ctx, target); err != nil {
+			return err
+		}
+	}
+	ready := accepted && programmed
 	if exp.Status.Traffic == nil {
 		exp.Status.Traffic = &experimentalv1.TrafficStatus{Backend: g.Name()}
 	}
@@ -155,9 +165,9 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 				return err
 			}
 		}
-		if !accepted {
-			// No split is applied until a parent accepts the route.
-			// The HTTPRoute watch reconciles once one does.
+		if !ready {
+			// No split is applied until a parent accepts the route and is
+			// Programmed for it. The route and Gateway watches reconcile then.
 			return nil
 		}
 		return applySplit(rt, exp)
@@ -167,7 +177,7 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 	if internal != nil {
 		if err := g.update(ctx, internal, func(rt *gatewayv1.HTTPRoute) error {
 			stripTagRules(rt, exp)
-			if !accepted {
+			if !ready {
 				return nil
 			}
 			return applyTagRules(rt, exp)
@@ -178,6 +188,9 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 
 	if !accepted {
 		return parentNotAccepted(target.Name, parent)
+	}
+	if !programmed {
+		return parentNotProgrammed(target.Name, parent)
 	}
 	return nil
 }
@@ -254,6 +267,67 @@ func parentNotAccepted(route, parent string) error {
 	}
 	return configErrorWithReason(reasonParentNotAccepted,
 		"HTTPRoute %s is not accepted by its parent Gateway %s", route, parent)
+}
+
+// parentNotProgrammed returns the error for a route that a parent accepts while
+// that parent, or the listener the route names, is not Programmed.
+func parentNotProgrammed(route, parent string) error {
+	return configErrorWithReason(reasonParentNotProgrammed,
+		"HTTPRoute %s is accepted by its parent Gateway %s, which is not Programmed for it",
+		route, parent)
+}
+
+// acceptedParentRef returns the parentRef of the first parent that accepts
+// route, or nil when none does. It matches examinedParent's choice.
+func acceptedParentRef(route *gatewayv1.HTTPRoute) *gatewayv1.ParentReference {
+	for i := range route.Status.Parents {
+		p := &route.Status.Parents[i]
+		if meta.IsStatusConditionTrue(p.Conditions, string(gatewayv1.RouteConditionAccepted)) {
+			return &p.ParentRef
+		}
+	}
+	return nil
+}
+
+// parentProgrammed reports whether the accepting parent Gateway of route is
+// Programmed, and, when the parentRef names a listener with its sectionName,
+// whether that listener is Programmed too. A Gateway that does not exist is
+// not checked, so the route's Accepted status is then the only evidence, as it
+// was before this check. A listener missing from the Gateway status is not
+// Programmed.
+func (g *gatewayRouter) parentProgrammed(ctx context.Context, route *gatewayv1.HTTPRoute) (bool, error) {
+	ref := acceptedParentRef(route)
+	if ref == nil {
+		return false, nil
+	}
+	namespace := route.Namespace
+	if ref.Namespace != nil {
+		namespace = string(*ref.Namespace)
+	}
+	gw := &gatewayv1.Gateway{}
+	err := g.r.reader().Get(ctx, client.ObjectKey{Namespace: namespace, Name: string(ref.Name)}, gw)
+	if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("failed to get parent Gateway %s/%s: %w", namespace, ref.Name, err)
+	}
+	// A Gateway that is not Programmed serves no listener, so its own status
+	// is checked first, whether or not the parentRef names a listener.
+	if !meta.IsStatusConditionTrue(gw.Status.Conditions,
+		string(gatewayv1.GatewayConditionProgrammed)) {
+		return false, nil
+	}
+	if ref.SectionName == nil {
+		return true, nil
+	}
+	for _, l := range gw.Status.Listeners {
+		if l.Name == *ref.SectionName {
+			return meta.IsStatusConditionTrue(l.Conditions,
+				string(gatewayv1.ListenerConditionProgrammed)), nil
+		}
+	}
+	return false, nil
 }
 
 // routeListError wraps a failed List of HTTPRoutes. It is a configuration error

@@ -34,6 +34,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/events"
@@ -147,6 +148,7 @@ func (r *ExperimentReconciler) reader() client.Reader {
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=ingresses,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=httproutes,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=gateways,verbs=get;list;watch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // Reconcile implements the reconciliation loop for Experiment resources.
@@ -544,7 +546,7 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		phase := experimentalv1.PhaseFailed
 		if cfgErr, ok := errors.AsType[*trafficConfigError](err); ok {
 			reason = cfgErr.Reason()
-			if reason == reasonParentNotAccepted {
+			if reason == reasonParentNotAccepted || reason == reasonParentNotProgrammed {
 				// Weights wait for an accepting parent, so the
 				// experiment waits instead of failing.
 				phase = experimentalv1.PhasePending
@@ -1451,8 +1453,68 @@ func (r *ExperimentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&networkingv1.Ingress{})
 	if r.TrafficBackend == TrafficBackendGateway {
 		b = b.Watches(&gatewayv1.HTTPRoute{}, handler.EnqueueRequestsFromMapFunc(r.experimentsForRoute))
+		// A parent Gateway that stops being Programmed holds its accepted
+		// routes back, so its status changes reconcile the experiments. A
+		// cluster without the Gateway kind keeps the route watch only.
+		served, err := gatewayKindServed(mgr)
+		if err != nil {
+			return err
+		}
+		if served {
+			b = b.Watches(&gatewayv1.Gateway{}, handler.EnqueueRequestsFromMapFunc(r.experimentsForGateway))
+		}
 	}
 	return b.Named(labelValueExperiment).Complete(r)
+}
+
+// gatewayKindServed reports whether the cluster serves the Gateway kind. A
+// missing kind is not an error: the manager then watches no Gateways.
+func gatewayKindServed(mgr ctrl.Manager) (bool, error) {
+	gk := schema.GroupKind{Group: gatewayv1.GroupName, Kind: "Gateway"}
+	_, err := mgr.GetRESTMapper().RESTMapping(gk, gatewayv1.GroupVersion.Version)
+	if meta.IsNoMatchError(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("failed to map %s: %w", gk, err)
+	}
+	return true, nil
+}
+
+// experimentsForGateway maps a Gateway to the experiments whose production
+// route names it as a parent, so a change to its status reconciles them.
+func (r *ExperimentReconciler) experimentsForGateway(ctx context.Context, obj client.Object) []reconcile.Request {
+	gw, ok := obj.(*gatewayv1.Gateway)
+	if !ok {
+		return nil
+	}
+	routes := &gatewayv1.HTTPRouteList{}
+	if err := r.List(ctx, routes); err != nil {
+		logf.FromContext(ctx).Error(err, "Failed to list HTTPRoutes for Gateway", "gateway", gw.Name)
+		return nil
+	}
+	var requests []reconcile.Request
+	for i := range routes.Items {
+		if routeParentsGateway(&routes.Items[i], gw) {
+			requests = append(requests, r.experimentsForRoute(ctx, &routes.Items[i])...)
+		}
+	}
+	return requests
+}
+
+// routeParentsGateway reports whether route names gw in its parentRefs. A
+// parentRef without a namespace names a Gateway in the route's namespace.
+func routeParentsGateway(route *gatewayv1.HTTPRoute, gw *gatewayv1.Gateway) bool {
+	for _, ref := range route.Spec.ParentRefs {
+		namespace := route.Namespace
+		if ref.Namespace != nil {
+			namespace = string(*ref.Namespace)
+		}
+		if string(ref.Name) == gw.Name && namespace == gw.Namespace {
+			return true
+		}
+	}
+	return false
 }
 
 // experimentsForRoute maps an HTTPRoute to the experiments it concerns: the one

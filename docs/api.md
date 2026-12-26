@@ -95,7 +95,9 @@ routing and automatic cleanup.
 ## Status Fields
 
 - **phase** (string): Current lifecycle phase
-  - `Pending`: Initial state, reconciliation in progress
+  - `Pending`: Initial state, reconciliation in progress. Also a split
+    experiment on the gateway backend whose route no parent Gateway accepts
+    yet; its weights are staged (see `TrafficRouted`)
   - `Running`: Pods are running and healthy
   - `Disabled`: Experiment disabled, resources being cleaned up
   - `Failed`: Reconciliation failed
@@ -170,7 +172,7 @@ experiment's traffic mode.
 | Field | Value |
 |-------|-------|
 | **True (none mode)** | No routing needed; condition satisfied immediately |
-| **True (split/all)** | Service and routing in place; traffic is routed. In split mode the message names the backend, for example `(backend: gateway)` |
+| **True (split/all)** | Service and routing in place. In split mode the message names the backend, for example `(backend: gateway)`. Under the gateway backend, True means only that a parent Gateway accepted the `HTTPRoute`. It does not report whether that Gateway or its listener is `Programmed`, so check those separately if traffic does not arrive |
 | **False (pending)** | Waiting for routing configuration to complete |
 | **False (error)** | Traffic routing failed or conflicts detected |
 | **Reason** | One of: `NoTrafficMode`, `CanaryConflict`, `NoMatchingRoute`, `ParentNotAccepted`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
@@ -181,7 +183,7 @@ Under the gateway backend, three more reasons explain `TrafficRouted=False`:
 | Reason | Meaning |
 |--------|---------|
 | `NoMatchingRoute` | No `HTTPRoute` in the namespace lists the host |
-| `ParentNotAccepted` | The route is weighted, but no parent Gateway reports `Accepted=True` for it, so no traffic flows. The message names the parent. The condition recovers on its own once the parent accepts the route |
+| `ParentNotAccepted` | The route is weighted, but no parent Gateway reports `Accepted=True` for it, so no traffic flows yet. The message names the parent. The experiment is `Pending`, not `Failed`. Its weights are already on the route, so they carry traffic as soon as a parent accepts it, and the condition recovers on its own at that point. To keep the weights off the route until then, remove the experiment or disable it |
 | `CRDsMissing` | The cluster stopped serving the `HTTPRoute` kind while the controller was running |
 
 The controller emits a Kubernetes Event when the status or reason of

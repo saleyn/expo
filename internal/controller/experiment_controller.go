@@ -537,14 +537,27 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 	}
 
 	if err := r.reconcileTraffic(ctx, exp, traffic); err != nil {
-		log.Error(err, "Failed to reconcile traffic", "mode", traffic)
-		exp.Status.Phase = experimentalv1.PhaseFailed
-		exp.Status.Message = fmt.Sprintf("Failed to reconcile traffic: %v", err)
-		// A configuration error (no route for the host, a field the backend
-		// cannot honor) carries its own reason, so it reads apart from API failures.
+		// A configuration error (no route for the host, a field the
+		// backend cannot honor) carries its own reason, so it reads apart
+		// from API failures.
 		reason := "TrafficError"
+		phase := experimentalv1.PhaseFailed
 		if cfgErr, ok := errors.AsType[*trafficConfigError](err); ok {
 			reason = cfgErr.Reason()
+			if reason == reasonParentNotAccepted {
+				// The weights are already on the route, which carries
+				// traffic as soon as a parent accepts it. The experiment
+				// waits for that instead of failing.
+				phase = experimentalv1.PhasePending
+			}
+		}
+		exp.Status.Phase = phase
+		if phase == experimentalv1.PhasePending {
+			log.Info("Traffic routing waits for a parent Gateway to accept the route", "mode", traffic, "reason", err.Error())
+			exp.Status.Message = fmt.Sprintf("Traffic routing is staged and waits for a parent Gateway: %v", err)
+		} else {
+			log.Error(err, "Failed to reconcile traffic", "mode", traffic)
+			exp.Status.Message = fmt.Sprintf("Failed to reconcile traffic: %v", err)
 		}
 		setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, reason, fmt.Sprintf("Failed to configure traffic routing: %v", err))
 		return err

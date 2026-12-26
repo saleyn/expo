@@ -62,8 +62,10 @@ spec:
 ```
 
 The route's Gateway must accept it. An experiment on a route that no parent
-Gateway accepts is reported as failed, because no traffic can flow. Check every
-production route before you switch:
+Gateway accepts stays `Pending`, with `TrafficRouted=False` and reason
+`ParentNotAccepted`. Its weights are already on the route, so they start to
+carry traffic as soon as a parent accepts it, and the experiment's phase then
+becomes `Running`. Check every production route before you switch:
 
 ```bash
 kubectl get httproute api -n production \
@@ -113,6 +115,10 @@ otherwise, once at startup. An explicit `gateway` on a cluster without the
 `HTTPRoute` kind stops the manager at startup, which makes a missing
 prerequisite obvious.
 
+The manager logs `Resolved traffic backend` once at startup with the requested
+and the resolved value. Installing the Gateway API CRDs later does not change
+the backend of a running `auto` manager: restart the manager to pick them up.
+
 Confirm the backend the manager resolved:
 
 ```bash
@@ -144,7 +150,10 @@ kubectl get httproute api -n production -o yaml
 ```
 
 `status.traffic` shows the backend, the route and the parent Gateway that the
-controller examined:
+controller examined. `TrafficRouted` reflects only the route's `Accepted`
+condition on that parent. It does not check the Gateway's or the listener's
+`Programmed` status, so inspect the Gateway itself when traffic does not arrive
+on an accepted route:
 
 ```json
 {"backend":"gateway","route":{"name":"api","parentRef":"production/public"}}

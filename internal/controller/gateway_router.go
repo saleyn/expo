@@ -139,28 +139,8 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 	}
 
 	// Routes that this experiment changed for an earlier host are restored first.
-	for i := range routes.Items {
-		route := &routes.Items[i]
-		if route.Name == target.Name {
-			continue
-		}
-		if weightedBy(route, exp) {
-			if err := g.update(ctx, route, func(rt *gatewayv1.HTTPRoute) error {
-				stripSplit(rt, exp)
-				return nil
-			}); err != nil {
-				return err
-			}
-		}
-		if routeRole(route) == tagRoleInternal && (internal == nil || internal.Name != route.Name) &&
-			hasTagRules(route, exp) {
-			if err := g.update(ctx, route, func(rt *gatewayv1.HTTPRoute) error {
-				stripTagRules(rt, exp)
-				return nil
-			}); err != nil {
-				return err
-			}
-		}
+	if err := g.restoreEarlierRoutes(ctx, routes.Items, exp, target.Name, internal); err != nil {
+		return err
 	}
 
 	if err := g.update(ctx, target, func(rt *gatewayv1.HTTPRoute) error {
@@ -198,6 +178,38 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 
 	if !accepted {
 		return parentNotAccepted(target.Name, parent)
+	}
+	return nil
+}
+
+// restoreEarlierRoutes undoes the changes that exp made to routes other than
+// target, the route for its current host. The internal route is skipped when
+// it is the one that the current host needs, since the caller writes it.
+func (g *gatewayRouter) restoreEarlierRoutes(ctx context.Context,
+	routes []gatewayv1.HTTPRoute, exp *experimentalv1.Experiment, target string,
+	internal *gatewayv1.HTTPRoute) error {
+	for i := range routes {
+		route := &routes[i]
+		if route.Name == target {
+			continue
+		}
+		if weightedBy(route, exp) {
+			if err := g.update(ctx, route, func(rt *gatewayv1.HTTPRoute) error {
+				stripSplit(rt, exp)
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		if routeRole(route) == tagRoleInternal && (internal == nil || internal.Name != route.Name) &&
+			hasTagRules(route, exp) {
+			if err := g.update(ctx, route, func(rt *gatewayv1.HTTPRoute) error {
+				stripTagRules(rt, exp)
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

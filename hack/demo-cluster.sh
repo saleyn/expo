@@ -204,6 +204,10 @@ install_expo() {
   cd "${REPO_ROOT}"
   make install                   # installs CRDs
   make deploy IMG="${IMG}"       # deploys controller Deployment, RBAC, Services
+  # `make deploy` runs `kustomize edit set image`, which rewrites the tracked
+  # config/manager/kustomization.yaml in place. Restore it so the demo does not
+  # leave the working tree dirty. Guarded: a no-op outside a git checkout.
+  git -C "${REPO_ROOT}" checkout -- config/manager/kustomization.yaml 2>/dev/null || true
   kubectl rollout status deployment/expo-controller-manager \
     -n expo-system --timeout=120s
   ok "expo-controller-manager running"

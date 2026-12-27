@@ -48,6 +48,19 @@ info()  { echo "   $*"; }
 warn()  { echo "   ${YELLOW}⚠  $*${RESET}"; }
 die()   { echo; echo "${RED}ERROR: $*${RESET}" >&2; exit 1; }
 
+# Prints the path of the expo CLI, quoted for the shell: the build of this
+# checkout if there is one, else the one on PATH. Fails when there is neither.
+find_expo() {
+  local built path
+  built="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/_build/expo"
+  if [[ -x "$built" ]]; then
+    path="$built"
+  else
+    path="$(type -P expo)" || return 1
+  fi
+  printf '%q\n' "$path"
+}
+
 # ---------------------------------------------------------------------------
 
 check_prereqs() {
@@ -256,6 +269,19 @@ run_demo() {
   info "  Full rollout:  kubectl patch experiment ${NAME} -n ${NAMESPACE} --type=merge -p '{\"spec\":{\"trafficPercent\":100}}'"
   info "  Rollback:      kubectl patch experiment ${NAME} -n ${NAMESPACE} --type=merge -p '{\"spec\":{\"trafficPercent\":0}}'"
   info "  Disable:       kubectl patch experiment ${NAME} -n ${NAMESPACE} --type=merge -p '{\"spec\":{\"enabled\":false}}'"
+  echo
+  info "Alternatively, use the Expo CLI:"
+  local expo
+  if ! expo="$(find_expo)"; then
+    expo="expo"
+    info "  (NOTE: 'expo' not found; build it with 'make build-cli' or add it to PATH)"
+  fi
+  info "  Full rollout:  ${expo} set-traffic ${NAME} -n ${NAMESPACE} --percent 100"
+  info "  Rollback:      ${expo} set-traffic ${NAME} -n ${NAMESPACE} --percent 0"
+  info "  Disable:       ${expo} disable ${NAME} -n ${NAMESPACE}"
+  echo
+  info "To clean up the demo namespace and delete the cluster resources, run:"
+  info "  hack/demo-cluster.sh --teardown"
   echo
 }
 

@@ -11,6 +11,7 @@ contains no Go packages.
 |------|---------|---------|
 | `boilerplate.go.txt` | License header template for Go files | `make generate` (passed to `controller-gen` as `headerFile`) |
 | `check-copyright.sh` | Fails if any `.go` file lacks a copyright line | `make lint-copyright`, run as part of `make lint` |
+| `kubeconform-retry.sh` | Runs kubeconform, retrying when a schema download fails | `make chart-schema`, `make controller-chart-check` |
 
 ## Why this directory exists
 

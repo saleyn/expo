@@ -380,7 +380,7 @@ chart-schema: ## Validate the rendered objects against Kubernetes schemas (needs
 	@for c in $(CHART_CASES); do \
 		g=$${c%%,*}; f=$${c#*,}; \
 		$(HELM) template check $(CHART_DIR) -f $$g -f $$f > "$(CHART_RENDER_DIR)/schema.yaml" && \
-		kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.30.0 "$(CHART_RENDER_DIR)/schema.yaml" || { echo "schema check failed: $$f"; exit 1; }; \
+		hack/kubeconform-retry.sh -strict -summary -ignore-missing-schemas -kubernetes-version 1.30.0 "$(CHART_RENDER_DIR)/schema.yaml" || { echo "schema check failed: $$f"; exit 1; }; \
 	done
 
 .PHONY: controller-chart-check
@@ -392,7 +392,7 @@ controller-chart-check: ## Lint the controller Helm chart (dist/chart), render i
 	@for b in nginx gateway auto; do \
 		$(HELM) template check $(HELM_CHART_DIR) --set manager.trafficBackend=$$b > "$(CHART_RENDER_DIR)/controller.yaml" || exit 1; \
 		grep -q -- "--traffic-backend=$$b" "$(CHART_RENDER_DIR)/controller.yaml" || { echo "manager args lack --traffic-backend=$$b"; exit 1; }; \
-		kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.30.0 "$(CHART_RENDER_DIR)/controller.yaml" || exit 1; \
+		hack/kubeconform-retry.sh -strict -summary -ignore-missing-schemas -kubernetes-version 1.30.0 "$(CHART_RENDER_DIR)/controller.yaml" || exit 1; \
 	done
 	@if $(HELM) template check $(HELM_CHART_DIR) --set manager.trafficBackend=istio > /dev/null 2>&1; then \
 		echo "an unknown manager.trafficBackend must fail the render"; exit 1; \

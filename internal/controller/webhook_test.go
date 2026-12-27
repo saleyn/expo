@@ -99,8 +99,7 @@ var _ = Describe("Webhook Integration Tests", func() {
 				if err != nil {
 					return false
 				}
-				enabled := updated.Spec.Enabled != nil && *updated.Spec.Enabled
-				return !enabled && updated.Status.Phase == experimentalv1.PhaseDisabled
+				return updated.StopCause(time.Now()) == experimentalv1.StopBranchDelete && updated.Status.Phase == experimentalv1.PhaseDisabled
 			}, 10*time.Second, 1*time.Second).Should(BeTrue())
 
 			By("Verifying message indicates webhook cleanup")
@@ -173,8 +172,7 @@ var _ = Describe("Webhook Integration Tests", func() {
 				if err != nil {
 					return false
 				}
-				enabled := updated.Spec.Enabled != nil && *updated.Spec.Enabled
-				return !enabled && updated.Status.Phase == experimentalv1.PhaseDisabled
+				return updated.StopCause(time.Now()) == experimentalv1.StopMerge && updated.Status.Phase == experimentalv1.PhaseDisabled
 			}, 10*time.Second, 1*time.Second).Should(BeTrue())
 
 			By("Verifying message indicates merge cleanup")

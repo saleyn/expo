@@ -256,6 +256,13 @@ type ExperimentStatus struct {
 	// Message provides human-readable status message
 	// +optional
 	Message string `json:"message,omitempty"`
+
+	// AutoDisabled is set when a merge or a deletion of the branch stopped
+	// the experiment. spec.enabled is left as it was applied. The record is
+	// removed when the experiment is restarted, disabled or moved to
+	// another branch.
+	// +optional
+	AutoDisabled *AutoDisabled `json:"autoDisabled,omitempty"`
 }
 
 // +kubebuilder:object:root=true

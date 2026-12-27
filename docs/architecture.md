@@ -119,11 +119,9 @@ flowchart TD
   start([Reconcile]) --> get{Experiment<br/>exists?}
   get -- no --> gone[Undo split routing<br/>left on production routes]
   get -- being deleted --> fin[Undo split routing,<br/>then remove the finalizer]
-  get -- yes --> enabled{enabled?}
-  enabled -- no --> cleanup[Phase Disabled;<br/>undo routing, then delete<br/>workload, ConfigMap and Service]
-  enabled -- yes --> ttl{TTL<br/>expired?}
-  ttl -- yes --> disable[Set enabled: false]
-  ttl -- no --> validate[Validate cluster names,<br/>target cluster, traffic mode,<br/>image policy, traffic limit,<br/>baseline selector]
+  get -- yes --> stopped{disabled, TTL expired,<br/>branch merged or deleted?}
+  stopped -- yes --> cleanup[Phase Disabled;<br/>undo routing, then delete<br/>workload, ConfigMap and Service]
+  stopped -- no --> validate[Validate cluster names,<br/>target cluster, traffic mode,<br/>image policy, traffic limit,<br/>baseline selector]
   validate -- invalid --> failed[Phase Failed, SpecValid False;<br/>undo split routing, delete<br/>an all-mode workload]
   validate -- not this cluster --> skip[Remove what it ran here]
   validate -- valid --> legacy[Delete objects under<br/>legacy names]
@@ -207,10 +205,10 @@ stateDiagram-v2
   Failed --> Running: next pass succeeds
   Running --> Failed: routing or workload error, or invalid spec
   Running --> Pending: no ready pod, or no accepting, Programmed parent
-  Pending --> Disabled: enabled false
+  Pending --> Disabled: enabled false, TTL, merge or branch deleted
   Running --> Disabled: enabled false, TTL, merge or branch deleted
-  Failed --> Disabled: enabled false
-  Disabled --> Running: enabled true again
+  Failed --> Disabled: enabled false, TTL, merge or branch deleted
+  Disabled --> Running: enabled again, restarted or TTL raised
   Disabled --> [*]: deleted
   Running --> [*]: deleted
 ```
@@ -432,8 +430,8 @@ sequenceDiagram
   API-->>Rec: spec changed
   Rec->>DP: weight 25
   Git->>Hook: pull request merged (signed)
-  Hook->>API: enabled: false (disableOnMerge)
-  API-->>Rec: spec changed
+  Hook->>API: status.autoDisabled (disableOnMerge)
+  API-->>Rec: status changed
   Rec->>DP: remove canary, or restore HTTPRoute
   Rec->>API: delete workload, Service, ConfigMap
   Rec->>API: status Disabled
@@ -450,6 +448,18 @@ same cleanup:
 | Pull request merged | The git webhook server, when `disableOnMerge` is set; a pull request closed without merging does not count |
 | Experiment deleted | A split experiment's finalizer holds the deletion until the reconciler has undone its routing, including any change to a production `HTTPRoute`, which the experiment does not own; Kubernetes then deletes the owned objects through owner references |
 | Cluster dropped from `targetClusters` | The controller of that cluster removes the workload, routing, Service and ConfigMap there; the Experiment stays |
+
+**Why an automatic stop does not write the spec.** The spec belongs to whoever
+applies it. If Expo set `enabled: false`, the next `expo apply`, Helm upgrade or
+GitOps sync would set it back to `true` and restart the experiment, and a tool
+with self-heal would undo Expo's write within seconds, again and again. So a git
+event is recorded in `status.autoDisabled`, which those tools do not write, and
+the end of the TTL is computed from the creation time and `ttl` on each pass.
+`expo enable` restarts an experiment by setting the annotation
+`expo.aleynikov.org/restarted-at`, which outranks an earlier event: users may not
+write the status, and tools leave annotations they do not know alone. The cost is
+that `spec.enabled` alone does not tell whether an experiment runs; `status.phase`
+does.
 
 **The git webhook server.** It listens on `--git-webhook-addr` with one path per
 provider (`/webhook/github`, `/webhook/gitlab`, `/webhook/gitea`). Each request
@@ -499,8 +509,7 @@ deleted, when its spec is unchanged, as with a finalizer or label change, or
 when the only change disables it. The policy comes from manager flags, which can
 tighten after an experiment is stored. Checking every update in full would then
 refuse the controller's removal of its finalizer, so the experiment could never
-be deleted, and refuse the TTL, git webhook and `expo disable` writes that turn
-it off. The reconciler reports such an experiment as a spec error and takes it
+be deleted, and refuse the `expo disable` write that turns it off. The reconciler reports such an experiment as a spec error and takes it
 out of traffic.
 
 ## Observability

@@ -358,9 +358,9 @@ spec:
 		By("waiting for the TTL to disable its experiment")
 		Eventually(func() string {
 			out, _ := utils.Run(exec.Command("kubectl", "get", "experiment", "experiment-dyn-m-ttl",
-				"-n", metricsTestNamespace, "-o", "jsonpath={.spec.enabled}"))
+				"-n", metricsTestNamespace, "-o", "jsonpath={.status.phase}"))
 			return strings.TrimSpace(out)
-		}, 180*time.Second, 5*time.Second).Should(Equal("false"))
+		}, 180*time.Second, 5*time.Second).Should(Equal("Disabled"))
 
 		By("checking that the TTL disable counter went up")
 		Eventually(func() float64 {

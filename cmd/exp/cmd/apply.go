@@ -309,6 +309,11 @@ func runApplyWith(ctx context.Context, opts *ApplyOptions, out io.Writer, in io.
 			return err
 		}
 		_, _ = fmt.Fprintf(out, "experiment/%s %s in %s\n", exp.Name, verb, exp.Namespace)
+		// Applying a file does not restart an experiment that Expo
+		// stopped, so a user who expects it to run is told.
+		if hint := restartHint(exp); hint != "" {
+			_, _ = fmt.Fprintf(out, "    warning: %s\n", hint)
+		}
 	}
 	return nil
 }
@@ -354,7 +359,8 @@ func loadApplyExperiments(opts *ApplyOptions, in io.Reader) ([]*experimentalv1.E
 }
 
 // applyExperiment creates the Experiment, or replaces the spec of the existing
-// one, and reports which happened. Status and metadata owned by the cluster are kept.
+// one, and reports which happened. Status and metadata owned by the cluster are
+// kept. desired becomes the stored Experiment.
 func applyExperiment(ctx context.Context, c client.Client, desired *experimentalv1.Experiment) (string, error) {
 	current := &experimentalv1.Experiment{}
 	key := types.NamespacedName{Name: desired.Name, Namespace: desired.Namespace}
@@ -373,6 +379,7 @@ func applyExperiment(ctx context.Context, c client.Client, desired *experimental
 	if err := c.Update(ctx, current); err != nil {
 		return "", fmt.Errorf("failed to update experiment %s in %s: %w", desired.Name, desired.Namespace, err)
 	}
+	current.DeepCopyInto(desired)
 	return "configured", nil
 }
 

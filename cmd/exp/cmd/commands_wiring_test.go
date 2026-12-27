@@ -98,6 +98,7 @@ func TestCommandsRequireKubeconfig(t *testing.T) {
 		{NewListCmd(), []string{"-n", cliNamespaceOther}},
 		{NewGetCmd(), []string{cliExpName, "-n", cliNamespaceOther}},
 		{NewDisableCmd(), []string{cliExpName, "-n", cliNamespaceOther}},
+		{NewEnableCmd(), []string{cliExpName, "-n", cliNamespaceOther}},
 		{NewSetTrafficCmd(), []string{
 			cliExpName, "-n", cliNamespaceOther, flagMode, trafficNone,
 		}},
@@ -134,6 +135,7 @@ func TestCommandsReportMissingExperiment(t *testing.T) {
 	}{
 		{NewGetCmd(), []string{cliExpName, "-n", cliNamespaceOther}},
 		{NewDisableCmd(), []string{cliExpName, "-n", cliNamespaceOther, "--force"}},
+		{NewEnableCmd(), []string{cliExpName, "-n", cliNamespaceOther}},
 		{NewSetTrafficCmd(), []string{
 			cliExpName, "-n", cliNamespaceOther, flagMode, trafficNone,
 		}},

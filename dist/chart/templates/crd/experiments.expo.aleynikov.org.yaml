@@ -184,6 +184,33 @@ spec:
           status:
             description: status defines the observed state of Experiment
             properties:
+              autoDisabled:
+                description: |-
+                  AutoDisabled is set when a merge or a deletion of the branch stopped
+                  the experiment. spec.enabled is left as it was applied. The record is
+                  removed when the experiment is restarted, disabled or moved to
+                  another branch.
+                properties:
+                  branch:
+                    description: |-
+                      Branch is the branch the event was for. The record has no effect once
+                      spec.branch names another one.
+                    type: string
+                  reason:
+                    description: 'Reason is the event: merge or branch_delete'
+                    enum:
+                    - merge
+                    - branch_delete
+                    type: string
+                  time:
+                    description: Time is when the event stopped the experiment
+                    format: date-time
+                    type: string
+                required:
+                - branch
+                - reason
+                - time
+                type: object
               conditions:
                 description: Conditions represent the current state of the Experiment
                   resource

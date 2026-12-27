@@ -232,8 +232,8 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	result, err := r.reconcileExperiment(ctx, exp)
 	// A pass that stops at a failed prerequisite never reaches the end, where
 	// Ready becomes True, so Ready is lowered here for every way it can stop. A
-	// disabled experiment keeps the conditions of its last enabled pass.
-	if isEnabled(exp) && !r.isExperimentReady(exp) {
+	// stopped experiment keeps the conditions of its last enabled pass.
+	if isRunning(exp) && !r.isExperimentReady(exp) {
 		r.lowerReady(ctx, exp)
 	}
 	statusResult, statusErr := r.persistStatus(ctx, exp, before)
@@ -252,12 +252,12 @@ func (r *ExperimentReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	return result, nil
 }
 
-// ensureFinalizer adds routingFinalizer to an enabled split experiment before
+// ensureFinalizer adds routingFinalizer to a running split experiment before
 // any routing is written for it. Other experiments route nothing that owner
 // references cannot remove, so they get none. The finalizer stays when the
 // spec changes later: it costs nothing, and finalize removes it.
 func (r *ExperimentReconciler) ensureFinalizer(ctx context.Context, exp *experimentalv1.Experiment) error {
-	if !isEnabled(exp) || exp.Spec.Traffic != experimentalv1.TrafficModeSplit ||
+	if !isRunning(exp) || exp.Spec.Traffic != experimentalv1.TrafficModeSplit ||
 		controllerutil.ContainsFinalizer(exp, routingFinalizer) {
 		return nil
 	}
@@ -363,7 +363,7 @@ func (r *ExperimentReconciler) recordTrafficBackend(exp *experimentalv1.Experime
 		exp.Status.Traffic = &experimentalv1.TrafficStatus{}
 	}
 	exp.Status.Traffic.Backend = backend
-	if !isEnabled(exp) || exp.Spec.Traffic != experimentalv1.TrafficModeSplit || backend != TrafficBackendGateway {
+	if !isRunning(exp) || exp.Spec.Traffic != experimentalv1.TrafficModeSplit || backend != TrafficBackendGateway {
 		exp.Status.Traffic.Route = nil
 	}
 }
@@ -380,25 +380,26 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 		"traffic", exp.Spec.Traffic,
 	)
 
-	if !isEnabled(exp) {
-		log.Info("Experiment is disabled, cleaning up resources", "experiment", exp.Name)
-		// Record Disabled before removing resources so the status is already final
-		// when they are gone. Patch only the phase so a status message written by
-		// another actor (e.g. the webhook) is kept.
-		if exp.Status.Phase != experimentalv1.PhaseDisabled {
-			patch := client.MergeFrom(exp.DeepCopy())
-			exp.Status.Phase = experimentalv1.PhaseDisabled
-			exp.Status.ObservedGeneration = exp.Generation
-			if err := r.Status().Patch(ctx, exp, patch); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-		exp.Status.ObservedGeneration = exp.Generation
-		r.recordTrafficBackend(exp)
-		if err := r.cleanupResources(ctx, exp); err != nil {
+	// A record that no longer stops the experiment is removed, so an event
+	// from before a restart cannot count again, for example when
+	// spec.branch returns to the merged branch. A user's enabled: false
+	// replaces the record too: setting it back to true then restarts the
+	// experiment, which is how it is done from Git, where the restart
+	// annotation cannot be set by expo enable.
+	if !isEnabled(exp) || !exp.AutoDisabledInForce() {
+		exp.Status.AutoDisabled = nil
+	}
+	if !isRunning(exp) {
+		if _, err := r.handleTTLExpiration(ctx, exp); err != nil {
 			return ctrl.Result{}, err
 		}
-		return ctrl.Result{}, nil
+		return ctrl.Result{}, r.stop(ctx, exp)
+	}
+	if exp.Status.Phase == experimentalv1.PhaseDisabled {
+		// The experiment runs again, so why it was stopped no longer
+		// holds.
+		exp.Status.Phase = ""
+		exp.Status.Message = ""
 	}
 
 	// Recorded for every pass, not only a successful one: a tool that waits
@@ -417,10 +418,6 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 	if msg := experimentalv1.TTLInvalid(&exp.Spec); msg != "" {
 		return r.failSpec(ctx, exp, "TTLError", "TTL", errors.New(msg))
 	}
-	if handled, err := r.handleTTLExpiration(ctx, exp); handled {
-		return ctrl.Result{}, err
-	}
-
 	// Unknown cluster names are a spec error, so they are reported before the
 	// experiment is skipped for not targeting this cluster.
 	if err := validateClusterNames(exp); err != nil {
@@ -676,26 +673,65 @@ func initializeStatus(exp *experimentalv1.Experiment) {
 	setCondition(&exp.Status, "Reconciling", metav1.ConditionTrue, "Starting", "Experiment reconciliation started")
 }
 
+// handleTTLExpiration records in the status that the TTL ended, and reports
+// whether it stops the experiment. spec.enabled is not written: a GitOps tool
+// would set it back to true and Expo would clear it again, without end.
 func (r *ExperimentReconciler) handleTTLExpiration(ctx context.Context, exp *experimentalv1.Experiment) (bool, error) {
-	log := logf.FromContext(ctx)
-
-	if exp.Spec.TTL == nil || !isEnabled(exp) || !shouldDisableDueToTTL(exp) {
+	if exp.StopCause(time.Now()) != experimentalv1.StopTTL {
 		return false, nil
 	}
-
-	log.Info("TTL expired, disabling experiment", "experiment", exp.Name, "ttl", exp.Spec.TTL)
-	enabled := false
-	exp.Spec.Enabled = &enabled
-	if err := r.Update(ctx, exp); err != nil {
-		log.Error(err, "Failed to auto-disable experiment due to TTL")
+	logf.FromContext(ctx).Info("TTL expired, disabling experiment", "experiment", exp.Name, "ttl", *exp.Spec.TTL)
+	stopped, err := r.recordDisabled(ctx, exp, fmt.Sprintf("Experiment auto-disabled after TTL: %s", *exp.Spec.TTL))
+	if err != nil {
 		return true, err
 	}
-	// Counted here, once per disable: the disabled spec stops later passes from
-	// reaching this branch again.
-	expometrics.AutoDisables.WithLabelValues(expometrics.ReasonTTL, "").Inc()
-	// The status is written by Reconcile after this returns.
+	// Every later pass comes here too, since the TTL stays expired. Only
+	// the one that moved the phase to Disabled is counted.
+	if stopped {
+		expometrics.AutoDisables.WithLabelValues(expometrics.ReasonTTL, "").Inc()
+	}
+	return true, nil
+}
+
+// stop records the Disabled phase of an experiment that must not run and
+// removes its resources.
+func (r *ExperimentReconciler) stop(ctx context.Context, exp *experimentalv1.Experiment) error {
+	logf.FromContext(ctx).Info("Experiment is disabled, cleaning up resources", "experiment", exp.Name)
+	message := exp.Status.Message
+	if exp.AutoDisabledInForce() {
+		message = exp.Status.AutoDisabled.Message()
+	}
+	if _, err := r.recordDisabled(ctx, exp, message); err != nil {
+		return err
+	}
+	exp.Status.ObservedGeneration = exp.Generation
+	r.recordTrafficBackend(exp)
+	return r.cleanupResources(ctx, exp)
+}
+
+// recordDisabled stores the Disabled phase with message, and reports whether
+// the phase was another one before. It is written ahead of the removal of the
+// resources, so the status is already final when they are gone. The write fails
+// when exp is not the latest version: the cache can lag behind this very write,
+// and the same stop would be counted twice.
+func (r *ExperimentReconciler) recordDisabled(ctx context.Context, exp *experimentalv1.Experiment,
+	message string) (bool, error) {
+	before := exp.DeepCopy()
+	if before.Status.Phase == experimentalv1.PhaseDisabled {
+		exp.Status.Message = message
+		return false, nil
+	}
 	exp.Status.Phase = experimentalv1.PhaseDisabled
-	exp.Status.Message = fmt.Sprintf("Experiment auto-disabled after TTL: %s", *exp.Spec.TTL)
+	exp.Status.Message = message
+	exp.Status.ObservedGeneration = exp.Generation
+	patch := client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})
+	if err := r.Status().Patch(ctx, exp, patch); err != nil {
+		before.Status.DeepCopyInto(&exp.Status)
+		return false, fmt.Errorf("failed to record the disabled phase: %w", err)
+	}
+	// The answer holds the stored status, with a record that this pass has
+	// dropped but not written yet.
+	exp.Status.AutoDisabled = before.Status.AutoDisabled
 	return true, nil
 }
 
@@ -916,7 +952,7 @@ func setNotReady(status *experimentalv1.ExperimentStatus) {
 func (r *ExperimentReconciler) requeueIfTTLSet(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
-	if exp.Spec.TTL == nil || !isEnabled(exp) || shouldDisableDueToTTL(exp) {
+	if exp.Spec.TTL == nil || !isRunning(exp) {
 		return ctrl.Result{}, nil
 	}
 
@@ -938,32 +974,21 @@ func (r *ExperimentReconciler) requeueIfTTLSet(ctx context.Context, exp *experim
 	return ctrl.Result{RequeueAfter: requeueAfter}, nil
 }
 
-// isEnabled returns true if the experiment is enabled
+// isEnabled reports whether spec.enabled is true or unset, which is what the
+// user asked for. Whether the experiment runs is isRunning.
 func isEnabled(exp *experimentalv1.Experiment) bool {
-	if exp.Spec.Enabled == nil {
-		return true
-	}
-	return *exp.Spec.Enabled
+	return exp.Spec.Enabled == nil || *exp.Spec.Enabled
+}
+
+// isRunning reports whether nothing stops the experiment: not spec.enabled, nor
+// the end of its TTL, nor a merge or deletion of its branch.
+func isRunning(exp *experimentalv1.Experiment) bool {
+	return exp.StopCause(time.Now()) == ""
 }
 
 // shouldDisableDueToTTL checks if the experiment TTL has expired
 func shouldDisableDueToTTL(exp *experimentalv1.Experiment) bool {
-	if exp.Spec.TTL == nil {
-		return false
-	}
-
-	// Parse TTL duration
-	ttl := *exp.Spec.TTL
-	duration, err := experimentalv1.ParseTTL(ttl)
-	if err != nil {
-		return false
-	}
-
-	// Get creation time
-	creationTime := exp.CreationTimestamp.Time
-	expirationTime := creationTime.Add(duration)
-
-	return time.Now().After(expirationTime)
+	return exp.TTLExpired(time.Now())
 }
 
 // defaultClusterName is the cluster name when neither CLUSTER_NAME nor the
@@ -1116,12 +1141,11 @@ func setCondition(status *experimentalv1.ExperimentStatus, condType string, cond
 }
 
 // checkCanaryConflict reports whether another split experiment in the namespace
-// that is enabled, targets this cluster and has no spec error holds exp's host,
-// and its name. The older experiment holds the
-// host, so a new one cannot disturb one that is running. It compares
-// Experiments only, never the routing objects, so the one-experiment-per-host
-// rule holds for every traffic router. A failed list is an error, not the
-// absence of a conflict.
+// that is not stopped, targets this cluster and has no spec error holds exp's
+// host, and its name. The older experiment holds the host, so a new one cannot
+// disturb one that is running. It compares Experiments only, never the routing
+// objects, so the one-experiment-per-host rule holds for every traffic router.
+// A failed list is an error, not the absence of a conflict.
 func (r *ExperimentReconciler) checkCanaryConflict(ctx context.Context,
 	exp *experimentalv1.Experiment) (bool, string, error) {
 	peers, err := r.hostPeers(ctx, exp)
@@ -1130,7 +1154,7 @@ func (r *ExperimentReconciler) checkCanaryConflict(ctx context.Context,
 	}
 	for i := range peers {
 		peer := &peers[i]
-		if !isEnabled(peer) || !holdsHostOver(peer, exp) || specRejected(peer) {
+		if !isRunning(peer) || !holdsHostOver(peer, exp) || specRejected(peer) {
 			continue
 		}
 		// An experiment for other clusters routes nothing here, so it
@@ -1156,15 +1180,27 @@ func specRejected(exp *experimentalv1.Experiment) bool {
 }
 
 // hostClaimChanged passes the updates of an Experiment after which another one
-// on the same host may gain or lose it: a new spec, or a spec found invalid or
-// valid again. The latter changes only the status, which no generation shows.
+// on the same host may gain or lose it: a new spec, a spec found invalid or
+// valid again, or an automatic stop or its end. All but the first change only
+// the status, which no generation shows.
 var hostClaimChanged = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
 	if e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() {
 		return true
 	}
 	before, ok1 := e.ObjectOld.(*experimentalv1.Experiment)
 	after, ok2 := e.ObjectNew.(*experimentalv1.Experiment)
-	return ok1 && ok2 && specRejected(before) != specRejected(after)
+	return ok1 && ok2 && (specRejected(before) != specRejected(after) ||
+		(before.Status.Phase == experimentalv1.PhaseDisabled) != (after.Status.Phase == experimentalv1.PhaseDisabled))
+}}
+
+// stopChanged passes the updates that stop or restart an experiment without a
+// change to its spec: the git webhook server's record of a merge or deletion,
+// and the restart annotation. The generation shows neither.
+var stopChanged = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+	before, ok1 := e.ObjectOld.(*experimentalv1.Experiment)
+	after, ok2 := e.ObjectNew.(*experimentalv1.Experiment)
+	return ok1 && ok2 && (!equality.Semantic.DeepEqual(before.Status.AutoDisabled, after.Status.AutoDisabled) ||
+		before.Annotations[experimentalv1.AnnotationRestartedAt] != after.Annotations[experimentalv1.AnnotationRestartedAt])
 }}
 
 // hostPeers returns the other split experiments in exp's namespace that name
@@ -1866,7 +1902,7 @@ func (r *ExperimentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	b := ctrl.NewControllerManagedBy(mgr).
 		WithOptions(controller.Options{MaxConcurrentReconciles: 1}).
 		For(&experimentalv1.Experiment{}, builder.WithPredicates(
-			predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, deleting))).
+			predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, deleting, stopChanged))).
 		Watches(&experimentalv1.Experiment{}, handler.EnqueueRequestsFromMapFunc(r.experimentsForHost),
 			builder.WithPredicates(hostClaimChanged)).
 		Owns(&appsv1.Deployment{}).

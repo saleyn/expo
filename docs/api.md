@@ -77,8 +77,10 @@ routing and automatic cleanup.
 - **host** (string): Hostname that split mode weights; the production Ingress or `HTTPRoute` must serve it
 
 #### Lifecycle Management
-- **enabled** (boolean, default: true): Whether experiment is active. Set to
-  false to disable and cleanup
+- **enabled** (boolean, default: true): Whether you want the experiment to run.
+  Set to false to disable and cleanup. Expo never changes this field, so it can
+  read `true` on an experiment that Expo stopped; `status.phase` says whether it
+  runs. See [Cleanup](#cleanup)
 - **ttl** (string): Time-to-live (e.g., `7d`, `48h`, `1h30m`), counted from
   the experiment's creation. After TTL expires, experiment auto-disables. The
   value must be a positive duration in one of two forms:
@@ -135,6 +137,8 @@ routing and automatic cleanup.
     - **parentRef** (string): The parent Gateway that was examined, as
       `namespace/name`
 - **message** (string): Human-readable error or status message
+- **autoDisabled** (object): Set when a merge or a deletion of the branch stopped
+  the experiment: `reason` (`merge` or `branch_delete`), `branch` and `time`
 - **observedGeneration** (integer): Reflects the generation of the most recently
   observed Experiment
 
@@ -673,13 +677,24 @@ spec:
 **Automatic (TTL):**
 - Experiment auto-disables after TTL expires
 - All resources removed in single reconciliation
+- Raising `ttl` beyond the experiment's age starts it again
+
+**Automatic (git webhook):**
+- The branch is deleted, or merged with `disableOnMerge: true`
+- `status.autoDisabled` records the event. It stops the experiment until
+  `expo enable <name>`, a change of `branch`, or `enabled: false` followed by
+  `true`. A later merge or deletion event stops it again
+
+An automatic stop sets `status.phase` to `Disabled` and leaves `spec.enabled` as
+it was applied. Applying the same file again, a Helm upgrade or a GitOps sync
+therefore does not restart the experiment, and a self-healing GitOps tool sees no
+drift. The record is lost when the Experiment is deleted and created again.
 
 **Manual:**
 - Set `enabled: false`
 - Delete resource with `kubectl delete experiment <name>`. A split experiment
   keeps its finalizer until the controller has removed its routing, so no route
   sends traffic to its Service after Kubernetes deletes it
-- Branch deletion via webhook (if configured)
 
 **Leaving the cluster:** when a change to `targetClusters` drops the cluster,
 the controller there removes the experiment's workload, routing, Service and

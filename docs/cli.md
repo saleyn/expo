@@ -250,6 +250,9 @@ experiment-dyn-payment-retry  Running  yes      split(10%)  3/3   10d  2027-01-0
 experiment-dyn-auth-upgrade   Running  yes      all         1/1   3d   2026-12-26 11:02:00 EST  1d
 ```
 
+`ENABLED` is `no` when `enabled` is `false`, and also when the TTL has ended or the
+branch was merged or deleted.
+
 `EXPIRES` is the creation time plus `ttl`, in local time with its zone
 abbreviation. With `--utc`, it is shown in UTC. Experiments without a `ttl`
 show `-`.
@@ -386,13 +389,32 @@ expo disable experiment-dyn-auth-upgrade -n production --force
 - ✓ Pods are terminated
 - ✓ Deployment/StatefulSet is deleted
 - ✓ Services and Ingresses are removed
-- ✓ ConfigMaps are preserved for auditing
+- ✓ The ConfigMap is removed; the Experiment stays, with its `config`
 
 **Flags:**
 
 - `-n, --namespace string` - Kubernetes namespace (default: "default")
 - `-f, --force` - Skip confirmation prompt
 - `--aliases` - Shorter commands: `stop`, `cleanup`
+
+### Enable Experiment
+
+Start an experiment again that was disabled, or that Expo stopped because its
+branch was merged or deleted:
+
+```bash
+expo enable <name> [flags]
+```
+
+An experiment whose TTL has ended is refused: raise its `ttl`, which counts from
+the creation, or delete it and apply it again.
+
+`expo apply` does not restart an experiment that Expo stopped. It updates the
+spec and prints a warning that says how to start it.
+
+**Flags:**
+
+- `-n, --namespace string` - Kubernetes namespace (default: "default")
 
 ## Common Workflows
 
@@ -503,7 +525,7 @@ expo get <name> -o json | grep -A 5 "conditions"
 
 ```bash
 # Check if experiment is disabled
-expo get <name> | grep "enabled"
+expo get <name> | grep "phase"
 
 # Force cleanup
 expo disable <name> --force

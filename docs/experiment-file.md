@@ -134,7 +134,7 @@ match the CRD exactly.
 | `match` | object | none | no | Header or cookie rule, split mode only. See [Match Rules](#match-rules). |
 | `experimentGroup` | string, kebab-case, up to 63 characters | none | no | Gateway backend and split mode only. Experiments in one group share a membership tag across services. See [tag propagation](tag-propagation.md). |
 | `config` | map of string to string | none | no | Settings for the experiment. Dynamic mode mounts them as files under `/etc/config`; synced mode sets them as environment variables. See [Experiment Configuration](config-overrides.md). |
-| `enabled` | boolean | `true` | no | `false` disables the experiment without deleting it. |
+| `enabled` | boolean | `true` | no | `false` disables the experiment without deleting it. `true` does not restart one whose TTL ended or whose branch was merged or deleted; see [the API reference](api.md#cleanup). |
 | `ttl` | duration string | none (no expiry) | no | Dynamic mode only. A positive duration such as `7d`, `48h` or `1h30m`; see [the API reference](api.md#lifecycle-management) for the accepted syntax. |
 | `disableOnMerge` | boolean | unset | no | When `true`, the git webhook server disables the experiment when a merge event arrives for its branch. See [Webhook Setup](webhook-setup.md). |
 | `gitProvider` | `github`, `gitlab` or `gitea` | unset | no | When set, the git webhook server applies only events from that provider. |

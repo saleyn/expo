@@ -62,8 +62,9 @@ var _ = Describe("TTL auto-disable metric", func() {
 		Expect(handled).To(BeTrue())
 		Expect(testutil.ToFloat64(counter)).To(Equal(before + 1))
 
-		// The disabled spec is what a later reconcile reads, so the expiry branch
-		// is not entered again.
+		// The stored experiment has not expired, so a later pass runs
+		// it and counts nothing. TestTTLStopLeavesTheSpec covers one
+		// that stays expired.
 		_, err = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(testutil.ToFloat64(counter)).To(Equal(before + 1))

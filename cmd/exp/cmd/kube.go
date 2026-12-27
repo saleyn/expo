@@ -87,8 +87,9 @@ func humanAge(age time.Duration) string {
 	}
 }
 
-// isEnabled reports whether an experiment is enabled. An unset spec.enabled counts as enabled,
-// as the controller treats it.
+// isEnabled reports whether nothing stops an experiment, as the controller
+// decides it. spec.enabled alone does not tell: it stays true when the TTL ends
+// or the branch is merged or deleted.
 func isEnabled(exp *experimentalv1.Experiment) bool {
-	return exp.Spec.Enabled == nil || *exp.Spec.Enabled
+	return exp.StopCause(time.Now()) == ""
 }

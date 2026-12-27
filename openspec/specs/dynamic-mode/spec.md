@@ -38,7 +38,7 @@ For `mode: dynamic` experiments, the `ttl` field triggers automatic disablement 
 
 #### Scenario: TTL auto-disables experiment
 - **WHEN** an experiment with `mode: dynamic` and `ttl: "24h"` is created
-- **THEN** after 24 hours, Expo automatically sets `enabled: false`
+- **THEN** after 24 hours, Expo sets `status.phase: Disabled` and leaves `spec.enabled` unchanged
 - **AND** all associated resources (Deployment, Service, Ingress, ConfigMap) are removed
 
 #### Scenario: TTL does not trigger without being set

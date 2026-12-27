@@ -136,7 +136,16 @@ var _ = Describe("Expo metrics against the API server", func() {
 			ttl.CreationTimestamp = metav1.NewTime(time.Now().Add(-48 * time.Hour))
 			return reconciler.handleTTLExpiration(ctx, ttl)
 		}, 10*time.Second, 100*time.Millisecond).Should(BeTrue())
-		// Reconcile writes the status of a disabled experiment.
+		// The stored creation time is recent, so a background pass
+		// would run the experiment again. Disabling it keeps the status
+		// below.
+		Eventually(func() error {
+			if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(ttl), ttl); err != nil {
+				return err
+			}
+			ttl.Spec.Enabled = new(false)
+			return k8sClient.Update(ctx, ttl)
+		}, 10*time.Second, 100*time.Millisecond).Should(Succeed())
 		setStatus(ttl, experimentalv1.ExperimentStatus{Phase: experimentalv1.PhaseDisabled})
 
 		Expect(testutil.ToFloat64(counter)).To(Equal(before + 1))

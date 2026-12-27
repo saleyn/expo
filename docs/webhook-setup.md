@@ -166,6 +166,19 @@ branch: feature/payment-retry
 disableOnMerge: true   # Disabled when the branch's PR is merged
 ```
 
+### Restarting an Experiment
+
+A merge or a deletion stops the experiment through its status and leaves
+`spec.enabled` alone, so applying the file again or a GitOps sync does not restart
+it. To run it again:
+
+```bash
+expo enable <name> -n <namespace>
+```
+
+A later merge or deletion of the branch stops it again, and so does a delivery
+that is sent again from the provider's page.
+
 ### Webhook Secrets
 
 Secrets are not set on individual experiments. Each git provider has one secret for the whole

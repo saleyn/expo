@@ -40,9 +40,11 @@ const (
 // chartOnlyGlobals are globals keys that only the Helm chart reads. expo apply
 // and expo lint ignore them, so one shared globals file can serve both.
 var chartOnlyGlobals = map[string]bool{
-	"registry":        true,
-	"defaultReplicas": true,
-	"containerPort":   true,
+	"registry":         true,
+	"defaultReplicas":  true,
+	"containerPort":    true,
+	"ingressClassName": true,
+	"ingressPaths":     true,
 }
 
 // identityKeys identify one experiment, so globals cannot set them.

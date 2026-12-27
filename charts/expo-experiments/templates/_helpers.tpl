@@ -52,3 +52,18 @@ with the branch as the tag, as the docs describe.
 {{- printf "%s:%s" .globals.registry (regexReplaceAll "/" .entry.branch "-") -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+expo.replicas returns the entry's replicas, else globals.defaultReplicas, else 1.
+The sprig default function takes 0 for unset, so the keys are tested instead:
+replicas: 0 is a valid way to keep an experiment without pods.
+*/}}
+{{- define "expo.replicas" -}}
+{{- if not (kindIs "invalid" .entry.replicas) -}}
+{{- .entry.replicas -}}
+{{- else if not (kindIs "invalid" .globals.defaultReplicas) -}}
+{{- .globals.defaultReplicas -}}
+{{- else -}}
+1
+{{- end -}}
+{{- end -}}

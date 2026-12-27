@@ -25,6 +25,7 @@ globals:
   registry: ghcr.io/my-org/my-app   # chart only
   defaultReplicas: 1                # chart only
   containerPort: 8080               # chart only
+  ingressClassName: nginx           # chart only; synced split entries
   traffic: none
   trafficPercent: 10
   workloadType: Deployment

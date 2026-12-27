@@ -17,7 +17,7 @@ metadata:
   name: experiment-viewer-role
 rules:
 - apiGroups:
-  - experimental.experimental.k8s.io
+  - expo.aleynikov.org
   resources:
   - experiments
   verbs:
@@ -25,7 +25,7 @@ rules:
   - list
   - watch
 - apiGroups:
-  - experimental.experimental.k8s.io
+  - expo.aleynikov.org
   resources:
   - experiments/status
   verbs:

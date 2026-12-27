@@ -68,7 +68,8 @@ routing and automatic cleanup.
   first matching pod's spec becomes the experiment's pod template: node-specific
   fields (`nodeName`, `priority`, ephemeral containers, the injected
   `kube-api-access-*` token volume) are dropped, and `image`, when set, replaces
-  the image of the first container. In `all` mode the experiment pods also carry
+  the image of the main container: the one that the pod's
+  `kubectl.kubernetes.io/default-container` annotation names, else the first. In `all` mode the experiment pods also carry
   the baseline pod's labels, so the production Service selects them. Pods
   labelled `experiment` are never treated as baseline pods
 - **targetClusters** ([]string): Clusters where experiment runs (empty = all
@@ -168,7 +169,7 @@ validation rules.
 | **True** | Experiment name, cluster targeting, baseline selector, and traffic configuration are all valid |
 | **False** | One or more validation checks failed |
 | **Reason** | One of: `Valid`, `NamingConventionError`, `NameError`, `TTLError`, `ClusterTargetingError`, `BaselineSelectorError`, `BaselineVolumeError`, `TrafficModeError`, `ImagePolicyError`, `TrafficLimitError` |
-| **Watch For** | SpecValid=false with reason `BaselineSelectorError` means no pods match the selector; `BaselineVolumeError` means the baseline pod mounts a writable persistent volume claim and the manager runs without `--allow-baseline-claims`; `ClusterTargetingError` means experiment targets different cluster; `ImagePolicyError` means `image` is outside `--allowed-image-registries`; `TrafficLimitError` means `trafficPercent` is above `--max-traffic-percent`; `TTLError` means `ttl` is not a positive duration; `NameError` means the name is longer than 59 characters (52 for a StatefulSet), so the experiment Service or the StatefulSet's pod names would exceed 63 |
+| **Watch For** | SpecValid=false with reason `BaselineSelectorError` means no pods match the selector; `BaselineVolumeError` means the baseline pod mounts a writable persistent volume claim and the manager runs without `--allow-baseline-claims`, or it mounts a volume at `/etc/config` while `config` is set; `ClusterTargetingError` means experiment targets different cluster; `ImagePolicyError` means `image` is outside `--allowed-image-registries`; `TrafficLimitError` means `trafficPercent` is above `--max-traffic-percent`; `TTLError` means `ttl` is not a positive duration; `NameError` means the name is longer than 59 characters (52 for a StatefulSet), so the experiment Service or the StatefulSet's pod names would exceed 63 |
 
 A spec error takes the experiment out of production traffic: its split routing
 is removed, and in `all` mode its workload is deleted, because its pods are in
@@ -499,6 +500,12 @@ field names a backend.
 | `gateway` | Adds the experiment Service to the production `HTTPRoute` for `host`, and restores the route when the experiment stops. It never creates or deletes a route. With `experimentGroup`, it also adds tag rules to the `internal` route. | Gateway API CRDs, a Gateway implementation, and exactly one `HTTPRoute` in the experiment's namespace that lists `host` in `spec.hostnames` and is not annotated `expo.aleynikov.org/tag-role: internal` |
 | `auto` | Resolves once at startup to `gateway` when the cluster serves `HTTPRoute` (`gateway.networking.k8s.io/v1`), and to `nginx` otherwise. The resolved backend is in the manager log and the `TrafficRouted` message. | |
 
+> **ingress-nginx is retired.** Kubernetes ended its maintenance in March 2026,
+> with no security fixes after that; see the
+> [announcement](https://www.kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/).
+> For new installations use `gateway`. See
+> [Switch to the gateway backend](howto-gateway-backend.md).
+
 An explicit `--traffic-backend=gateway` on a cluster without the `HTTPRoute`
 kind stops the manager at startup.
 
@@ -586,7 +593,7 @@ and no weight to set; the share follows from the pod counts.
 2. The first matching production pod becomes the template for the experiment's
    pods, without the fields that belong to that one pod (`nodeName`, `priority`,
    ephemeral containers, the injected `kube-api-access-*` token volume). If
-   `image` is set, it replaces the image of the first container; otherwise the
+   `image` is set, it replaces the image of the main container; otherwise the
    experiment runs the production image. Pods labelled `experiment` are never
    used as the template.
 3. The experiment's pods get the labels in `baselineSelector`, so every Service

@@ -10,5 +10,11 @@ globals:
   namespace: ""         # namespace for entries that do not set one
   defaultReplicas: 1
   containerPort: 8080
+  # Class and paths of the canary Ingress of synced split entries. They must be
+  # those of the production Ingress for the host. An entry can set its own.
+  # ingressClassName: nginx
+  # ingressPaths:
+  # - path: /
+  #   pathType: Prefix
 
 experiments: []

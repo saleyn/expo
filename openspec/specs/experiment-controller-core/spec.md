@@ -109,6 +109,10 @@ reconcile the refused experiment when the host becomes free.
   a canary already exists on that host
 - **AND** the first experiment keeps its status and its traffic
 
+#### Scenario: The older experiment cannot use the host
+- **WHEN** the older experiment on a host has a spec error or targets only other clusters
+- **THEN** it does not hold the host, and the newer experiment gets its split
+
 #### Scenario: The host becomes free
 - **WHEN** the experiment that holds the host is disabled or deleted
 - **THEN** the refused experiment is reconciled and its split is written
@@ -170,6 +174,10 @@ disabled or deleted, all its supporting resources are also removed.
   deleted)
 - **THEN** the experiment Deployment/StatefulSet, ConfigMap, Service, and
   Ingress all are removed in a single reconciliation
+
+#### Scenario: Routing cannot be removed
+- **WHEN** an Experiment is disabled and removing its split routing fails
+- **THEN** its workload and Service stay until the routing is removed
 
 ### Requirement: Controller enforces gating conditions consistently
 
@@ -277,6 +285,14 @@ be a spec error with reason `BaselineVolumeError`, unless the manager runs with
 - **WHEN** the baseline pod mounts the claim `data-db-0` for writing
 - **THEN** `SpecValid` is False with reason `BaselineVolumeError` and no
   workload is created
+
+### Requirement: The experiment image goes into the application container
+
+In a pod copied from a baseline, `image`, `config` and the Service port MUST apply to the container that the baseline pod's `kubectl.kubernetes.io/default-container` annotation names, else to the first one.
+
+#### Scenario: A sidecar comes first
+- **WHEN** the baseline pod lists `istio-proxy` before `app` and its annotation names `app`
+- **THEN** the experiment image replaces the image of `app` only
 
 ### Requirement: Controller sets ControllerActive status condition
 

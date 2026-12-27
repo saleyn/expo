@@ -120,7 +120,7 @@ flowchart TD
   get -- no --> gone[Undo split routing<br/>left on production routes]
   get -- being deleted --> fin[Undo split routing,<br/>then remove the finalizer]
   get -- yes --> enabled{enabled?}
-  enabled -- no --> cleanup[Phase Disabled;<br/>delete workload and ConfigMap,<br/>undo routing, delete Service]
+  enabled -- no --> cleanup[Phase Disabled;<br/>undo routing, then delete<br/>workload, ConfigMap and Service]
   enabled -- yes --> ttl{TTL<br/>expired?}
   ttl -- yes --> disable[Set enabled: false]
   ttl -- no --> validate[Validate cluster names,<br/>target cluster, traffic mode,<br/>image policy, traffic limit,<br/>baseline selector]
@@ -240,7 +240,13 @@ it is. An object that the spec no longer needs, such as the Deployment after
 `workloadType` becomes `StatefulSet`, or the ConfigMap after `config` is
 removed, is deleted in the next pass.
 
-**The Service port.** `NAME-svc` targets the port of the first container: the
+**The main container.** `image`, `config` and the Service port apply to one
+container of a copied baseline: the one that the pod's
+`kubectl.kubernetes.io/default-container` annotation names, else the first.
+Istio's injector sets the annotation, so an `istio-proxy` that comes first is left
+alone.
+
+**The Service port.** `NAME-svc` targets the port of the main container: the
 one named `http`, else the first TCP port, else 8080.
 
 **The workload.** With `baselineSelector`, the experiment copies the pod spec of
@@ -383,8 +389,9 @@ flowchart LR
 the same weight. The older experiment holds the host, and the reconciler refuses
 the newer one, so a newcomer cannot disturb an experiment that is running. Of
 two created in the same second, the one whose name sorts first holds it. When
-the holder is disabled, deleted or moved to another host, the refused one is
-reconciled and takes over. An older experiment that is enabled again, or moved
+the holder is disabled, deleted, moved to another host or found to have a spec
+error, the refused one is reconciled and takes over. An experiment that targets
+only other clusters does not hold a host in this one. An older experiment that is enabled again, or moved
 to the host, takes it back. The check compares Experiment specs, before any
 router runs, so the rule is the same on every backend. The comparison is safe
 because the controller runs one worker (`MaxConcurrentReconciles: 1`), so two

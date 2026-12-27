@@ -538,6 +538,10 @@ The experiment copies that pod, so it would write to production's data.
 without such a claim. When sharing the claim is intended, start the manager
 with `--allow-baseline-claims`.
 
+The same reason is reported when `config` is set and the baseline container
+already mounts a volume at `/etc/config`. Remove `config`, or select another
+baseline.
+
 #### Baseline Selector Error
 
 **Symptom:** `SpecValid=false` with reason `BaselineSelectorError`
@@ -627,7 +631,8 @@ Host api.example.com already in use by experiment experiment-dyn-other-feature
 
 **Root cause:** An older split-mode experiment is using the same hostname. It
 keeps the host, and this one gets no traffic. When the older one is disabled,
-deleted or moved to another host, this one starts by itself.
+deleted, moved to another host or fails with a spec error, this one starts by
+itself. An experiment that targets only other clusters never holds a host here.
 
 **Solution:**
 ```bash

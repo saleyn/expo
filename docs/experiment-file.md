@@ -87,8 +87,8 @@ to use another file. Helm cannot search directories, so pass the file with
 helm template expo charts/expo-experiments -f config/globals.yaml -f experiments/checkout.yaml
 ```
 
-The chart-only keys (`registry`, `defaultReplicas`, `containerPort`) are read by
-the chart only. `expo apply` and `expo lint` ignore them, so one shared file
+The chart-only keys (`registry`, `defaultReplicas`, `containerPort`,
+`ingressClassName`, `ingressPaths`) are read by the chart only. `expo apply` and `expo lint` ignore them, so one shared file
 works with all three tools. A misspelled key is still an error in `expo apply`.
 
 ## Top-Level Keys
@@ -197,6 +197,11 @@ entry keys as the table above, with these differences:
 - `mode` on an entry, or in `globals`, can be `synced` or `dynamic`.
 - The `globals` block can also set `registry`, `defaultReplicas` and
   `containerPort`, which apply to synced entries.
+- `ingressClassName` and `ingressPaths` set the class and the paths of the canary
+  Ingress of synced split entries, in `globals` or on an entry. They must be
+  those of the production Ingress for the host, or ingress-nginx does not split
+  its traffic. The default is path `/` and no class. Dynamic entries ignore both,
+  because the controller copies them from the production Ingress.
 - `containerPort` defaults to `8080` for synced entries. It sets the container
   and Service target port.
 - `expo lint` and the chart read every key in the table above. Lint accepts

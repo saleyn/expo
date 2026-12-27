@@ -388,10 +388,12 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 		if exp.Status.Phase != experimentalv1.PhaseDisabled {
 			patch := client.MergeFrom(exp.DeepCopy())
 			exp.Status.Phase = experimentalv1.PhaseDisabled
+			exp.Status.ObservedGeneration = exp.Generation
 			if err := r.Status().Patch(ctx, exp, patch); err != nil {
 				return ctrl.Result{}, err
 			}
 		}
+		exp.Status.ObservedGeneration = exp.Generation
 		r.recordTrafficBackend(exp)
 		if err := r.cleanupResources(ctx, exp); err != nil {
 			return ctrl.Result{}, err
@@ -399,6 +401,10 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 		return ctrl.Result{}, nil
 	}
 
+	// Recorded for every pass, not only a successful one: a tool that waits
+	// for the generation must also learn that a new spec was seen and
+	// failed.
+	exp.Status.ObservedGeneration = exp.Generation
 	initializeStatus(exp)
 	r.recordTrafficBackend(exp)
 
@@ -456,6 +462,13 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 			return ctrl.Result{}, err
 		}
 		return r.failBaseline(ctx, exp, "BaselineSelectorError", "Baseline selector", err)
+	}
+	if len(exp.Spec.Config) > 0 && len(baselinePods) > 0 {
+		if volume := volumeAtConfigPath(&baselinePods[0]); volume != "" {
+			return r.failBaseline(ctx, exp, "BaselineVolumeError", "Baseline volume", fmt.Errorf(
+				"baseline pod %s mounts volume %s at %s, where spec.config is mounted; remove config or use another baseline",
+				baselinePods[0].Name, volume, configMountPath))
+		}
 	}
 	if !r.AllowBaselineClaims && len(baselinePods) > 0 {
 		if claims := writableClaims(&baselinePods[0].Spec); len(claims) > 0 {
@@ -624,7 +637,7 @@ const defaultContainerPort = 8080
 const httpPortName = "http"
 
 // servicePort returns the container port that the experiment Service targets:
-// the port named http of the first container, else its first TCP port, else
+// the port named http of the main container, else its first TCP port, else
 // defaultContainerPort. A workload copied from a baseline listens where the
 // baseline does. The workload watch reconciles again once a new workload is in
 // the cache, and no traffic is split before then.
@@ -634,7 +647,8 @@ func (r *ExperimentReconciler) servicePort(ctx context.Context, exp *experimenta
 		return defaultContainerPort
 	}
 	port := int32(0)
-	for _, p := range template.Spec.Containers[0].Ports {
+	main := mainContainer(template.Annotations, template.Spec.Containers)
+	for _, p := range template.Spec.Containers[main].Ports {
 		if p.Protocol != "" && p.Protocol != corev1.ProtocolTCP {
 			continue
 		}
@@ -659,7 +673,6 @@ func initializeStatus(exp *experimentalv1.Experiment) {
 	}
 
 	exp.Status.Phase = experimentalv1.PhasePending
-	exp.Status.ObservedGeneration = exp.Generation
 	setCondition(&exp.Status, "Reconciling", metav1.ConditionTrue, "Starting", "Experiment reconciliation started")
 }
 
@@ -865,7 +878,6 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 // the status.
 func (r *ExperimentReconciler) updateReconcilationStatus(ctx context.Context, exp *experimentalv1.Experiment) {
 	exp.Status.Phase = experimentalv1.PhaseRunning
-	exp.Status.ObservedGeneration = exp.Generation
 	setCondition(&exp.Status, "Reconciling", metav1.ConditionFalse, "Complete", "Experiment reconciliation complete")
 
 	// Set Ready condition based on all prerequisites
@@ -1103,8 +1115,9 @@ func setCondition(status *experimentalv1.ExperimentStatus, condType string, cond
 	})
 }
 
-// checkCanaryConflict reports whether another enabled split experiment in the
-// namespace holds exp's host, and its name. The older experiment holds the
+// checkCanaryConflict reports whether another split experiment in the namespace
+// that is enabled, targets this cluster and has no spec error holds exp's host,
+// and its name. The older experiment holds the
 // host, so a new one cannot disturb one that is running. It compares
 // Experiments only, never the routing objects, so the one-experiment-per-host
 // rule holds for every traffic router. A failed list is an error, not the
@@ -1116,12 +1129,43 @@ func (r *ExperimentReconciler) checkCanaryConflict(ctx context.Context,
 		return false, "", err
 	}
 	for i := range peers {
-		if isEnabled(&peers[i]) && holdsHostOver(&peers[i], exp) {
-			return true, peers[i].Name, nil
+		peer := &peers[i]
+		if !isEnabled(peer) || !holdsHostOver(peer, exp) || specRejected(peer) {
+			continue
+		}
+		// An experiment for other clusters routes nothing here, so it
+		// cannot hold the host. The same Experiments are often synced
+		// to several clusters, each with its own targetClusters.
+		elsewhere, err := r.validateTargetCluster(ctx, peer)
+		if err != nil {
+			return false, "", err
+		}
+		if !elsewhere {
+			return true, peer.Name, nil
 		}
 	}
 	return false, "", nil
 }
+
+// specRejected reports whether the controller found a spec error in the current
+// spec of exp. Such an experiment is out of traffic, so it does not hold its
+// host. One whose spec was not checked yet does: it may well be valid.
+func specRejected(exp *experimentalv1.Experiment) bool {
+	return exp.Status.ObservedGeneration == exp.Generation &&
+		meta.IsStatusConditionFalse(exp.Status.Conditions, experimentalv1.ConditionSpecValid)
+}
+
+// hostClaimChanged passes the updates of an Experiment after which another one
+// on the same host may gain or lose it: a new spec, or a spec found invalid or
+// valid again. The latter changes only the status, which no generation shows.
+var hostClaimChanged = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+	if e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() {
+		return true
+	}
+	before, ok1 := e.ObjectOld.(*experimentalv1.Experiment)
+	after, ok2 := e.ObjectNew.(*experimentalv1.Experiment)
+	return ok1 && ok2 && specRejected(before) != specRejected(after)
+}}
 
 // hostPeers returns the other split experiments in exp's namespace that name
 // exp's host.
@@ -1290,11 +1334,17 @@ func (r *ExperimentReconciler) reconcileWorkload(ctx context.Context, exp *exper
 	// first: its pods carry the labels that the experiment Service selects.
 	switch exp.Spec.WorkloadType {
 	case experimentalv1.WorkloadTypeDeployment:
+		if err := r.withdrawBeforeReplacing(ctx, exp, &appsv1.StatefulSet{}); err != nil {
+			return err
+		}
 		if err := r.deleteStatefulSet(ctx, exp); err != nil {
 			return err
 		}
 		return r.reconcileDeployment(ctx, exp, baselinePods)
 	case experimentalv1.WorkloadTypeStatefulSet:
+		if err := r.withdrawBeforeReplacing(ctx, exp, &appsv1.Deployment{}); err != nil {
+			return err
+		}
 		if err := r.deleteOwned(ctx, exp, &appsv1.Deployment{}, exp.Name); err != nil {
 			return fmt.Errorf("failed to delete Deployment: %w", err)
 		}
@@ -1305,6 +1355,25 @@ func (r *ExperimentReconciler) reconcileWorkload(ctx context.Context, exp *exper
 	default:
 		return fmt.Errorf("unsupported workload type: %s", exp.Spec.WorkloadType)
 	}
+}
+
+// withdrawBeforeReplacing undoes exp's split routing when old, its workload of
+// the former type, still exists. The new workload has no ready pod yet, so the
+// routing would send requests to a Service without pods. It is written again
+// once a pod is ready.
+func (r *ExperimentReconciler) withdrawBeforeReplacing(ctx context.Context, exp *experimentalv1.Experiment,
+	old client.Object) error {
+	if err := r.Get(ctx, client.ObjectKeyFromObject(exp), old); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if !ownsObject(exp, old) {
+		return nil
+	}
+	router := r.trafficRouter()
+	if err := router.CleanupSplit(ctx, exp); err != nil {
+		return fmt.Errorf("failed to remove split routing before replacing the workload: %w", err)
+	}
+	return nil
 }
 
 // deleteStatefulSet deletes the experiment's StatefulSet and the headless
@@ -1427,206 +1496,96 @@ func (r *ExperimentReconciler) getPodTemplateFromBaseline(ctx context.Context, e
 	// explicit image the baseline image is kept: the derived default names an
 	// image that the baseline application does not publish.
 	if exp.Spec.Image != nil && len(podSpec.Containers) > 0 {
-		podSpec.Containers[0].Image = *exp.Spec.Image
-		log.V(1).Info("Applied experiment image to baseline template", "container", podSpec.Containers[0].Name, "image", *exp.Spec.Image)
+		main := mainContainer(baselinePod.Annotations, podSpec.Containers)
+		podSpec.Containers[main].Image = *exp.Spec.Image
+		log.V(1).Info("Applied experiment image to baseline template", "container", podSpec.Containers[main].Name, "image", *exp.Spec.Image)
 	}
 	return podSpec, nil
 }
 
+// podTemplate returns the pod template of the experiment's workload: a copy of
+// the baseline pod's spec when baselineSelector is set, else a single container
+// with the experiment's image. The keys of spec.config are mounted into its
+// main container.
+func (r *ExperimentReconciler) podTemplate(ctx context.Context, exp *experimentalv1.Experiment,
+	baselinePods []corev1.Pod) (corev1.PodTemplateSpec, error) {
+	template := corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: podTemplateLabels(exp, ownedLabels(exp))}}
+	spec, err := r.getPodTemplateFromBaseline(ctx, exp, baselinePods)
+	if err != nil {
+		logf.FromContext(ctx).Error(err, "Failed to get baseline pod template")
+		return template, err
+	}
+	if spec != nil {
+		template.Spec = *spec
+		// The annotation tells servicePort, and kubectl, which
+		// container is the application, as on the baseline pod.
+		if name := baselinePods[0].Annotations[defaultContainerAnnotation]; name != "" {
+			template.Annotations = map[string]string{defaultContainerAnnotation: name}
+		}
+	} else {
+		template.Spec.Containers = []corev1.Container{{
+			Name:  labelValueExperiment,
+			Image: r.experimentImage(exp),
+			Ports: []corev1.ContainerPort{{Name: httpPortName, ContainerPort: defaultContainerPort}},
+		}}
+	}
+	if len(exp.Spec.Config) > 0 {
+		main := mainContainer(template.Annotations, template.Spec.Containers)
+		mountConfig(&template.Spec, main, configMapNameFor(exp))
+	}
+	return template, nil
+}
+
+// replicasOf returns the number of pods the experiment asks for.
+func replicasOf(exp *experimentalv1.Experiment) int32 {
+	if exp.Spec.Replicas == nil {
+		return 1
+	}
+	return *exp.Spec.Replicas
+}
+
 // reconcileDeployment creates or updates the experiment Deployment
 func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *experimentalv1.Experiment, baselinePods []corev1.Pod) error {
-	log := logf.FromContext(ctx)
-
-	deploymentName := exp.Name
-	replicas := int32(1)
-	if exp.Spec.Replicas != nil {
-		replicas = *exp.Spec.Replicas
-	}
-
-	image := r.experimentImage(exp)
-
-	labels := ownedLabels(exp)
-
-	// Get baseline pod template if specified
-	var podSpec corev1.PodSpec
-	baselinePodSpec, err := r.getPodTemplateFromBaseline(ctx, exp, baselinePods)
+	template, err := r.podTemplate(ctx, exp, baselinePods)
 	if err != nil {
-		log.Error(err, "Failed to get baseline pod template")
 		return err
 	}
-
-	if baselinePodSpec != nil {
-		podSpec = *baselinePodSpec
-		log.Info("Using baseline pod template for deployment", "deployment", deploymentName)
-	} else {
-		podSpec = corev1.PodSpec{
-			Containers: []corev1.Container{
-				{
-					Name:  labelValueExperiment,
-					Image: image,
-					Ports: []corev1.ContainerPort{
-						{
-							Name:          httpPortName,
-							ContainerPort: 8080,
-						},
-					},
-				},
-			},
-		}
-	}
-
+	replicas := replicasOf(exp)
 	deployment := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      deploymentName,
-			Namespace: exp.Namespace,
-			Labels:    labels,
-		},
+		ObjectMeta: metav1.ObjectMeta{Name: exp.Name, Namespace: exp.Namespace, Labels: ownedLabels(exp)},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
-			Selector: &metav1.LabelSelector{
-				MatchLabels: map[string]string{
-					experimentNameLabelKey: exp.Name,
-				},
-			},
-			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{
-					Labels: podTemplateLabels(exp, labels),
-				},
-				Spec: podSpec,
-			},
+			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{experimentNameLabelKey: exp.Name}},
+			Template: template,
 		},
 	}
-
-	// Add ConfigMap volume if config exists
-	if len(exp.Spec.Config) > 0 {
-		configMapName := configMapNameFor(exp)
-		deployment.Spec.Template.Spec.Volumes = append(
-			deployment.Spec.Template.Spec.Volumes,
-			corev1.Volume{
-				Name: configVolumeName,
-				VolumeSource: corev1.VolumeSource{
-					ConfigMap: &corev1.ConfigMapVolumeSource{
-						LocalObjectReference: corev1.LocalObjectReference{
-							Name: configMapName,
-						},
-					},
-				},
-			},
-		)
-
-		deployment.Spec.Template.Spec.Containers[0].VolumeMounts = append(
-			deployment.Spec.Template.Spec.Containers[0].VolumeMounts,
-			corev1.VolumeMount{
-				Name:      configVolumeName,
-				MountPath: "/etc/config",
-			},
-		)
-	}
-
 	if err := r.applyOwned(ctx, exp, deployment); err != nil {
 		return fmt.Errorf("failed to apply Deployment: %w", err)
 	}
-
-	log.Info("Deployment reconciled", "deployment", deploymentName, "replicas", replicas)
+	logf.FromContext(ctx).Info("Deployment reconciled", "deployment", exp.Name, "replicas", replicas)
 	return nil
 }
 
 // reconcileStatefulSet creates or updates the experiment StatefulSet
 func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *experimentalv1.Experiment, baselinePods []corev1.Pod) error {
-	log := logf.FromContext(ctx)
-
-	statefulSetName := exp.Name
-	replicas := int32(1)
-	if exp.Spec.Replicas != nil {
-		replicas = *exp.Spec.Replicas
-	}
-
-	image := r.experimentImage(exp)
-
-	labels := ownedLabels(exp)
-
-	// Get baseline pod template if specified
-	var podSpec corev1.PodSpec
-	baselinePodSpec, err := r.getPodTemplateFromBaseline(ctx, exp, baselinePods)
+	template, err := r.podTemplate(ctx, exp, baselinePods)
 	if err != nil {
-		log.Error(err, "Failed to get baseline pod template")
 		return err
 	}
-
-	if baselinePodSpec != nil {
-		podSpec = *baselinePodSpec
-		log.Info("Using baseline pod template for statefulset", "statefulset", statefulSetName)
-	} else {
-		podSpec = corev1.PodSpec{
-			Containers: []corev1.Container{
-				{
-					Name:  labelValueExperiment,
-					Image: image,
-					Ports: []corev1.ContainerPort{
-						{
-							Name:          httpPortName,
-							ContainerPort: 8080,
-						},
-					},
-				},
-			},
-		}
-	}
-
+	replicas := replicasOf(exp)
 	statefulSet := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      statefulSetName,
-			Namespace: exp.Namespace,
-			Labels:    labels,
-		},
+		ObjectMeta: metav1.ObjectMeta{Name: exp.Name, Namespace: exp.Namespace, Labels: ownedLabels(exp)},
 		Spec: appsv1.StatefulSetSpec{
 			Replicas:    &replicas,
 			ServiceName: headlessNameFor(exp),
-			Selector: &metav1.LabelSelector{
-				MatchLabels: map[string]string{
-					experimentNameLabelKey: exp.Name,
-				},
-			},
-			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{
-					Labels: podTemplateLabels(exp, labels),
-				},
-				Spec: podSpec,
-			},
+			Selector:    &metav1.LabelSelector{MatchLabels: map[string]string{experimentNameLabelKey: exp.Name}},
+			Template:    template,
 		},
 	}
-
-	// Add ConfigMap volume if config exists
-	if len(exp.Spec.Config) > 0 {
-		configMapName := configMapNameFor(exp)
-		statefulSet.Spec.Template.Spec.Volumes = append(
-			statefulSet.Spec.Template.Spec.Volumes,
-			corev1.Volume{
-				Name: configVolumeName,
-				VolumeSource: corev1.VolumeSource{
-					ConfigMap: &corev1.ConfigMapVolumeSource{
-						LocalObjectReference: corev1.LocalObjectReference{
-							Name: configMapName,
-						},
-					},
-				},
-			},
-		)
-
-		statefulSet.Spec.Template.Spec.Containers[0].VolumeMounts = append(
-			statefulSet.Spec.Template.Spec.Containers[0].VolumeMounts,
-			corev1.VolumeMount{
-				Name:      configVolumeName,
-				MountPath: "/etc/config",
-			},
-		)
-	}
-
 	if err := r.applyOwned(ctx, exp, statefulSet); err != nil {
 		return fmt.Errorf("failed to apply StatefulSet: %w", err)
 	}
-
-	log.Info("StatefulSet reconciled", "statefulset", statefulSetName, "replicas", replicas)
+	logf.FromContext(ctx).Info("StatefulSet reconciled", "statefulset", exp.Name, "replicas", replicas)
 	return nil
 }
 
@@ -1644,6 +1603,16 @@ func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experi
 	log := logf.FromContext(ctx)
 	r.applied.forget(client.ObjectKeyFromObject(exp))
 
+	// The routing goes first. While it is in place the data plane sends the
+	// experiment's share of requests here, so pods deleted before it would
+	// fail them, for as long as removing the routing keeps failing.
+	router := r.trafficRouter()
+	if err := router.CleanupSplit(ctx, exp); err != nil {
+		log.Error(err, "Failed to delete split routing", "backend", router.Name())
+		return err
+	}
+	stopServing(exp)
+
 	// Both workload kinds are deleted, since workloadType can change in the
 	// same update that disables the experiment.
 	if err := r.deleteOwned(ctx, exp, &appsv1.Deployment{}, exp.Name); err != nil {
@@ -1659,20 +1628,10 @@ func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experi
 		return err
 	}
 
-	// Remove the weighted routing before its Service, so the data plane stops
-	// sending the experiment's share of traffic before the backend goes.
-	router := r.trafficRouter()
-	if err := router.CleanupSplit(ctx, exp); err != nil {
-		log.Error(err, "Failed to delete split routing", "backend", router.Name())
-		return err
-	}
-
 	if err := r.deleteOwned(ctx, exp, &corev1.Service{}, serviceNameFor(exp)); err != nil {
 		log.Error(err, "Failed to delete Service", "service", serviceNameFor(exp))
 		return err
 	}
-	stopServing(exp)
-
 	if err := r.deleteLegacyObjects(ctx, exp); err != nil {
 		log.Error(err, "Failed to delete objects with legacy names")
 		return err
@@ -1909,7 +1868,7 @@ func (r *ExperimentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&experimentalv1.Experiment{}, builder.WithPredicates(
 			predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, deleting))).
 		Watches(&experimentalv1.Experiment{}, handler.EnqueueRequestsFromMapFunc(r.experimentsForHost),
-			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+			builder.WithPredicates(hostClaimChanged)).
 		Owns(&appsv1.Deployment{}).
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&corev1.ConfigMap{}).

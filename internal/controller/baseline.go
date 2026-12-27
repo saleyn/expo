@@ -19,6 +19,8 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"path"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -114,6 +116,61 @@ func writableClaims(spec *corev1.PodSpec) []string {
 		}
 	}
 	return claims
+}
+
+// defaultContainerAnnotation names a pod's application container. kubectl reads
+// it, and Istio's injector sets it.
+const defaultContainerAnnotation = "kubectl.kubernetes.io/default-container"
+
+// mainContainer returns the index of the container that runs the application:
+// the one that the pod's default-container annotation names, else the first. An
+// injected sidecar can come first, such as an istio-proxy that must start
+// before the application, so the position alone is not enough. The containers
+// are not reordered, since their order is their start order.
+func mainContainer(annotations map[string]string, containers []corev1.Container) int {
+	if name := annotations[defaultContainerAnnotation]; name != "" {
+		i := slices.IndexFunc(containers, func(c corev1.Container) bool { return c.Name == name })
+		if i >= 0 {
+			return i
+		}
+	}
+	return 0
+}
+
+const (
+	// configVolumeName is the volume of the experiment's ConfigMap.
+	configVolumeName = "config"
+	// configMountPath is where the main container finds spec.config.
+	configMountPath = "/etc/config"
+)
+
+// mountConfig mounts the ConfigMap into the container at index main. A copied
+// baseline may have a volume of the same name already, and names must be unique
+// in a pod, so the name is prefixed until it is free.
+func mountConfig(spec *corev1.PodSpec, main int, configMap string) {
+	name := configVolumeName
+	for slices.ContainsFunc(spec.Volumes, func(v corev1.Volume) bool { return v.Name == name }) {
+		name = "expo-" + name
+	}
+	spec.Volumes = append(spec.Volumes, corev1.Volume{Name: name, VolumeSource: corev1.VolumeSource{
+		ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: configMap}}}})
+	c := &spec.Containers[main]
+	c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{Name: name, MountPath: configMountPath})
+}
+
+// volumeAtConfigPath returns the volume that pod's main container mounts at
+// configMountPath, or "". Two volumes cannot share a path, and replacing the
+// baseline's would silently take files from the application.
+func volumeAtConfigPath(pod *corev1.Pod) string {
+	if len(pod.Spec.Containers) == 0 {
+		return ""
+	}
+	for _, m := range pod.Spec.Containers[mainContainer(pod.Annotations, pod.Spec.Containers)].VolumeMounts {
+		if path.Clean(m.MountPath) == configMountPath {
+			return m.Name
+		}
+	}
+	return ""
 }
 
 // dropServiceAccount makes a copied baseline pod spec run under the

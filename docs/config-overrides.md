@@ -11,7 +11,7 @@ depends on the mode:
 
 | Mode | Created by | Delivered as |
 |------|------------|--------------|
-| dynamic (`expo apply`, or the chart's dynamic entries) | the controller | the ConfigMap `experiment-dyn-<name>-config`, mounted in the first container at `/etc/config`, one file per key |
+| dynamic (`expo apply`, or the chart's dynamic entries) | the controller | the ConfigMap `experiment-dyn-<name>-config`, mounted in the main container at `/etc/config`, one file per key |
 | synced (the chart's synced entries) | Helm | `env` entries on the experiment container, one variable per key |
 
 Write the application to read either form, or keep an experiment in one mode.
@@ -102,7 +102,7 @@ config:
 ```
 
 The experiment pods then keep production's `env`, `envFrom`, volumes and
-resources, with the experiment image in the first container. The `config`
+resources, with the experiment image in the main container. The `config`
 keys are added as files under `/etc/config`; they do not replace production
 environment variables. An application that should prefer an experiment value
 reads `/etc/config/<KEY>` first and falls back to its environment.

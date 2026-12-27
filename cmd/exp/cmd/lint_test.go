@@ -391,3 +391,25 @@ func TestResolveLintPathsDirectory(t *testing.T) {
 		t.Errorf("recursive: expected 3 files, got %v", paths)
 	}
 }
+
+// TestLintMatchesAdmissionLimits checks that lint refuses what the admission
+// webhook refuses: a TTL that is not positive, and a name too long for the
+// workload's derived names.
+func TestLintMatchesAdmissionLimits(t *testing.T) {
+	for _, ttl := range []string{"-1h", "0s"} {
+		if err := validateTTLFormat(ttl); err == nil {
+			t.Errorf("validateTTLFormat(%q) accepted a TTL that is not positive", ttl)
+		}
+	}
+	long := &experimentalv1.Experiment{}
+	long.Name = prefixDynamic + strings.Repeat("a", experimentalv1.MaxNameLength)
+	long.Spec.Branch = "feature/x"
+	long.Spec.WorkloadType = experimentalv1.WorkloadTypeDeployment
+	issues := validateRequiredFields(long, modeDynamic)
+	if len(issues) != 1 || !strings.Contains(issues[0], "above the limit") {
+		t.Errorf("issues for a long name = %v, want one length issue", issues)
+	}
+	if issues := validateRequiredFields(long, modeSynced); len(issues) != 0 {
+		t.Errorf("issues for a long synced name = %v, want none: the chart names synced objects", issues)
+	}
+}

@@ -146,6 +146,11 @@ func (in *ExperimentSpec) DeepCopyInto(out *ExperimentSpec) {
 		*out = new(string)
 		**out = **in
 	}
+	if in.Repository != nil {
+		in, out := &in.Repository, &out.Repository
+		*out = new(string)
+		**out = **in
+	}
 	if in.DisableOnMerge != nil {
 		in, out := &in.DisableOnMerge, &out.DisableOnMerge
 		*out = new(bool)

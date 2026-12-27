@@ -130,7 +130,7 @@ func TestHandlePullRequestClosedDisablesOnMergeExperiments(t *testing.T) {
 
 	err := h.HandlePullRequest(&PullRequestEvent{
 		Action:      actionClosed,
-		PullRequest: PullRequest{Head: Branch{Ref: checkoutBranch}},
+		PullRequest: PullRequest{Head: Branch{Ref: checkoutBranch}, Merged: true},
 	})
 	if err != nil {
 		t.Fatalf("HandlePullRequest: %v", err)
@@ -174,7 +174,7 @@ func TestListFailureIsReturned(t *testing.T) {
 	if err := h.HandlePush(&PushEvent{Ref: "refs/heads/" + checkoutBranch, Deleted: true}); err == nil {
 		t.Error("HandlePush should return the list error")
 	}
-	if err := h.HandlePullRequest(&PullRequestEvent{Action: actionClosed, PullRequest: PullRequest{Head: Branch{Ref: checkoutBranch}}}); err == nil {
+	if err := h.HandlePullRequest(&PullRequestEvent{Action: actionClosed, PullRequest: PullRequest{Head: Branch{Ref: checkoutBranch}, Merged: true}}); err == nil {
 		t.Error("HandlePullRequest should return the list error")
 	}
 }
@@ -217,18 +217,103 @@ func TestDisableReturnsNonConflictError(t *testing.T) {
 	}
 }
 
-func TestDisableSkipsExperimentsThatFailToUpdate(t *testing.T) {
+// TestFailedDisableFailsTheDelivery checks that an experiment that cannot be
+// disabled fails the delivery, and does not keep the others from being
+// disabled.
+func TestFailedDisableFailsTheDelivery(t *testing.T) {
+	const other = "experiment-dyn-z"
+	errForbidden := errors.New("forbidden")
+	for name, handle := range map[string]func(*ExperimentHandler) error{
+		"branch deleted": func(h *ExperimentHandler) error {
+			return h.HandlePush(&PushEvent{Ref: "refs/heads/" + checkoutBranch, Deleted: true})
+		},
+		"branch merged": func(h *ExperimentHandler) error {
+			return h.disableExperimentsOnMerge(context.Background(), checkoutBranch, "")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// failure is what the update of the first experiment returns.
+			failure := errForbidden
+			funcs := &interceptor.Funcs{
+				Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+					if obj.GetName() == testExpA {
+						return failure
+					}
+					return c.Update(ctx, obj, opts...)
+				},
+			}
+			c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, new(true)),
+				newExperiment(other, checkoutBranch, new(true)))
+			h := NewExperimentHandler(c)
+
+			if err := handle(h); !errors.Is(err, errForbidden) {
+				t.Errorf("error = %v, want the failed update", err)
+			}
+			if !isDisabled(getExperiment(t, c, other)) {
+				t.Error("the other experiment was not disabled")
+			}
+
+			// An experiment deleted since the list needs no disable.
+			failure = apierrors.NewNotFound(schema.GroupResource{}, testExpA)
+			if err := handle(h); err != nil {
+				t.Errorf("error = %v, want none for a deleted experiment", err)
+			}
+		})
+	}
+}
+
+// TestDisableRetriesTransientErrors checks that an API server that is briefly
+// unavailable does not leave the experiment of a deleted branch running.
+func TestDisableRetriesTransientErrors(t *testing.T) {
+	unavailable := apierrors.NewServiceUnavailable("restarting")
+	getFails, updateFails, statusFails := 1, 1, 1
+	fail := func(left *int) error {
+		if *left > 0 {
+			*left--
+			return unavailable
+		}
+		return nil
+	}
 	funcs := &interceptor.Funcs{
-		Update: func(_ context.Context, _ client.WithWatch, _ client.Object, _ ...client.UpdateOption) error {
-			return errors.New("forbidden")
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if err := fail(&getFails); err != nil {
+				return err
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if err := fail(&updateFails); err != nil {
+				return err
+			}
+			return c.Update(ctx, obj, opts...)
+		},
+		SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+			if err := fail(&statusFails); err != nil {
+				return err
+			}
+			return c.SubResource(sub).Update(ctx, obj, opts...)
 		},
 	}
 	c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, nil))
-	h := NewExperimentHandler(c)
+	if err := NewExperimentHandler(c).HandlePush(&PushEvent{Ref: "refs/heads/" + checkoutBranch, Deleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if exp := getExperiment(t, c, testExpA); !isDisabled(exp) || exp.Status.Phase != experimentalv1.PhaseDisabled {
+		t.Errorf("experiment enabled=%v phase=%s, want it disabled", exp.Spec.Enabled, exp.Status.Phase)
+	}
+}
 
-	// A failing experiment is logged and skipped; the branch deletion itself
-	// still succeeds.
-	if err := h.HandlePush(&PushEvent{Ref: "refs/heads/" + checkoutBranch, Deleted: true}); err != nil {
-		t.Fatalf("HandlePush should skip failing experiments, got %v", err)
+func TestDisableStopsRetryingWhenTheRequestEnds(t *testing.T) {
+	funcs := &interceptor.Funcs{
+		Update: func(context.Context, client.WithWatch, client.Object, ...client.UpdateOption) error {
+			return apierrors.NewServiceUnavailable("down")
+		},
+	}
+	c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, nil))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := NewExperimentHandler(c).disableExperiment(ctx, client.ObjectKey{Namespace: testNamespace, Name: testExpA}, "msg")
+	if !apierrors.IsServiceUnavailable(err) {
+		t.Errorf("disableExperiment = %v, want the last API error", err)
 	}
 }

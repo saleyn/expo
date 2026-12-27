@@ -107,6 +107,15 @@ var _ = Describe("Expo metrics against the API server", func() {
 		for _, exp := range []*experimentalv1.Experiment{none, all, split, ttl} {
 			Expect(k8sClient.Create(ctx, exp)).To(Succeed())
 		}
+		// The background reconciler records Disabled once and reports 0% for
+		// a disabled experiment. Status writes do not start a pass, so after
+		// that it leaves the statuses below alone.
+		for _, exp := range []*experimentalv1.Experiment{none, all, split} {
+			Eventually(func() (experimentalv1.ExperimentPhase, error) {
+				err := k8sClient.Get(ctx, client.ObjectKeyFromObject(exp), exp)
+				return exp.Status.Phase, err
+			}, 10*time.Second, 100*time.Millisecond).Should(Equal(experimentalv1.PhaseDisabled))
+		}
 
 		setStatus(none, experimentalv1.ExperimentStatus{Phase: experimentalv1.PhaseRunning, TrafficServing: "0%"})
 		setStatus(all, experimentalv1.ExperimentStatus{Phase: experimentalv1.PhaseRunning, TrafficServing: "2%"})

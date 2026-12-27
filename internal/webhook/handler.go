@@ -17,10 +17,13 @@ package webhook
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -57,6 +60,22 @@ func (h *ExperimentHandler) metricProvider() string {
 	return h.provider
 }
 
+// handlerTimeout bounds the API calls that one event makes, so a slow API
+// server cannot hold a webhook delivery open indefinitely.
+const handlerTimeout = 30 * time.Second
+
+// applies reports whether an event for branch from the repository and from
+// the handler's provider concerns exp. An experiment that names a repository
+// or a git provider takes events only from that one, so a branch of the same
+// name elsewhere does not disable it.
+func (h *ExperimentHandler) applies(exp *experimentalv1.Experiment, branch, repository string) bool {
+	if exp.Spec.Branch != branch || !experimentalv1.RepositoryMatches(&exp.Spec, repository) {
+		return false
+	}
+	want := exp.Spec.GitProvider
+	return want == nil || *want == "" || h.provider == "" || strings.EqualFold(*want, h.provider)
+}
+
 // HandlePush processes push events (branch deletion/creation)
 func (h *ExperimentHandler) HandlePush(event *PushEvent) error {
 	logger := log.Log.WithValues(
@@ -71,7 +90,9 @@ func (h *ExperimentHandler) HandlePush(event *PushEvent) error {
 	// Handle branch deletion
 	if event.Deleted {
 		logger.Info("Branch deleted, disabling matching experiments")
-		return h.disableExperimentsForBranch(context.Background(), branch)
+		ctx, cancel := context.WithTimeout(context.Background(), handlerTimeout)
+		defer cancel()
+		return h.disableExperimentsForBranch(ctx, branch, event.Repository.FullName)
 	}
 
 	logger.V(1).Info("Branch push event (not deleted)")
@@ -88,19 +109,21 @@ func (h *ExperimentHandler) HandlePullRequest(event *PullRequestEvent) error {
 
 	branch := event.PullRequest.Head.Ref
 
-	// Handle PR close/merge
-	if event.Action == actionClosed {
-		logger.Info("PR closed/merged, checking if should disable experiments")
-		// Look for experiments with disableOnMerge: true
-		return h.disableExperimentsOnMerge(context.Background(), branch)
+	// A pull request closed without merging is action closed too; only a
+	// merge disables experiments with disableOnMerge.
+	if event.Action == actionClosed && event.PullRequest.Merged {
+		logger.Info("PR merged, checking if should disable experiments")
+		ctx, cancel := context.WithTimeout(context.Background(), handlerTimeout)
+		defer cancel()
+		return h.disableExperimentsOnMerge(ctx, branch, event.Repository.FullName)
 	}
 
-	logger.V(1).Info("PR event (action not close)")
+	logger.V(1).Info("PR event is not a merge")
 	return nil
 }
 
 // disableExperimentsForBranch finds and disables all experiments for a branch
-func (h *ExperimentHandler) disableExperimentsForBranch(ctx context.Context, branch string) error {
+func (h *ExperimentHandler) disableExperimentsForBranch(ctx context.Context, branch, repository string) error {
 	logger := log.Log.WithValues("branch", branch)
 
 	// List all experiments across all namespaces
@@ -111,14 +134,19 @@ func (h *ExperimentHandler) disableExperimentsForBranch(ctx context.Context, bra
 	}
 
 	disabled := 0
+	var failures []error
 	for i, exp := range experiments.Items {
-		if exp.Spec.Branch == branch {
+		if h.applies(&experiments.Items[i], branch, repository) {
 			logger.Info("Disabling experiment", "experiment", exp.Name, "namespace", exp.Namespace)
 
 			message := fmt.Sprintf("Auto-disabled: branch '%s' was deleted", branch)
 			transitioned, err := h.disableExperiment(ctx, client.ObjectKeyFromObject(&experiments.Items[i]), message)
+			if apierrors.IsNotFound(err) {
+				continue // Deleted since the list.
+			}
 			if err != nil {
 				logger.Error(err, "Failed to disable experiment", "experiment", exp.Name)
+				failures = append(failures, fmt.Errorf("%s/%s: %w", exp.Namespace, exp.Name, err))
 				continue
 			}
 			if transitioned {
@@ -130,14 +158,30 @@ func (h *ExperimentHandler) disableExperimentsForBranch(ctx context.Context, bra
 	}
 
 	logger.Info("Disabled experiments for deleted branch", "count", disabled, "branch", branch)
-	return nil
+	// A failure fails the delivery, so the provider shows it and it can be
+	// sent again. Disabling an experiment twice is harmless.
+	return errors.Join(failures...)
+}
+
+// disableRetryDelay is the wait before the first retry of a disable that failed
+// for a transient reason. Each further wait is twice as long.
+const disableRetryDelay = 200 * time.Millisecond
+
+// transientError reports whether a request that failed with err can succeed
+// when it is sent again: the API server was overloaded, restarting or
+// unreachable.
+func transientError(err error) bool {
+	return apierrors.IsServerTimeout(err) || apierrors.IsTimeout(err) || apierrors.IsTooManyRequests(err) ||
+		apierrors.IsServiceUnavailable(err) || apierrors.IsInternalError(err) ||
+		utilnet.IsConnectionRefused(err) || utilnet.IsConnectionReset(err)
 }
 
 // disableExperiment sets spec.enabled=false and records the Disabled phase with
 // message. It reports whether the experiment was enabled before, so the caller
 // counts only the disable that changes it. The controller updates the same
 // object concurrently, so each write re-reads the latest object and retries on
-// conflict.
+// conflict. It retries a transient failure too, after a wait, because Git
+// providers do not send the delivery again by themselves.
 func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.ObjectKey, message string) (bool, error) {
 	const attempts = 5
 	var err error
@@ -145,9 +189,30 @@ func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.Ob
 	// Once that write has landed, a retry only rewrites the status, and it must
 	// keep reporting the transition, or the disable would go uncounted.
 	var wasEnabled, specDisabled bool
+	delay := disableRetryDelay
+	// retry reports whether to try again after err, and waits first when the
+	// failure needs time to pass.
+	retry := func(err error) bool {
+		if apierrors.IsConflict(err) {
+			return true
+		}
+		if !transientError(err) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(delay):
+			delay *= 2
+			return true
+		}
+	}
 	for range attempts {
 		exp := &experimentalv1.Experiment{}
 		if err = h.client.Get(ctx, key, exp); err != nil {
+			if retry(err) {
+				continue
+			}
 			return false, err
 		}
 
@@ -156,7 +221,7 @@ func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.Ob
 			enabled := false
 			exp.Spec.Enabled = &enabled
 			if err = h.client.Update(ctx, exp); err != nil {
-				if apierrors.IsConflict(err) {
+				if retry(err) {
 					continue
 				}
 				return false, err
@@ -167,7 +232,7 @@ func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.Ob
 		exp.Status.Phase = experimentalv1.PhaseDisabled
 		exp.Status.Message = message
 		if err = h.client.Status().Update(ctx, exp); err != nil {
-			if apierrors.IsConflict(err) {
+			if retry(err) {
 				continue
 			}
 			return false, err
@@ -178,7 +243,7 @@ func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.Ob
 }
 
 // disableExperimentsOnMerge disables experiments with disableOnMerge flag
-func (h *ExperimentHandler) disableExperimentsOnMerge(ctx context.Context, branch string) error {
+func (h *ExperimentHandler) disableExperimentsOnMerge(ctx context.Context, branch, repository string) error {
 	logger := log.Log.WithValues("branch", branch)
 
 	experiments := &experimentalv1.ExperimentList{}
@@ -188,15 +253,21 @@ func (h *ExperimentHandler) disableExperimentsOnMerge(ctx context.Context, branc
 	}
 
 	disabled := 0
+	var failures []error
 	for i, exp := range experiments.Items {
 		// Check if experiment matches branch and has disableOnMerge
-		if exp.Spec.Branch == branch && exp.Spec.DisableOnMerge != nil && *exp.Spec.DisableOnMerge {
+		if h.applies(&experiments.Items[i], branch, repository) &&
+			exp.Spec.DisableOnMerge != nil && *exp.Spec.DisableOnMerge {
 			logger.Info("Disabling experiment on merge", "experiment", exp.Name, "namespace", exp.Namespace)
 
 			message := fmt.Sprintf("Auto-disabled: branch '%s' was merged", branch)
 			transitioned, err := h.disableExperiment(ctx, client.ObjectKeyFromObject(&experiments.Items[i]), message)
+			if apierrors.IsNotFound(err) {
+				continue // Deleted since the list.
+			}
 			if err != nil {
 				logger.Error(err, "Failed to disable experiment", "experiment", exp.Name)
+				failures = append(failures, fmt.Errorf("%s/%s: %w", exp.Namespace, exp.Name, err))
 				continue
 			}
 			if transitioned {
@@ -208,7 +279,9 @@ func (h *ExperimentHandler) disableExperimentsOnMerge(ctx context.Context, branc
 	}
 
 	logger.Info("Disabled experiments on merge", "count", disabled, "branch", branch)
-	return nil
+	// A failure fails the delivery, so the provider shows it and it can be
+	// sent again. Disabling an experiment twice is harmless.
+	return errors.Join(failures...)
 }
 
 // BranchMatches checks if branch name matches experiment branch pattern

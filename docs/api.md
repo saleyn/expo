@@ -78,16 +78,34 @@ routing and automatic cleanup.
 #### Lifecycle Management
 - **enabled** (boolean, default: true): Whether experiment is active. Set to
   false to disable and cleanup
-- **ttl** (string): Time-to-live (e.g., `7d`, `48h`). After TTL expires,
-  experiment auto-disables
+- **ttl** (string): Time-to-live (e.g., `7d`, `48h`, `1h30m`), counted from
+  the experiment's creation. After TTL expires, experiment auto-disables. The
+  value must be a positive duration in one of two forms:
+  - **One number and one unit:** a number, decimals allowed, followed by `d`
+    (24 hours), `h`, `m` or `s`. Examples: `7d`, `1.5d`, `48h`, `30m`, `90s`.
+  - **A Go duration:** one or more number-unit pairs with the units `h`, `m`,
+    `s`, `ms`, `us` (or `µs`) and `ns`, as Go's `time.ParseDuration` reads
+    them. Examples: `1h30m`, `2h45m30s`, `1.5h`. `d` is not a unit in this
+    form, so `2d12h` is refused; write `60h` instead.
+
+  Values that are zero or negative (`0s`, `-1h`), carry spaces or other units
+  (`7 days`, `1w`), or exceed about 290 years are refused. Admission refuses
+  them, `expo lint` reports them, and the controller reports a stored one as
+  the spec error `TTLError` rather than letting the experiment run without
+  expiry
 
 #### Git Webhook Integration
 - **disableOnMerge** (boolean): Disable the experiment when a merge event for
-  its branch reaches the git webhook server. A branch-delete event disables
-  every experiment of the branch, whatever this field says. See
-  [Webhook Setup](webhook-setup.md).
+  its branch reaches the git webhook server. A pull request closed without
+  merging disables nothing. A branch-delete event disables every experiment of
+  the branch, whatever this field says. See [Webhook Setup](webhook-setup.md).
 - **gitProvider** (string): Git provider type (`github`, `gitlab`, `gitea`).
-  Informational: lint checks the value, and the controller does not read it.
+  When set, the git webhook server applies only events that arrive on that
+  provider's endpoint.
+- **repository** (string): The repository whose events apply, as `owner/name`
+  (a URL such as `https://github.com/owner/name` works too; case is ignored).
+  When unset, an event for the branch from any repository applies, so set it
+  when one webhook secret serves several repositories.
 - **gitWebhookSecret** (string): Informational reference to a webhook secret.
   The controller does not read it; the git webhook server checks signatures
   with one secret per provider, set on the manager.
@@ -149,14 +167,18 @@ validation rules.
 |-------|-------|
 | **True** | Experiment name, cluster targeting, baseline selector, and traffic configuration are all valid |
 | **False** | One or more validation checks failed |
-| **Reason** | One of: `Valid`, `NamingConventionError`, `ClusterTargetingError`, `BaselineSelectorError`, `TrafficModeError`, `ImagePolicyError`, `TrafficLimitError` |
-| **Watch For** | SpecValid=false with reason `BaselineSelectorError` means no pods match the selector; `ClusterTargetingError` means experiment targets different cluster; `ImagePolicyError` means `image` is outside `--allowed-image-registries`; `TrafficLimitError` means `trafficPercent` is above `--max-traffic-percent` |
+| **Reason** | One of: `Valid`, `NamingConventionError`, `NameError`, `TTLError`, `ClusterTargetingError`, `BaselineSelectorError`, `BaselineVolumeError`, `TrafficModeError`, `ImagePolicyError`, `TrafficLimitError` |
+| **Watch For** | SpecValid=false with reason `BaselineSelectorError` means no pods match the selector; `BaselineVolumeError` means the baseline pod mounts a writable persistent volume claim and the manager runs without `--allow-baseline-claims`; `ClusterTargetingError` means experiment targets different cluster; `ImagePolicyError` means `image` is outside `--allowed-image-registries`; `TrafficLimitError` means `trafficPercent` is above `--max-traffic-percent`; `TTLError` means `ttl` is not a positive duration; `NameError` means the name is longer than 59 characters (52 for a StatefulSet), so the experiment Service or the StatefulSet's pod names would exceed 63 |
 
 A spec error takes the experiment out of production traffic: its split routing
 is removed, and in `all` mode its workload is deleted, because its pods are in
 the production pool. Other workloads keep running without traffic. A failure to
 list the baseline pods is not a spec error; the pass is retried and the
-experiment keeps running.
+experiment keeps running. The controller does not watch the baseline pods, so
+it reconciles an `all`-mode experiment at least every 30 seconds to notice
+when the baseline is gone. An experiment that failed because of its baseline
+is checked every 30 seconds too, so it recovers when the baseline is back. A
+`Failed` experiment still expires at the end of its `ttl`.
 
 ### ResourcesCreated
 
@@ -182,8 +204,8 @@ experiment's traffic mode.
 | **True (split/all)** | Service and routing in place. In split mode the message names the backend, for example `(backend: gateway)`, and True means that at least one pod of the experiment is ready. Under the gateway backend, True also means that a parent Gateway accepted the `HTTPRoute` and is `Programmed` for it, and that the listener the route names is `Programmed` too. A parent Gateway object that cannot be found is not `Programmed`, so the experiment waits |
 | **False (pending)** | Waiting for routing configuration to complete |
 | **False (error)** | Traffic routing failed or conflicts detected |
-| **Reason** | One of: `NoTrafficMode`, `CanaryConflict`, `WorkloadNotReady`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
-| **Watch For** | TrafficRouted=false with reason `CanaryConflict` → another experiment is using the same host. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example several `HTTPRoute`s list its host under the gateway backend |
+| **Reason** | One of: `NoTrafficMode`, `SpecInvalid`, `CanaryConflict`, `WorkloadNotReady`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
+| **Watch For** | TrafficRouted=false with reason `CanaryConflict` → an older experiment is using the same host. Reason `SpecInvalid` → a spec error took the experiment out of traffic; see `SpecValid`. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example several `HTTPRoute`s list its host under the gateway backend |
 
 In split mode on either backend, `WorkloadNotReady` means that no pod of the
 experiment is ready. A Service without a ready pod would fail every request it

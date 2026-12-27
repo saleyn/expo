@@ -16,6 +16,7 @@ specific language governing permissions and limitations under the License.
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"os"
@@ -71,5 +72,32 @@ func TestMainExitsOnInvalidFlags(t *testing.T) {
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
 		t.Fatalf("child exit = %v, want exit status 2", err)
+	}
+}
+
+// TestGitWebhookServerRunsOnEveryReplica checks that the git webhook server
+// does not wait for the leader lease, since its Service routes deliveries to
+// every replica.
+func TestGitWebhookServerRunsOnEveryReplica(t *testing.T) {
+	ran := false
+	r := everyReplica(func(context.Context) error { ran = true; return nil })
+	if r.NeedLeaderElection() {
+		t.Error("the git webhook server waits for the leader lease")
+	}
+	if err := r.Start(context.Background()); err != nil || !ran {
+		t.Errorf("Start = %v, ran %v", err, ran)
+	}
+}
+
+func TestAllowBaselineClaimsFlag(t *testing.T) {
+	for _, args := range [][]string{nil, {"--allow-baseline-claims"}} {
+		fs := flag.NewFlagSet("test", flag.ContinueOnError)
+		f := bindFlags(fs)
+		if err := fs.Parse(args); err != nil {
+			t.Fatal(err)
+		}
+		if want := len(args) > 0; f.allowBaselineClaims != want {
+			t.Errorf("args %v: allowBaselineClaims = %v, want %v", args, f.allowBaselineClaims, want)
+		}
 	}
 }

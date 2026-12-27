@@ -77,8 +77,9 @@ flowchart LR
 
 The controller is one Go binary (`cmd/main.go`) built on controller-runtime. It
 runs the reconciler and, when `--git-webhook-addr` is set, the git webhook
-server, in the same process. Leader election keeps one active replica, and the
-reconciler runs one worker.
+server, in the same process. Leader election keeps one active reconciler, which
+runs one worker. The git webhook server and the admission webhook run on every
+replica, since their Services send requests to any of them.
 
 ## Two ways to run an experiment
 
@@ -220,7 +221,8 @@ stateDiagram-v2
 |---|---|---|
 | ConfigMap | `NAME-config` | `config` is set; mounted at `/etc/config` |
 | Deployment or StatefulSet | `NAME` | Always, from `workloadType` |
-| Service | `NAME-svc` | Split mode; port 80 to container port 8080 |
+| Service | `NAME-svc` | Split mode; port 80 to the container's port |
+| Service | `NAME-headless` | StatefulSet; gives its pods DNS names |
 | Ingress | `NAME-canary` | Split mode on the nginx backend |
 
 `NAME` is the Experiment's name, which already starts with `experiment-dyn-`.
@@ -231,9 +233,19 @@ Earlier releases named the ConfigMap, Service and Ingress with a doubled
 `experiment-` prefix; the reconciler deletes such objects when the Experiment
 controls them.
 
+The reconciler changes and deletes only objects that belong to the Experiment:
+those it controls, or orphans that carry its labels. When something else already
+uses one of the names, the experiment reports an error and the object stays as
+it is. An object that the spec no longer needs, such as the Deployment after
+`workloadType` becomes `StatefulSet`, or the ConfigMap after `config` is
+removed, is deleted in the next pass.
+
+**The Service port.** `NAME-svc` targets the port of the first container: the
+one named `http`, else the first TCP port, else 8080.
+
 **The workload.** With `baselineSelector`, the experiment copies the pod spec of
 a running production pod, minus what Kubernetes filled in (node, priority,
-injected token volume), and runs `image` in it when set. Without one it runs a
+injected token volume, a StatefulSet pod's hostname and subdomain), and runs `image` in it when set. Without one it runs a
 single container with `image`, or an image derived from the branch. In all mode
 the pods also carry the baseline's labels, so production Services select them.
 
@@ -300,7 +312,11 @@ flowchart LR
 
 **nginx.** A canary Ingress for the host whose only backend is the experiment
 Service. ingress-nginx merges it with the production Ingress for the same host
-and applies the weight and the header and cookie rules.
+and applies the weight and the header and cookie rules. It merges path by path
+and within one ingress class, so the canary copies the class and the paths of
+the production Ingresses for the host in its namespace. Without one it covers
+`/` and has no class. Production Ingresses are not watched: the canary follows a
+change to one at the experiment's next pass.
 
 **gateway.** Gateway API has no canary merge, and it gives a tie between two
 routes for the same host and path to the older route. A separate experiment
@@ -362,8 +378,13 @@ flowchart LR
 ```
 
 **One experiment per host.** Two split experiments on one host would fight over
-the same weight. The reconciler refuses the second one by comparing Experiment
-specs, before any router runs, so the rule is the same on every backend. The
+the same weight. The older experiment holds the host, and the reconciler refuses
+the newer one, so a newcomer cannot disturb an experiment that is running. Of
+two created in the same second, the one whose name sorts first holds it. When
+the holder is disabled, deleted or moved to another host, the refused one is
+reconciled and takes over. An older experiment that is enabled again, or moved
+to the host, takes it back. The check compares Experiment specs, before any
+router runs, so the rule is the same on every backend. The
 comparison is safe because the controller runs one worker
 (`MaxConcurrentReconciles: 1`), so two experiments are never reconciled at
 once; raising it would need a lock or an index on the host.
@@ -416,16 +437,21 @@ same cleanup:
 |---|---|
 | `enabled: false` | `expo disable`, a patch, or GitOps |
 | TTL expiry | The reconciler, which requeues itself for the expiry time |
-| Branch deleted | The git webhook server, on a push event that deletes the branch |
-| Pull request merged | The git webhook server, when `disableOnMerge` is set |
+| Branch deleted | The git webhook server, on a push or delete event that deletes the branch |
+| Pull request merged | The git webhook server, when `disableOnMerge` is set; a pull request closed without merging does not count |
 | Experiment deleted | A split experiment's finalizer holds the deletion until the reconciler has undone its routing, including any change to a production `HTTPRoute`, which the experiment does not own; Kubernetes then deletes the owned objects through owner references |
 | Cluster dropped from `targetClusters` | The controller of that cluster removes the workload, routing, Service and ConfigMap there; the Experiment stays |
 
 **The git webhook server.** It listens on `--git-webhook-addr` with one path per
 provider (`/webhook/github`, `/webhook/gitlab`, `/webhook/gitea`). Each request
 is authenticated with the provider's signature or token, using a secret from an
-environment variable that comes from a Kubernetes Secret. It only ever disables
-experiments; it never creates one.
+environment variable that comes from a Kubernetes Secret. The body is capped at
+25 MiB, since it is read before it is authenticated. Each provider's own payload
+is decoded into one push or pull request event. An event reaches the
+experiments of its branch, narrowed to one repository by `repository` and to
+one provider by `gitProvider` when those are set, so a branch of the same name
+in another repository does not disable them. It only ever disables experiments;
+it never creates one.
 
 ## Multi-cluster targeting
 
@@ -444,12 +470,12 @@ Each layer catches what it can see, as early as possible.
 
 | Layer | Runs | Catches |
 |---|---|---|
-| `expo lint` | Before commit or in CI | Unknown keys, name prefixes, mode, required fields, durations, split without host, all without baselineSelector; warnings for settings that have no effect |
+| `expo lint` | Before commit or in CI | Unknown keys, name prefixes and length, mode, required fields, positive durations, split without host, all without baselineSelector; warnings for settings that have no effect |
 | `expo apply` | Before the write | Unknown keys, `apiVersion` or `kind` in the file, missing branch, name prefixes, mode, `clusters` with `targetClusters`; refuses synced entries |
 | Chart render | `helm template`, GitOps sync | Name prefixes, mode, split without host, all without baselineSelector |
 | CRD schema | API server | Types, enums, ranges |
-| Admission | API server, when installed | The spec checks, plus the cluster's image registries and traffic cap |
-| Reconciler | Every pass | Cluster names and targeting, image registries, traffic cap, baseline pods present, host conflicts, fields the backend cannot honor, routing limits |
+| Admission | API server, when installed | The spec checks, name length and TTL, plus the cluster's image registries and traffic cap |
+| Reconciler | Every pass | Name length, TTL, cluster names and targeting, image registries, traffic cap, baseline pods present, host conflicts, fields the backend cannot honor, routing limits |
 
 The admission validator (`internal/webhook/admission.go`) runs the same spec
 checks at admission time. The manager serves it at `/validate-experiment` on the
@@ -457,6 +483,16 @@ webhook port, but only when a serving certificate is mounted. The
 `ValidatingWebhookConfiguration` is opt-in: `kubectl apply -k config/webhook`
 installs it with cert-manager. It is not part of `config/default`. Until it is
 applied, the reconciler's checks are the only cluster-side defense.
+
+Admission checks a create in full, and an update only when it could make a
+valid experiment invalid. An update passes unchecked when the experiment is
+being deleted, when its spec is unchanged, as with a finalizer or label
+change, or when the only change disables it. The policy comes from manager
+flags, which can tighten after an experiment is stored. Checking every update
+in full would then refuse the controller's removal of its finalizer, so the
+experiment could never be deleted, and refuse the TTL, git webhook and
+`expo disable` writes that turn it off. The reconciler reports such an
+experiment as a spec error and takes it out of traffic.
 
 ## Observability
 
@@ -562,15 +598,18 @@ typo does not throw away pods someone may be inspecting.
 **Creating an Experiment is a production deploy.** An Experiment can run any
 image, copy a production pod with its service account, environment and
 Secrets, and take a share of a host's requests or join the production pool.
-Access to `experiments` is granted on that basis. Three manager flags narrow
-it: `--allowed-image-registries`, `--max-traffic-percent` and
-`--drop-baseline-service-account`. The reconciler enforces the first two as
+Access to `experiments` is granted on that basis. A baseline pod that mounts a
+writable persistent volume claim is refused, unless the manager runs with
+`--allow-baseline-claims`: the copy would write to production's data. Three
+more flags narrow it: `--allowed-image-registries`, `--max-traffic-percent`
+and `--drop-baseline-service-account`. The reconciler enforces the first two as
 spec errors, and admission refuses them when it is installed. See
 [Deployment](deployment.md#4-who-may-create-experiments).
 
 **Owned objects are named from the Experiment.** `<name>-config`, `-svc` and
 `-canary` cannot collide across experiments, because the names already start
-with `experiment-dyn-`. Earlier releases doubled that prefix, so the reconciler
+with `experiment-dyn-`. An object of the same name that belongs to something else
+is never changed or deleted. Earlier releases doubled that prefix, so the reconciler
 deletes objects under the old names when it adopts an Experiment.
 
 **Unsupported fields are rejected, not ignored.** A field that one backend does

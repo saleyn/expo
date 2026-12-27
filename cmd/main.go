@@ -101,6 +101,7 @@ type flags struct {
 	allowedImageRegistries    string
 	maxTrafficPercent         int
 	dropBaselineSA            bool
+	allowBaselineClaims       bool
 	enableLeaderElection      bool
 	probeAddr                 string
 	secureMetrics             bool
@@ -150,6 +151,9 @@ func bindFlags(fs *flag.FlagSet) *flags {
 	fs.BoolVar(&f.dropBaselineSA, "drop-baseline-service-account", false,
 		"Run experiment pods copied from a baseline under the namespace's default service account, "+
 			"with no token mounted, instead of the baseline's service account.")
+	fs.BoolVar(&f.allowBaselineClaims, "allow-baseline-claims", false,
+		"Let experiment pods copied from a baseline mount the baseline's writable persistent volume claims. "+
+			"Without it such a baseline is a spec error, because the experiment would write to production's data.")
 	fs.BoolVar(&f.groupEdgeIsolation, "group-edge-isolation", false,
 		"Declare that the edge route strips inbound experiment tags, which experimentGroup needs. "+
 			"Each route that serves a grouped experiment must carry the annotation "+
@@ -378,6 +382,7 @@ func setupManager(mgr manager.Manager, f *flags, backend string) error {
 		ImageRepository:            f.experimentImageRepository,
 		GroupEdgeIsolation:         f.groupEdgeIsolation,
 		DropBaselineServiceAccount: f.dropBaselineSA,
+		AllowBaselineClaims:        f.allowBaselineClaims,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "experiment")
 		return err
@@ -465,13 +470,23 @@ func setupGitWebhookServer(mgr webhookHost, addr string) {
 		server.RegisterHandler(provider, handler.ForProvider(provider))
 	}
 
-	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+	if err := mgr.Add(everyReplica(func(ctx context.Context) error {
 		return server.Serve(ctx, addr)
 	})); err != nil {
 		setupLog.Error(err, "Unable to add git webhook server to manager")
 		os.Exit(1)
 	}
 }
+
+// everyReplica is a runnable that runs on every replica, not only the leader.
+// The git webhook Service sends deliveries to any replica, and the handler's
+// writes retry on conflict, so each replica serves them.
+type everyReplica func(context.Context) error
+
+func (f everyReplica) Start(ctx context.Context) error { return f(ctx) }
+
+// NeedLeaderElection reports that the runnable does not wait for the lease.
+func (everyReplica) NeedLeaderElection() bool { return false }
 
 // webhookCertsPresent reports whether the webhook server finds its serving
 // certificate and key. An empty dir means the controller-runtime default, the

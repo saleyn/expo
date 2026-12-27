@@ -106,6 +106,7 @@ func TestCleanupStopsAtFailedDelete(t *testing.T) {
 		t.Run(tc.failing, func(t *testing.T) {
 			exp := splitExperiment("experiment-dyn-cleanup", statusHost, 10)
 			exp.UID = "cleanup"
+			exp.Spec.Config = map[string]string{testConfigKey: testConfigValue}
 			exp.Spec.WorkloadType = tc.workload
 			fail := true
 			c := failureClient(t, interceptor.Funcs{

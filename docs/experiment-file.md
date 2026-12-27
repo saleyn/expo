@@ -135,9 +135,10 @@ match the CRD exactly.
 | `experimentGroup` | string, kebab-case, up to 63 characters | none | no | Gateway backend and split mode only. Experiments in one group share a membership tag across services. See [tag propagation](tag-propagation.md). |
 | `config` | map of string to string | none | no | Settings for the experiment. Dynamic mode mounts them as files under `/etc/config`; synced mode sets them as environment variables. See [Experiment Configuration](config-overrides.md). |
 | `enabled` | boolean | `true` | no | `false` disables the experiment without deleting it. |
-| `ttl` | duration string | none (no expiry) | no | Dynamic mode only. Example: `7d`, `48h`, `1h30m`. |
+| `ttl` | duration string | none (no expiry) | no | Dynamic mode only. A positive duration such as `7d`, `48h` or `1h30m`; see [the API reference](api.md#lifecycle-management) for the accepted syntax. |
 | `disableOnMerge` | boolean | unset | no | When `true`, the git webhook server disables the experiment when a merge event arrives for its branch. See [Webhook Setup](webhook-setup.md). |
-| `gitProvider` | `github`, `gitlab` or `gitea` | unset | no | Informational. Lint checks the value; the controller does not read it. |
+| `gitProvider` | `github`, `gitlab` or `gitea` | unset | no | When set, the git webhook server applies only events from that provider. |
+| `repository` | string | unset | no | When set, the git webhook server applies only events from this repository, given as `owner/name` or a URL. See [Webhook Setup](webhook-setup.md#which-experiments-an-event-reaches). |
 | `gitWebhookSecret` | string | unset | no | Informational. The controller does not read it: the git webhook server checks signatures with one secret per provider, set on the manager. Never put a secret value here. |
 | `targetClusters` | list of strings | none | no | Full name for `clusters`. |
 
@@ -221,7 +222,8 @@ in the table below.
 | `traffic: split` without `host` | `expo lint`, admission webhook, chart |
 | `traffic: all` without `baselineSelector` | `expo lint`, admission webhook, chart |
 | Invalid `traffic` or `workloadType` | admission webhook |
-| `ttl` not a duration | `expo lint` |
+| `ttl` not a positive duration | `expo lint`, admission webhook, reconciler (`TTLError`) |
+| Rendered dynamic name over 59 characters, or 52 for a StatefulSet | `expo lint`, admission webhook, reconciler (`NameError`) |
 | `ttl` on a synced entry | `expo lint` warning. The chart ignores it. |
 | `match` outside split | `expo lint` warning |
 | `trafficPercent` set to a non-default value on a synced entry | `expo lint` warning |

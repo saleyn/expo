@@ -327,6 +327,14 @@ kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager \
 # see Logging in the deployment guide
 ```
 
+**Check 4: The event reaches the experiment**
+
+An event that arrives and is accepted still disables only experiments whose
+`branch` is the event's branch and whose `repository` and `gitProvider`, when
+set, match the event. A pull request closed without merging disables nothing,
+and Gitea reports a deleted branch only when delete events are enabled on the
+webhook. See [Webhook Setup](webhook-setup.md#which-experiments-an-event-reaches).
+
 **Solution:**
 - Verify webhook URL in git provider matches service endpoint
 - Check firewall/network policies allow external access
@@ -507,6 +515,29 @@ above it. The message names the allowed registries or the limit.
 `trafficPercent`. Admission refuses both when it is enabled. As for every spec
 error, the experiment's split routing is removed until the spec is fixed.
 
+#### TTL or Name Error
+
+**Symptom:** `SpecValid=false` with reason `TTLError` or `NameError`.
+
+**Root cause:** `ttl` is not a positive duration, such as `7days` or `-1h`, or
+the name is longer than 59 characters, 52 for a StatefulSet, so the experiment
+Service or the StatefulSet's pod names would exceed 63 characters.
+
+**Solution:** set `ttl` to a value such as `7d`, `48h` or `1h30m`. A name
+cannot change, so recreate the experiment under a shorter name. Admission
+refuses both when it is enabled, and `expo lint` reports them.
+
+#### Baseline Volume Error
+
+**Symptom:** `SpecValid=false` with reason `BaselineVolumeError`.
+
+**Root cause:** The baseline pod mounts a persistent volume claim for writing.
+The experiment copies that pod, so it would write to production's data.
+
+**Solution:** leave out `baselineSelector` and set `image`, or select a baseline
+without such a claim. When sharing the claim is intended, start the manager
+with `--allow-baseline-claims`.
+
 #### Baseline Selector Error
 
 **Symptom:** `SpecValid=false` with reason `BaselineSelectorError`
@@ -521,7 +552,8 @@ no pods found matching baseline selector: map[app:nonexistent]
 A running experiment that hits this error, for example because the production
 pods were relabelled or scaled to zero, loses its split routing; in `all` mode
 its workload is deleted, since its pods would be all that the production
-Service selects.
+Service selects. It is checked again every 30 seconds and recovers by itself
+when matching pods are back.
 
 **Solution 1: Verify production pods exist with matching labels**
 ```bash
@@ -593,7 +625,9 @@ kubectl describe pod -l experiment-name=<name> -n <namespace>
 Host api.example.com already in use by experiment experiment-dyn-other-feature
 ```
 
-**Root cause:** Another split-mode experiment is using the same hostname.
+**Root cause:** An older split-mode experiment is using the same hostname. It
+keeps the host, and this one gets no traffic. When the older one is disabled,
+deleted or moved to another host, this one starts by itself.
 
 **Solution:**
 ```bash
@@ -615,6 +649,15 @@ kubectl patch experiment <other-name> -n <namespace> --type merge \
 ```
 
 ## Common Error Messages
+
+### "... exists and does not belong to this experiment"
+
+**Cause:** Something else created an object with a name that the experiment
+needs, such as `<name>-svc`. Expo does not take over or delete objects that it
+did not create.
+
+**Solution:** rename or remove that object, or recreate the experiment under
+another name.
 
 ### "Canary conflict: host already in use"
 

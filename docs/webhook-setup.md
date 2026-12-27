@@ -4,9 +4,13 @@ Expo automatically disables experiments when their associated branches are delet
 
 ## Supported Providers
 
-- **GitHub** - Native webhook support
-- **GitLab** - Push and PR events
-- **Gitea** - Self-hosted git support
+- **GitHub** - push and pull request events
+- **GitLab** - Push Hook and Merge Request Hook events
+- **Gitea** - push, delete and pull request events
+
+Each provider's own payload format is read. A branch deletion is recognized whichever way the
+provider reports it: GitHub's `deleted` flag, the all-zero `after` commit that GitHub, GitLab and
+Gitea send for a deleting push, or Gitea's separate `delete` event.
 
 ## How It Works
 
@@ -17,12 +21,27 @@ When you delete a feature branch:
 3. Experiments are automatically disabled and cleaned up
 4. No manual intervention needed
 
-### Branch Merge/Close
+### Branch Merge
 When a PR is merged:
-1. Git provider sends PR closed event
+1. Git provider sends a pull request event: GitHub and Gitea send action `closed` with
+   `merged: true`, GitLab sends a Merge Request Hook with action `merge`
 2. Controller checks experiments with `disableOnMerge: true`
 3. Matching experiments are automatically disabled
 4. Useful for cleaning up after feature completion
+
+A pull request closed without merging disables nothing.
+
+### Which Experiments an Event Reaches
+An event reaches the experiments whose `branch` is the event's branch. Two optional fields narrow
+that, so a branch of the same name in another repository does not disable an experiment:
+
+- `repository` takes events only from that repository, given as `owner/name`. URLs such as
+  `https://github.com/owner/name` and `git@github.com:owner/name.git` work too, and case is ignored.
+  For GitLab the repository is the project's full path, such as `group/subgroup/project`.
+- `gitProvider` takes events only from that provider's endpoint.
+
+Set `repository` when one webhook secret serves several repositories, as with an organization
+webhook.
 
 ## Setup
 
@@ -117,12 +136,13 @@ value entered in that provider's webhook settings.
    - HTTP Method: POST
    - POST Content Type: application/json
    - Secret: (paste the secret from step 1)
-   - Trigger on: Push events
+   - Trigger on: Push events, Delete events, Pull Request events
    - Active: ✓
 
    Gitea signs each payload with HMAC-SHA256 in the `X-Gitea-Signature` header, and the controller
-   verifies that signature. The webhook server handles push events for Gitea, so branch deletion
-   works there. Merge-based disabling is not available for Gitea.
+   verifies that signature. Gitea reports a deleted branch with a delete event, so enable delete
+   events for branch deletion to disable experiments. Pull request events let merges disable
+   experiments with `disableOnMerge`.
 
 ## Experiment Configuration
 
@@ -297,7 +317,11 @@ kubectl create secret generic github-webhook-secret \
    - Restrict webhook endpoints to git provider IPs
    - Use NetworkPolicy in Kubernetes
 
-3. **Rate Limiting:**
+3. **Request size:**
+   - The server reads at most 25 MiB of a request body, GitHub's largest payload, and answers
+     larger requests with 413 before checking their signature
+
+4. **Rate Limiting:**
    - Implement rate limiting on webhook endpoints
    - Prevent duplicate disable events
 

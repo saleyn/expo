@@ -156,7 +156,8 @@ var _ = Describe("Webhook Integration Tests", func() {
 					Head: webhook.Branch{
 						Ref: branch,
 					},
-					State: pullRequestClosed,
+					State:  pullRequestClosed,
+					Merged: true,
 				},
 			}
 

@@ -97,6 +97,9 @@ type ExperimentReconciler struct {
 	// setting: pods copied from a baseline run under the namespace's
 	// default service account, with no token mounted.
 	DropBaselineServiceAccount bool
+	// AllowBaselineClaims lets an experiment copied from a baseline mount
+	// the baseline pod's writable persistent volume claims.
+	AllowBaselineClaims bool
 
 	// applied records the last apply of each owned object, so unchanged objects
 	// are not applied again on every pass.
@@ -111,6 +114,7 @@ type ExperimentReconciler struct {
 // prefix is added.
 func configMapNameFor(exp *experimentalv1.Experiment) string { return exp.Name + "-config" }
 func serviceNameFor(exp *experimentalv1.Experiment) string   { return exp.Name + "-svc" }
+func headlessNameFor(exp *experimentalv1.Experiment) string  { return exp.Name + "-headless" }
 func ingressNameFor(exp *experimentalv1.Experiment) string   { return exp.Name + "-canary" }
 
 // routingFinalizer holds a split experiment's deletion until its routing is
@@ -402,6 +406,11 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 	// reconciling
 	setCondition(&exp.Status, experimentalv1.ConditionControllerActive, metav1.ConditionTrue, "Reconciling", "Controller is actively reconciling this experiment")
 
+	// A TTL that does not parse would never expire, so it is a spec error
+	// rather than an experiment that runs forever.
+	if msg := experimentalv1.TTLInvalid(&exp.Spec); msg != "" {
+		return r.failSpec(ctx, exp, "TTLError", "TTL", errors.New(msg))
+	}
 	if handled, err := r.handleTTLExpiration(ctx, exp); handled {
 		return ctrl.Result{}, err
 	}
@@ -420,6 +429,10 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 		// An experiment that no longer targets this cluster stops
 		// running here. Nothing is left to remove when it never did.
 		return ctrl.Result{}, r.cleanupResources(ctx, exp)
+	}
+
+	if msg := experimentalv1.NameTooLong(exp.Name, exp.Spec.WorkloadType); msg != "" {
+		return r.failSpec(ctx, exp, "NameError", "Name", errors.New(msg))
 	}
 
 	if exp.Spec.Traffic == experimentalv1.TrafficModeAll && len(exp.Spec.BaselineSelector) == 0 {
@@ -442,7 +455,15 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 			log.Error(err, "Failed to list baseline pods", "experiment", exp.Name)
 			return ctrl.Result{}, err
 		}
-		return r.failSpec(ctx, exp, "BaselineSelectorError", "Baseline selector", err)
+		return r.failBaseline(ctx, exp, "BaselineSelectorError", "Baseline selector", err)
+	}
+	if !r.AllowBaselineClaims && len(baselinePods) > 0 {
+		if claims := writableClaims(&baselinePods[0].Spec); len(claims) > 0 {
+			return r.failBaseline(ctx, exp, "BaselineVolumeError", "Baseline volume", fmt.Errorf(
+				"baseline pod %s mounts persistent volume claims %s, which the experiment would share with production; "+
+					"the manager flag --allow-baseline-claims permits it",
+				baselinePods[0].Name, strings.Join(claims, ", ")))
+		}
 	}
 
 	if err := r.validateClusterTargeting(ctx, exp); err != nil {
@@ -454,7 +475,9 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 
 	if err := r.reconcileResources(ctx, exp, baselinePods); err != nil {
 		if errors.Is(err, errCanaryConflict) {
-			return ctrl.Result{}, nil
+			// The Experiment watch reconciles this one when the
+			// holder of the host changes or goes.
+			return r.requeueIfTTLSet(ctx, exp)
 		}
 		return ctrl.Result{}, err
 	}
@@ -463,7 +486,31 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 
 	log.Info("Reconciliation complete", "experiment", exp.Name)
 
-	return r.requeueIfTTLSet(ctx, exp)
+	return r.nextCheck(ctx, exp)
+}
+
+// baselineRecheckInterval is how often an all-mode experiment is reconciled
+// while nothing else changes. Its pods join the production pool, and the
+// controller does not watch the baseline pods, so this is how it learns that
+// the baseline is gone and withdraws the experiment.
+const baselineRecheckInterval = 30 * time.Second
+
+// nextCheck schedules the next pass: at TTL expiry, and for an all-mode
+// experiment no later than baselineRecheckInterval.
+func (r *ExperimentReconciler) nextCheck(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
+	if exp.Spec.Traffic != experimentalv1.TrafficModeAll {
+		return r.requeueIfTTLSet(ctx, exp)
+	}
+	result, err := r.requeueIfTTLSet(ctx, exp)
+	return within(result, baselineRecheckInterval), err
+}
+
+// within returns result with a requeue no later than d.
+func within(result ctrl.Result, d time.Duration) ctrl.Result {
+	if result.RequeueAfter == 0 || result.RequeueAfter > d {
+		result.RequeueAfter = d
+	}
+	return result
 }
 
 // failSpec records a spec error and takes the experiment out of production
@@ -480,7 +527,25 @@ func (r *ExperimentReconciler) failSpec(ctx context.Context, exp *experimentalv1
 	if err := r.withdrawTraffic(ctx, exp); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to withdraw invalid experiment from traffic: %w", err)
 	}
-	return ctrl.Result{}, nil
+	stopServing(exp)
+	if exp.Spec.Traffic != experimentalv1.TrafficModeNone &&
+		meta.IsStatusConditionTrue(exp.Status.Conditions, experimentalv1.ConditionTrafficRouted) {
+		setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, "SpecInvalid",
+			"The experiment gets no traffic until its spec is valid")
+	}
+	return r.requeueIfTTLSet(ctx, exp)
+}
+
+// failBaseline is failSpec for an error in the baseline pods. They change
+// without a change to the Experiment, such as in a rollout or a scale-up, and
+// they are not watched, so the experiment is checked again soon.
+func (r *ExperimentReconciler) failBaseline(ctx context.Context, exp *experimentalv1.Experiment,
+	reason, what string, err error) (ctrl.Result, error) {
+	result, err := r.failSpec(ctx, exp, reason, what, err)
+	if err != nil {
+		return result, err
+	}
+	return within(result, baselineRecheckInterval), nil
 }
 
 // withdrawTraffic undoes the experiment's split routing and, when its pods
@@ -509,7 +574,23 @@ func (r *ExperimentReconciler) withdrawTraffic(ctx context.Context, exp *experim
 // baseline labels of all mode add. Such pods are selected by production
 // Services. The workload is read from the cache.
 func (r *ExperimentReconciler) pooledWorkload(ctx context.Context, exp *experimentalv1.Experiment) (client.Object, bool) {
-	key := client.ObjectKeyFromObject(exp)
+	obj, template := r.workloadTemplate(ctx, exp)
+	if obj == nil || !ownsObject(exp, obj) {
+		return nil, false
+	}
+	own := ownedLabels(exp)
+	for k := range template.Labels {
+		if _, ok := own[k]; !ok {
+			return obj, true
+		}
+	}
+	return obj, false
+}
+
+// workloadTemplate returns the experiment's workload and its pod template from
+// the cache, or nil when it is not there.
+func (r *ExperimentReconciler) workloadTemplate(ctx context.Context,
+	exp *experimentalv1.Experiment) (client.Object, *corev1.PodTemplateSpec) {
 	var obj client.Object
 	var template *corev1.PodTemplateSpec
 	switch exp.Spec.WorkloadType {
@@ -520,16 +601,45 @@ func (r *ExperimentReconciler) pooledWorkload(ctx context.Context, exp *experime
 		dep := &appsv1.Deployment{}
 		obj, template = dep, &dep.Spec.Template
 	}
-	if err := r.Get(ctx, key, obj); err != nil {
-		return nil, false
+	if err := r.Get(ctx, client.ObjectKeyFromObject(exp), obj); err != nil {
+		return nil, nil
 	}
-	own := ownedLabels(exp)
-	for k := range template.Labels {
-		if _, ok := own[k]; !ok {
-			return obj, true
+	return obj, template
+}
+
+// defaultContainerPort is the port the experiment Service targets when the
+// container that runs the experiment's image declares none.
+const defaultContainerPort = 8080
+
+// httpPortName is the container port name that the experiment Service prefers.
+const httpPortName = "http"
+
+// servicePort returns the container port that the experiment Service targets:
+// the port named http of the first container, else its first TCP port, else
+// defaultContainerPort. A workload copied from a baseline listens where the
+// baseline does. The workload watch reconciles again once a new workload is in
+// the cache, and no traffic is split before then.
+func (r *ExperimentReconciler) servicePort(ctx context.Context, exp *experimentalv1.Experiment) int32 {
+	_, template := r.workloadTemplate(ctx, exp)
+	if template == nil || len(template.Spec.Containers) == 0 {
+		return defaultContainerPort
+	}
+	port := int32(0)
+	for _, p := range template.Spec.Containers[0].Ports {
+		if p.Protocol != "" && p.Protocol != corev1.ProtocolTCP {
+			continue
+		}
+		if p.Name == httpPortName {
+			return p.ContainerPort
+		}
+		if port == 0 {
+			port = p.ContainerPort
 		}
 	}
-	return obj, false
+	if port == 0 {
+		return defaultContainerPort
+	}
+	return port
 }
 
 // initializeStatus marks a new Experiment as Pending. Reconcile writes the
@@ -677,7 +787,19 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 
 	// For split and all modes, traffic routing is required
 	if traffic == experimentalv1.TrafficModeSplit && exp.Spec.Host != nil {
-		if conflict, conflictExp := r.checkCanaryConflict(ctx, exp); conflict {
+		conflict, conflictExp, err := r.checkCanaryConflict(ctx, exp)
+		if err != nil {
+			setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, "TrafficError", err.Error())
+			return err
+		}
+		if conflict {
+			// A split written before the other experiment took the host,
+			// or for an earlier host, must not stay beside the holder's.
+			router := r.trafficRouter()
+			if err := router.CleanupSplit(ctx, exp); err != nil {
+				return fmt.Errorf("failed to remove split routing on a host conflict: %w", err)
+			}
+			stopServing(exp)
 			log.Error(nil, "Canary conflict detected", "experiment", exp.Name, "host", *exp.Spec.Host, "conflictingExperiment", conflictExp)
 			exp.Status.Phase = experimentalv1.PhaseFailed
 			exp.Status.Message = fmt.Sprintf("Canary conflict: host %s already in use by experiment %s", *exp.Spec.Host, conflictExp)
@@ -699,6 +821,7 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 				// parent, so the experiment waits instead of
 				// failing.
 				phase = experimentalv1.PhasePending
+				stopServing(exp)
 			}
 		}
 		exp.Status.Phase = phase
@@ -907,6 +1030,9 @@ func (r *ExperimentReconciler) applyOwned(ctx context.Context, exp *experimental
 		return nil
 	}
 
+	if err := r.checkOwnership(ctx, exp, obj); err != nil {
+		return err
+	}
 	if err := r.Apply(ctx, client.ApplyConfigurationFromUnstructured(u), client.FieldOwner(fieldOwner), client.ForceOwnership); err != nil {
 		return err
 	}
@@ -968,43 +1094,74 @@ func setCondition(status *experimentalv1.ExperimentStatus, condType string, cond
 	})
 }
 
-// checkCanaryConflict verifies no other enabled split experiment in the
-// namespace uses the same host. It compares Experiment specs only, never the
-// routing objects, so the one-experiment-per-host rule holds for every traffic
-// router.
-func (r *ExperimentReconciler) checkCanaryConflict(ctx context.Context, exp *experimentalv1.Experiment) (bool, string) {
-	log := logf.FromContext(ctx)
-
-	if exp.Spec.Host == nil {
-		return false, ""
+// checkCanaryConflict reports whether another enabled split experiment in the
+// namespace holds exp's host, and its name. The older experiment holds the
+// host, so a new one cannot disturb one that is running. It compares
+// Experiments only, never the routing objects, so the one-experiment-per-host
+// rule holds for every traffic router. A failed list is an error, not the
+// absence of a conflict.
+func (r *ExperimentReconciler) checkCanaryConflict(ctx context.Context,
+	exp *experimentalv1.Experiment) (bool, string, error) {
+	peers, err := r.hostPeers(ctx, exp)
+	if err != nil {
+		return false, "", err
 	}
-
-	// List all experiments in the same namespace
-	experiments := &experimentalv1.ExperimentList{}
-	if err := r.List(ctx, experiments, client.InNamespace(exp.Namespace)); err != nil {
-		log.Error(err, "Failed to list experiments for conflict detection")
-		return false, ""
-	}
-
-	host := *exp.Spec.Host
-
-	// Check each experiment for conflicts
-	for _, other := range experiments.Items {
-		// Skip self
-		if other.Name == exp.Name {
-			continue
-		}
-
-		// Check if other experiment has canary on the same host
-		if other.Spec.Traffic == experimentalv1.TrafficModeSplit &&
-			other.Spec.Host != nil &&
-			*other.Spec.Host == host &&
-			isEnabled(&other) {
-			return true, other.Name
+	for i := range peers {
+		if isEnabled(&peers[i]) && holdsHostOver(&peers[i], exp) {
+			return true, peers[i].Name, nil
 		}
 	}
+	return false, "", nil
+}
 
-	return false, ""
+// hostPeers returns the other split experiments in exp's namespace that name
+// exp's host.
+func (r *ExperimentReconciler) hostPeers(ctx context.Context,
+	exp *experimentalv1.Experiment) ([]experimentalv1.Experiment, error) {
+	if exp.Spec.Host == nil || exp.Spec.Traffic != experimentalv1.TrafficModeSplit {
+		return nil, nil
+	}
+	list := &experimentalv1.ExperimentList{}
+	if err := r.List(ctx, list, client.InNamespace(exp.Namespace)); err != nil {
+		return nil, fmt.Errorf("failed to list experiments for conflict detection: %w", err)
+	}
+	return slices.DeleteFunc(list.Items, func(other experimentalv1.Experiment) bool {
+		return other.Name == exp.Name || other.Spec.Traffic != experimentalv1.TrafficModeSplit ||
+			other.Spec.Host == nil || *other.Spec.Host != *exp.Spec.Host
+	}), nil
+}
+
+// holdsHostOver reports whether other takes precedence over exp on the host
+// they share: the older one does, and of two created in the same second, the
+// one whose name sorts first. An experiment that is not stored yet holds
+// nothing.
+func holdsHostOver(other, exp *experimentalv1.Experiment) bool {
+	if exp.CreationTimestamp.IsZero() {
+		return true
+	}
+	if !other.CreationTimestamp.Equal(&exp.CreationTimestamp) {
+		return other.CreationTimestamp.Before(&exp.CreationTimestamp)
+	}
+	return other.Name < exp.Name
+}
+
+// experimentsForHost maps an Experiment to the others that name its host. A
+// change that frees the host, or claims it, reconciles them.
+func (r *ExperimentReconciler) experimentsForHost(ctx context.Context, obj client.Object) []reconcile.Request {
+	exp, ok := obj.(*experimentalv1.Experiment)
+	if !ok {
+		return nil
+	}
+	peers, err := r.hostPeers(ctx, exp)
+	if err != nil {
+		logf.FromContext(ctx).Error(err, "Failed to find experiments that share a host", "experiment", exp.Name)
+		return nil
+	}
+	requests := make([]reconcile.Request, 0, len(peers))
+	for i := range peers {
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&peers[i])})
+	}
+	return requests
 }
 
 // reconcileConfigMap creates or updates the ConfigMap for the experiment
@@ -1012,6 +1169,10 @@ func (r *ExperimentReconciler) reconcileConfigMap(ctx context.Context, exp *expe
 	log := logf.FromContext(ctx)
 
 	if len(exp.Spec.Config) == 0 {
+		// The ConfigMap of an earlier spec is no longer used.
+		if err := r.deleteOwned(ctx, exp, &corev1.ConfigMap{}, configMapNameFor(exp)); err != nil {
+			return fmt.Errorf("failed to delete unused ConfigMap: %w", err)
+		}
 		log.V(1).Info("No config specified, skipping ConfigMap creation", "experiment", exp.Name)
 		return nil
 	}
@@ -1116,20 +1277,71 @@ func (r *ExperimentReconciler) workloadPods(ctx context.Context, exp *experiment
 
 // reconcileWorkload creates or updates the Deployment or StatefulSet
 func (r *ExperimentReconciler) reconcileWorkload(ctx context.Context, exp *experimentalv1.Experiment, baselinePods []corev1.Pod) error {
+	// After a change of workloadType, the workload of the other kind goes
+	// first: its pods carry the labels that the experiment Service selects.
 	switch exp.Spec.WorkloadType {
 	case experimentalv1.WorkloadTypeDeployment:
+		if err := r.deleteStatefulSet(ctx, exp); err != nil {
+			return err
+		}
 		return r.reconcileDeployment(ctx, exp, baselinePods)
 	case experimentalv1.WorkloadTypeStatefulSet:
+		if err := r.deleteOwned(ctx, exp, &appsv1.Deployment{}, exp.Name); err != nil {
+			return fmt.Errorf("failed to delete Deployment: %w", err)
+		}
+		if err := r.reconcileHeadlessService(ctx, exp); err != nil {
+			return err
+		}
 		return r.reconcileStatefulSet(ctx, exp, baselinePods)
 	default:
 		return fmt.Errorf("unsupported workload type: %s", exp.Spec.WorkloadType)
 	}
 }
 
+// deleteStatefulSet deletes the experiment's StatefulSet and the headless
+// Service that names its pods.
+func (r *ExperimentReconciler) deleteStatefulSet(ctx context.Context, exp *experimentalv1.Experiment) error {
+	if err := r.deleteOwned(ctx, exp, &appsv1.StatefulSet{}, exp.Name); err != nil {
+		return fmt.Errorf("failed to delete StatefulSet: %w", err)
+	}
+	if err := r.deleteOwned(ctx, exp, &corev1.Service{}, headlessNameFor(exp)); err != nil {
+		return fmt.Errorf("failed to delete headless Service: %w", err)
+	}
+	return nil
+}
+
+// reconcileHeadlessService applies the Service that the StatefulSet's
+// serviceName refers to, which gives each pod its DNS name. Pods are published
+// before they are ready, so the members of a clustered application can find
+// each other while they start.
+func (r *ExperimentReconciler) reconcileHeadlessService(ctx context.Context, exp *experimentalv1.Experiment) error {
+	service := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      headlessNameFor(exp),
+			Namespace: exp.Namespace,
+			Labels:    ownedLabels(exp),
+		},
+		Spec: corev1.ServiceSpec{
+			ClusterIP:                corev1.ClusterIPNone,
+			PublishNotReadyAddresses: true,
+			Selector:                 map[string]string{experimentNameLabelKey: exp.Name},
+		},
+	}
+	if err := r.applyOwned(ctx, exp, service); err != nil {
+		return fmt.Errorf("failed to apply headless Service: %w", err)
+	}
+	return nil
+}
+
+// baselineCandidates is how many baseline pods listBaselinePods reads to find
+// one that is serving.
+const baselineCandidates = 20
+
 // listBaselinePods returns a baseline pod from the experiment's namespace that
 // matches its baselineSelector. It returns nil when no selector is set.
 // The reconcile needs only one pod (to validate the selector and to copy its
-// template), so the list is limited to one item instead of the whole baseline.
+// template), so the list reads a few candidates instead of the whole
+// baseline, and pickBaselinePod chooses among them.
 func (r *ExperimentReconciler) listBaselinePods(ctx context.Context, exp *experimentalv1.Experiment) ([]corev1.Pod, error) {
 	if len(exp.Spec.BaselineSelector) == 0 {
 		return nil, nil
@@ -1140,10 +1352,47 @@ func (r *ExperimentReconciler) listBaselinePods(ctx context.Context, exp *experi
 		return nil, err
 	}
 	podList := &corev1.PodList{}
-	if err := r.reader().List(ctx, podList, client.InNamespace(exp.Namespace), client.MatchingLabelsSelector{Selector: selector}, client.Limit(1)); err != nil {
+	if err := r.reader().List(ctx, podList, client.InNamespace(exp.Namespace), client.MatchingLabelsSelector{Selector: selector}, client.Limit(baselineCandidates)); err != nil {
 		return nil, fmt.Errorf("failed to query baseline pods: %w", err)
 	}
-	return podList.Items, nil
+	return pickBaselinePod(podList.Items), nil
+}
+
+// pickBaselinePod returns the pod whose template the experiment copies, as a
+// one-item slice, or nil when there is none. During a rollout the baseline
+// holds terminating pods and pods of the old version, so a running, ready pod
+// that is not being deleted comes first, then any pod not being deleted.
+func pickBaselinePod(pods []corev1.Pod) []corev1.Pod {
+	if len(pods) == 0 {
+		return nil
+	}
+	best := -1
+	for i := range pods {
+		p := &pods[i]
+		if p.DeletionTimestamp != nil {
+			continue
+		}
+		if p.Status.Phase == corev1.PodRunning && podReady(p) {
+			return pods[i : i+1]
+		}
+		if best < 0 {
+			best = i
+		}
+	}
+	if best < 0 {
+		best = 0
+	}
+	return pods[best : best+1]
+}
+
+// podReady reports whether the pod's Ready condition is True.
+func podReady(p *corev1.Pod) bool {
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.PodReady {
+			return c.Status == corev1.ConditionTrue
+		}
+	}
+	return false
 }
 
 // getPodTemplateFromBaseline returns the pod template of the first baseline pod
@@ -1208,7 +1457,7 @@ func (r *ExperimentReconciler) reconcileDeployment(ctx context.Context, exp *exp
 					Image: image,
 					Ports: []corev1.ContainerPort{
 						{
-							Name:          "http",
+							Name:          httpPortName,
 							ContainerPort: 8080,
 						},
 					},
@@ -1306,7 +1555,7 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 					Image: image,
 					Ports: []corev1.ContainerPort{
 						{
-							Name:          "http",
+							Name:          httpPortName,
 							ContainerPort: 8080,
 						},
 					},
@@ -1323,7 +1572,7 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 		},
 		Spec: appsv1.StatefulSetSpec{
 			Replicas:    &replicas,
-			ServiceName: fmt.Sprintf("%s-headless", statefulSetName),
+			ServiceName: headlessNameFor(exp),
 			Selector: &metav1.LabelSelector{
 				MatchLabels: map[string]string{
 					experimentNameLabelKey: exp.Name,
@@ -1372,50 +1621,32 @@ func (r *ExperimentReconciler) reconcileStatefulSet(ctx context.Context, exp *ex
 	return nil
 }
 
-// cleanupResources removes all resources associated with the experiment
+// stopServing records that the experiment gets no traffic any more. A share
+// that was never recorded stays unset.
+func stopServing(exp *experimentalv1.Experiment) {
+	if exp.Status.TrafficServing != "" {
+		exp.Status.TrafficServing = "0%"
+	}
+}
+
+// cleanupResources removes all resources associated with the experiment.
+// Objects that do not belong to it are left alone.
 func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experimentalv1.Experiment) error {
 	log := logf.FromContext(ctx)
 	r.applied.forget(client.ObjectKeyFromObject(exp))
 
-	// Delete Deployment if workloadType is Deployment
-	if exp.Spec.WorkloadType == experimentalv1.WorkloadTypeDeployment {
-		deploymentName := exp.Name
-		if err := r.Delete(ctx, &appsv1.Deployment{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      deploymentName,
-				Namespace: exp.Namespace,
-			},
-		}); err != nil && !apierrors.IsNotFound(err) {
-			log.Error(err, "Failed to delete Deployment", "deployment", deploymentName)
-			return err
-		}
-		log.V(1).Info("Deleted Deployment", "deployment", deploymentName)
+	// Both workload kinds are deleted, since workloadType can change in the
+	// same update that disables the experiment.
+	if err := r.deleteOwned(ctx, exp, &appsv1.Deployment{}, exp.Name); err != nil {
+		log.Error(err, "Failed to delete Deployment", "deployment", exp.Name)
+		return err
 	}
-
-	// Delete StatefulSet if workloadType is StatefulSet
-	if exp.Spec.WorkloadType == experimentalv1.WorkloadTypeStatefulSet {
-		statefulSetName := exp.Name
-		if err := r.Delete(ctx, &appsv1.StatefulSet{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      statefulSetName,
-				Namespace: exp.Namespace,
-			},
-		}); err != nil && !apierrors.IsNotFound(err) {
-			log.Error(err, "Failed to delete StatefulSet", "statefulset", statefulSetName)
-			return err
-		}
-		log.V(1).Info("Deleted StatefulSet", "statefulset", statefulSetName)
+	if err := r.deleteStatefulSet(ctx, exp); err != nil {
+		log.Error(err, "Failed to delete StatefulSet", "statefulset", exp.Name)
+		return err
 	}
-
-	// Delete ConfigMap if it exists
-	configMapName := configMapNameFor(exp)
-	if err := r.Delete(ctx, &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      configMapName,
-			Namespace: exp.Namespace,
-		},
-	}); err != nil && !apierrors.IsNotFound(err) {
-		log.Error(err, "Failed to delete ConfigMap", "configmap", configMapName)
+	if err := r.deleteOwned(ctx, exp, &corev1.ConfigMap{}, configMapNameFor(exp)); err != nil {
+		log.Error(err, "Failed to delete ConfigMap", "configmap", configMapNameFor(exp))
 		return err
 	}
 
@@ -1427,16 +1658,11 @@ func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experi
 		return err
 	}
 
-	serviceName := serviceNameFor(exp)
-	if err := r.Delete(ctx, &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      serviceName,
-			Namespace: exp.Namespace,
-		},
-	}); err != nil && !apierrors.IsNotFound(err) {
-		log.Error(err, "Failed to delete Service", "service", serviceName)
+	if err := r.deleteOwned(ctx, exp, &corev1.Service{}, serviceNameFor(exp)); err != nil {
+		log.Error(err, "Failed to delete Service", "service", serviceNameFor(exp))
 		return err
 	}
+	stopServing(exp)
 
 	if err := r.deleteLegacyObjects(ctx, exp); err != nil {
 		log.Error(err, "Failed to delete objects with legacy names")
@@ -1547,7 +1773,7 @@ func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *expe
 			Ports: []corev1.ServicePort{
 				{
 					Port:       80,
-					TargetPort: intstr.FromInt(8080),
+					TargetPort: intstr.FromInt32(r.servicePort(ctx, exp)),
 				},
 			},
 		},
@@ -1673,6 +1899,8 @@ func (r *ExperimentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		WithOptions(controller.Options{MaxConcurrentReconciles: 1}).
 		For(&experimentalv1.Experiment{}, builder.WithPredicates(
 			predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, deleting))).
+		Watches(&experimentalv1.Experiment{}, handler.EnqueueRequestsFromMapFunc(r.experimentsForHost),
+			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Owns(&appsv1.Deployment{}).
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&corev1.ConfigMap{}).

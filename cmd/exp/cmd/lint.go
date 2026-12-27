@@ -531,6 +531,7 @@ func mapToExperiment(m map[string]any, globalMode string) (experimentalv1.Experi
 	exp.Spec.Enabled = rest.Enabled
 	exp.Spec.DisableOnMerge = rest.DisableOnMerge
 	exp.Spec.GitProvider = rest.GitProvider
+	exp.Spec.Repository = rest.Repository
 	exp.Spec.GitWebhookSecret = rest.GitWebhookSecret
 	if len(exp.Spec.TargetClusters) == 0 {
 		exp.Spec.TargetClusters = rest.TargetClusters
@@ -655,6 +656,14 @@ func validateRequiredFields(exp *experimentalv1.Experiment, mode string) []strin
 			exp.Name))
 	}
 
+	// The name becomes part of the Service and StatefulSet pod names, so the
+	// admission webhook rejects one that would make them too long.
+	if exp.Name != "" && mode != modeSynced {
+		if msg := experimentalv1.NameTooLong(exp.Name, exp.Spec.WorkloadType); msg != "" {
+			issues = append(issues, msg)
+		}
+	}
+
 	// spec.branch: required, MinLength=1.
 	if exp.Spec.Branch == "" {
 		issues = append(issues, "spec.branch is required")
@@ -771,8 +780,12 @@ func isValidLabelKey(s string) bool {
 // validateTTLFormat accepts exactly what the controller accepts: it calls the
 // same parser, so compound values such as "1h30m" pass here too.
 func validateTTLFormat(s string) error {
-	if _, err := experimentalv1.ParseTTL(s); err != nil {
+	d, err := experimentalv1.ParseTTL(s)
+	if err != nil {
 		return fmt.Errorf("unrecognized duration %q (use e.g. 7d, 48h, 1h30m, 60s): %w", s, err)
+	}
+	if d <= 0 {
+		return fmt.Errorf("duration %q must be positive", s)
 	}
 	return nil
 }

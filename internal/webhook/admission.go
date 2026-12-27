@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	admissionv1 "k8s.io/api/admission/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -63,6 +64,12 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 
 	logger = logger.WithValues("experimentName", exp.Name)
 
+	if why := updateNeedsNoReview(ar.Request, &exp); why != "" {
+		logger.V(1).Info("Allowed update without validation", "reason", why)
+		countReview(expometrics.AdmissionAllowed, expometrics.AdmissionReasonNone)
+		return admissionResponse(true, why)
+	}
+
 	// Collect all validation errors. reason is the check of the first error.
 	var allErrors []string
 	var reason string
@@ -74,6 +81,13 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 			exp.Name,
 		))
 		reason = firstReason(reason, expometrics.AdmissionReasonName)
+	}
+	// A name cannot change, so its length is checked when it is chosen.
+	if ar.Request.Operation == admissionv1.Create {
+		if msg := experimentalv1.NameTooLong(exp.Name, exp.Spec.WorkloadType); msg != "" {
+			allErrors = append(allErrors, msg)
+			reason = firstReason(reason, expometrics.AdmissionReasonName)
+		}
 	}
 
 	// 2. Validate traffic mode
@@ -137,6 +151,11 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 		reason = firstReason(reason, expometrics.AdmissionReasonPolicy)
 	}
 
+	if msg := experimentalv1.TTLInvalid(&exp.Spec); msg != "" {
+		allErrors = append(allErrors, msg)
+		reason = firstReason(reason, expometrics.AdmissionReasonTTL)
+	}
+
 	// 4. Validate workload type
 	if exp.Spec.WorkloadType != experimentalv1.WorkloadTypeDeployment &&
 		exp.Spec.WorkloadType != experimentalv1.WorkloadTypeStatefulSet {
@@ -175,6 +194,44 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 	logger.Info("Validation passed")
 	countReview(expometrics.AdmissionAllowed, expometrics.AdmissionReasonNone)
 	return admissionResponse(true, "Validation passed")
+}
+
+// updateNeedsNoReview returns why an update is allowed without validation, or
+// "" when it must be validated. The rules come from manager flags, which can
+// tighten after an experiment is stored, so a stored experiment may no longer
+// pass them. Rejecting every update of such an experiment would stop the
+// controller from removing its finalizer, and stop anyone from disabling it.
+// So an update passes when the experiment is being deleted, when its spec is
+// unchanged, as with a finalizer or label change, or when the only change
+// disables it. The controller reports a stored experiment that breaks the
+// rules as Failed and takes it out of traffic.
+func updateNeedsNoReview(req *admissionv1.AdmissionRequest, exp *experimentalv1.Experiment) string {
+	if req.Operation != admissionv1.Update || len(req.OldObject.Raw) == 0 {
+		return ""
+	}
+	var old experimentalv1.Experiment
+	if err := json.Unmarshal(req.OldObject.Raw, &old); err != nil {
+		return ""
+	}
+	switch {
+	case exp.DeletionTimestamp != nil:
+		return "Experiment is being deleted"
+	case equality.Semantic.DeepEqual(old.Spec, exp.Spec):
+		return "Spec is unchanged"
+	case disablesOnly(&old.Spec, &exp.Spec):
+		return "Update only disables the experiment"
+	}
+	return ""
+}
+
+// disablesOnly reports whether after is before with enabled set to false.
+func disablesOnly(before, after *experimentalv1.ExperimentSpec) bool {
+	if after.Enabled == nil || *after.Enabled {
+		return false
+	}
+	disabled := before.DeepCopy()
+	disabled.Enabled = after.Enabled
+	return equality.Semantic.DeepEqual(disabled, after)
 }
 
 // firstReason keeps the reason of the first failing check and takes next only

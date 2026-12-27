@@ -26,4 +26,9 @@ const (
 	testCleanupName    = "test-cleanup"
 	testUnknownCluster = "nonexistent"
 	testBaselineApp    = "checkout"
+	testConfigKey      = "mode"
+	testConfigValue    = "test"
+	servingTenPercent  = "10%"
+	servingNothing     = "0%"
+	pathRootPrefix     = "/ Prefix"
 )

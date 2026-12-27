@@ -38,6 +38,7 @@ experiment-dyn-<name>.
 {{- with $e.image -}}{{- $_ := set $spec "image" . -}}{{- end -}}
 {{- if hasKey $e "disableOnMerge" -}}{{- $_ := set $spec "disableOnMerge" $e.disableOnMerge -}}{{- end -}}
 {{- with $e.gitProvider -}}{{- $_ := set $spec "gitProvider" . -}}{{- end -}}
+{{- with $e.repository -}}{{- $_ := set $spec "repository" . -}}{{- end -}}
 {{- with $e.gitWebhookSecret -}}{{- $_ := set $spec "gitWebhookSecret" . -}}{{- end }}
 ---
 apiVersion: expo.aleynikov.org/v1

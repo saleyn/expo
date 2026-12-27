@@ -88,3 +88,16 @@ func TestGitWebhookServerRunsOnEveryReplica(t *testing.T) {
 		t.Errorf("Start = %v, ran %v", err, ran)
 	}
 }
+
+func TestAllowBaselineClaimsFlag(t *testing.T) {
+	for _, args := range [][]string{nil, {"--allow-baseline-claims"}} {
+		fs := flag.NewFlagSet("test", flag.ContinueOnError)
+		f := bindFlags(fs)
+		if err := fs.Parse(args); err != nil {
+			t.Fatal(err)
+		}
+		if want := len(args) > 0; f.allowBaselineClaims != want {
+			t.Errorf("args %v: allowBaselineClaims = %v, want %v", args, f.allowBaselineClaims, want)
+		}
+	}
+}

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -154,11 +155,25 @@ func (h *ExperimentHandler) disableExperimentsForBranch(ctx context.Context, bra
 	return nil
 }
 
+// disableRetryDelay is the wait before the first retry of a disable that failed
+// for a transient reason. Each further wait is twice as long.
+const disableRetryDelay = 200 * time.Millisecond
+
+// transientError reports whether a request that failed with err can succeed
+// when it is sent again: the API server was overloaded, restarting or
+// unreachable.
+func transientError(err error) bool {
+	return apierrors.IsServerTimeout(err) || apierrors.IsTimeout(err) || apierrors.IsTooManyRequests(err) ||
+		apierrors.IsServiceUnavailable(err) || apierrors.IsInternalError(err) ||
+		utilnet.IsConnectionRefused(err) || utilnet.IsConnectionReset(err)
+}
+
 // disableExperiment sets spec.enabled=false and records the Disabled phase with
 // message. It reports whether the experiment was enabled before, so the caller
 // counts only the disable that changes it. The controller updates the same
 // object concurrently, so each write re-reads the latest object and retries on
-// conflict.
+// conflict. It retries a transient failure too, after a wait, because Git
+// providers do not send the delivery again by themselves.
 func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.ObjectKey, message string) (bool, error) {
 	const attempts = 5
 	var err error
@@ -166,9 +181,30 @@ func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.Ob
 	// Once that write has landed, a retry only rewrites the status, and it must
 	// keep reporting the transition, or the disable would go uncounted.
 	var wasEnabled, specDisabled bool
+	delay := disableRetryDelay
+	// retry reports whether to try again after err, and waits first when the
+	// failure needs time to pass.
+	retry := func(err error) bool {
+		if apierrors.IsConflict(err) {
+			return true
+		}
+		if !transientError(err) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(delay):
+			delay *= 2
+			return true
+		}
+	}
 	for range attempts {
 		exp := &experimentalv1.Experiment{}
 		if err = h.client.Get(ctx, key, exp); err != nil {
+			if retry(err) {
+				continue
+			}
 			return false, err
 		}
 
@@ -177,7 +213,7 @@ func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.Ob
 			enabled := false
 			exp.Spec.Enabled = &enabled
 			if err = h.client.Update(ctx, exp); err != nil {
-				if apierrors.IsConflict(err) {
+				if retry(err) {
 					continue
 				}
 				return false, err
@@ -188,7 +224,7 @@ func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.Ob
 		exp.Status.Phase = experimentalv1.PhaseDisabled
 		exp.Status.Message = message
 		if err = h.client.Status().Update(ctx, exp); err != nil {
-			if apierrors.IsConflict(err) {
+			if retry(err) {
 				continue
 			}
 			return false, err

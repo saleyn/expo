@@ -221,7 +221,8 @@ stateDiagram-v2
 |---|---|---|
 | ConfigMap | `NAME-config` | `config` is set; mounted at `/etc/config` |
 | Deployment or StatefulSet | `NAME` | Always, from `workloadType` |
-| Service | `NAME-svc` | Split mode; port 80 to container port 8080 |
+| Service | `NAME-svc` | Split mode; port 80 to the container's port |
+| Service | `NAME-headless` | StatefulSet; gives its pods DNS names |
 | Ingress | `NAME-canary` | Split mode on the nginx backend |
 
 `NAME` is the Experiment's name, which already starts with `experiment-dyn-`.
@@ -232,9 +233,19 @@ Earlier releases named the ConfigMap, Service and Ingress with a doubled
 `experiment-` prefix; the reconciler deletes such objects when the Experiment
 controls them.
 
+The reconciler changes and deletes only objects that belong to the Experiment:
+those it controls, or orphans that carry its labels. When something else already
+uses one of the names, the experiment reports an error and the object stays as
+it is. An object that the spec no longer needs, such as the Deployment after
+`workloadType` becomes `StatefulSet`, or the ConfigMap after `config` is
+removed, is deleted in the next pass.
+
+**The Service port.** `NAME-svc` targets the port of the first container: the
+one named `http`, else the first TCP port, else 8080.
+
 **The workload.** With `baselineSelector`, the experiment copies the pod spec of
 a running production pod, minus what Kubernetes filled in (node, priority,
-injected token volume), and runs `image` in it when set. Without one it runs a
+injected token volume, a StatefulSet pod's hostname and subdomain), and runs `image` in it when set. Without one it runs a
 single container with `image`, or an image derived from the branch. In all mode
 the pods also carry the baseline's labels, so production Services select them.
 
@@ -301,7 +312,11 @@ flowchart LR
 
 **nginx.** A canary Ingress for the host whose only backend is the experiment
 Service. ingress-nginx merges it with the production Ingress for the same host
-and applies the weight and the header and cookie rules.
+and applies the weight and the header and cookie rules. It merges path by path
+and within one ingress class, so the canary copies the class and the paths of
+the production Ingresses for the host in its namespace. Without one it covers
+`/` and has no class. Production Ingresses are not watched: the canary follows a
+change to one at the experiment's next pass.
 
 **gateway.** Gateway API has no canary merge, and it gives a tie between two
 routes for the same host and path to the older route. A separate experiment
@@ -363,8 +378,13 @@ flowchart LR
 ```
 
 **One experiment per host.** Two split experiments on one host would fight over
-the same weight. The reconciler refuses the second one by comparing Experiment
-specs, before any router runs, so the rule is the same on every backend. The
+the same weight. The older experiment holds the host, and the reconciler refuses
+the newer one, so a newcomer cannot disturb an experiment that is running. Of
+two created in the same second, the one whose name sorts first holds it. When
+the holder is disabled, deleted or moved to another host, the refused one is
+reconciled and takes over. An older experiment that is enabled again, or moved
+to the host, takes it back. The check compares Experiment specs, before any
+router runs, so the rule is the same on every backend. The
 comparison is safe because the controller runs one worker
 (`MaxConcurrentReconciles: 1`), so two experiments are never reconciled at
 once; raising it would need a lock or an index on the host.
@@ -578,15 +598,18 @@ typo does not throw away pods someone may be inspecting.
 **Creating an Experiment is a production deploy.** An Experiment can run any
 image, copy a production pod with its service account, environment and
 Secrets, and take a share of a host's requests or join the production pool.
-Access to `experiments` is granted on that basis. Three manager flags narrow
-it: `--allowed-image-registries`, `--max-traffic-percent` and
-`--drop-baseline-service-account`. The reconciler enforces the first two as
+Access to `experiments` is granted on that basis. A baseline pod that mounts a
+writable persistent volume claim is refused, unless the manager runs with
+`--allow-baseline-claims`: the copy would write to production's data. Three
+more flags narrow it: `--allowed-image-registries`, `--max-traffic-percent`
+and `--drop-baseline-service-account`. The reconciler enforces the first two as
 spec errors, and admission refuses them when it is installed. See
 [Deployment](deployment.md#4-who-may-create-experiments).
 
 **Owned objects are named from the Experiment.** `<name>-config`, `-svc` and
 `-canary` cannot collide across experiments, because the names already start
-with `experiment-dyn-`. Earlier releases doubled that prefix, so the reconciler
+with `experiment-dyn-`. An object of the same name that belongs to something else
+is never changed or deleted. Earlier releases doubled that prefix, so the reconciler
 deletes objects under the old names when it adopts an Experiment.
 
 **Unsupported fields are rejected, not ignored.** A field that one backend does

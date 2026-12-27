@@ -63,11 +63,14 @@ func (r *ExperimentReconciler) countBaselinePods(ctx context.Context, exp *exper
 // sanitizeBaselinePodSpec clears the fields Kubernetes fills in on a running pod
 // that must not be copied into a pod template: the node it was scheduled to (which
 // would pin every experiment pod to that node), the priority computed from its
-// priority class, ephemeral containers, and the injected ServiceAccount token
+// priority class, the hostname and subdomain of a StatefulSet's pod, ephemeral
+// containers, and the injected ServiceAccount token
 // volume with its mounts (admission injects a fresh one into each new pod).
 func sanitizeBaselinePodSpec(spec *corev1.PodSpec) {
 	spec.NodeName = ""
 	spec.Priority = nil
+	spec.Hostname = ""
+	spec.Subdomain = ""
 	spec.EphemeralContainers = nil
 
 	injected := map[string]bool{}
@@ -97,6 +100,20 @@ func sanitizeBaselinePodSpec(spec *corev1.PodSpec) {
 	}
 	strip(spec.InitContainers)
 	strip(spec.Containers)
+}
+
+// writableClaims returns the names of the persistent volume claims that spec
+// mounts for writing. An experiment copied from a pod with such a claim would
+// write to production's data. A generic ephemeral volume is not listed: each
+// pod gets its own claim for it.
+func writableClaims(spec *corev1.PodSpec) []string {
+	var claims []string
+	for _, v := range spec.Volumes {
+		if c := v.PersistentVolumeClaim; c != nil && !c.ReadOnly {
+			claims = append(claims, c.ClaimName)
+		}
+	}
+	return claims
 }
 
 // dropServiceAccount makes a copied baseline pod spec run under the

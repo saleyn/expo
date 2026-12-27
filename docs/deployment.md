@@ -136,6 +136,7 @@ helm upgrade --install expo dist/chart --namespace expo-system \
 | `--allowed-image-registries` | empty (any) | `manager.args` | Comma-separated registries or repository prefixes that `image` may name, such as `ghcr.io/my-org`. Other images are a spec error, and admission refuses them. |
 | `--max-traffic-percent` | `100` (no cap) | `manager.args` | Largest `trafficPercent` a split experiment may request, from 1 to 100. Requests that match `match` are not counted. |
 | `--drop-baseline-service-account` | `false` | `manager.args` | Run pods copied from a baseline under the namespace's default service account, with no token mounted. |
+| `--allow-baseline-claims` | `false` | `manager.args` | Let pods copied from a baseline mount its writable persistent volume claims. Without it such a baseline is a spec error, because the experiment would write to production's data. |
 
 **Controller-runtime flags**
 
@@ -174,10 +175,12 @@ With kustomize, set `spec.replicas` in `config/manager/manager.yaml`.
   `expo-system`, picks one leader. Only the leader reconciles experiments.
 - The other replicas are standby. One takes over within seconds when the
   leader stops.
-- Only the leader exports the `expo_experiment_*` gauges and counts
-  auto-disables. Git webhook and admission requests reach whichever replica
-  the Service picks, and every replica serves them, standby ones included.
-  Scrape every replica and sum counters across pods; see [Metrics](#metrics).
+- Only the leader exports the `expo_experiment_*` gauges and disables
+  experiments whose TTL has passed. Git webhook and admission requests reach
+  whichever replica the Service picks, and every replica serves them, standby
+  ones included. So a merge or a branch deletion is counted on the replica that
+  got the request. Scrape every replica and sum counters across pods; see
+  [Metrics](#metrics).
 
 Each replica holds its own watches on the API server, so a replica costs one
 more set of watches and its memory, even while it is standby. Two replicas are
@@ -190,28 +193,16 @@ merged with `disableOnMerge: true`. It runs when `--git-webhook-addr` is set,
 which both the release manifest and the chart do (`:8444`).
 
 The server speaks plain HTTP on `/webhook/github`, `/webhook/gitlab` and
-`/webhook/gitea`. The release and kustomize manifests expose it as
-`git-webhook-service` (port 80, targeting 8444). The chart's own
-`git-webhook-service` targets `webhook.port` rather than the git webhook port,
-so with Helm create this Service instead:
+`/webhook/gitea`. The release manifest, the kustomize manifests and the chart
+expose it as `git-webhook-service` (port 80, targeting 8444). In the chart,
+`gitWebhook.enabled: false` leaves the Service out. The Service targets the
+manager's `git-webhook` container port, 8444, so keep that port in
+`--git-webhook-addr`.
 
-```bash
-kubectl apply -f - <<EOF
-apiVersion: v1
-kind: Service
-metadata:
-  name: expo-git-webhook
-  namespace: expo-system
-spec:
-  selector:
-    app.kubernetes.io/name: expo-controller-manager
-    control-plane: controller-manager
-  ports:
-  - name: git-webhook
-    port: 80
-    targetPort: 8444
-EOF
-```
+An API server that is briefly unavailable does not lose an event: the server
+retries the disable for a few seconds. When it still fails, the manager logs
+`Failed to disable experiment` and answers the delivery with 200, so watch the
+log for that message and disable the experiment by hand.
 
 Put TLS in front of the Service with an Ingress or load balancer:
 
@@ -220,7 +211,7 @@ kubectl apply -f - <<EOF
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: expo-git-webhook
+  name: git-webhook-service
   namespace: expo-system
 spec:
   ingressClassName: nginx
@@ -236,7 +227,7 @@ spec:
         pathType: Prefix
         backend:
           service:
-            name: git-webhook-service   # expo-git-webhook with Helm
+            name: git-webhook-service
             port:
               number: 80
 EOF
@@ -521,7 +512,7 @@ kubectl get clusterrolebinding manager-rolebinding -o yaml
 ### Git webhook not working
 
 ```bash
-# Check the Service (expo-git-webhook with Helm)
+# Check the Service
 kubectl get svc -n expo-system git-webhook-service
 
 # Test the server directly

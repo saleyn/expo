@@ -219,6 +219,12 @@ metrics:
 certManager:
   enabled: false
 
+## Service of the git webhook server, git-webhook-service, port 80. The server
+## itself is started by --git-webhook-addr in manager.args.
+##
+gitWebhook:
+  enabled: true
+
 ## Webhook server configuration
 ##
 webhook:

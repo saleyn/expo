@@ -36,9 +36,9 @@ is written.
 
 These counters rise only at the action they count, not on each reconcile.
 
-Each replica keeps its own counts. Auto-disables happen on the leader, while
-webhook and admission requests reach whichever replica the Service picks. Sum
-the counters across pods, as the example queries below do, rather than
+Each replica keeps its own counts. TTL disables happen on the leader, while
+webhook and admission requests, and the disables that webhooks cause, happen on
+whichever replica the Service picks. Sum the counters across pods, as the example queries below do, rather than
 reading one pod.
 
 | Metric | Type | Labels | Meaning |

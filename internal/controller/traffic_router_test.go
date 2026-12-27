@@ -150,7 +150,8 @@ var _ = Describe("Split host conflicts", func() {
 		func(router TrafficRouter, other *experimentalv1.Experiment, wantConflict bool) {
 			c := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).WithObjects(other).Build()
 			r := &ExperimentReconciler{Client: c, Scheme: c.Scheme(), Router: router}
-			conflict, name := r.checkCanaryConflict(context.Background(), split("exp-new", "api.example.com", true))
+			conflict, name, err := r.checkCanaryConflict(context.Background(), split("exp-new", "api.example.com", true))
+			Expect(err).NotTo(HaveOccurred())
 			Expect(conflict).To(Equal(wantConflict))
 			if wantConflict {
 				Expect(name).To(Equal(other.Name))

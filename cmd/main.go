@@ -101,6 +101,7 @@ type flags struct {
 	allowedImageRegistries    string
 	maxTrafficPercent         int
 	dropBaselineSA            bool
+	allowBaselineClaims       bool
 	enableLeaderElection      bool
 	probeAddr                 string
 	secureMetrics             bool
@@ -150,6 +151,9 @@ func bindFlags(fs *flag.FlagSet) *flags {
 	fs.BoolVar(&f.dropBaselineSA, "drop-baseline-service-account", false,
 		"Run experiment pods copied from a baseline under the namespace's default service account, "+
 			"with no token mounted, instead of the baseline's service account.")
+	fs.BoolVar(&f.allowBaselineClaims, "allow-baseline-claims", false,
+		"Let experiment pods copied from a baseline mount the baseline's writable persistent volume claims. "+
+			"Without it such a baseline is a spec error, because the experiment would write to production's data.")
 	fs.BoolVar(&f.groupEdgeIsolation, "group-edge-isolation", false,
 		"Declare that the edge route strips inbound experiment tags, which experimentGroup needs. "+
 			"Each route that serves a grouped experiment must carry the annotation "+
@@ -378,6 +382,7 @@ func setupManager(mgr manager.Manager, f *flags, backend string) error {
 		ImageRepository:            f.experimentImageRepository,
 		GroupEdgeIsolation:         f.groupEdgeIsolation,
 		DropBaselineServiceAccount: f.dropBaselineSA,
+		AllowBaselineClaims:        f.allowBaselineClaims,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "experiment")
 		return err

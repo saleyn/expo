@@ -18,11 +18,15 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	experimentalv1 "github.com/saleyn/expo/api/v1"
@@ -71,39 +75,39 @@ func (n *nginxRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.Ex
 		trafficPercent = *exp.Spec.TrafficPercent
 	}
 
+	backend := networkingv1.IngressBackend{Service: &networkingv1.IngressServiceBackend{
+		Name: serviceName,
+		Port: networkingv1.ServiceBackendPort{Number: experimentServicePort},
+	}}
+	prod, err := n.productionIngress(ctx, exp.Namespace, host)
+	if err != nil {
+		return err
+	}
+	annotations := canaryAnnotations(exp.Spec.Match, trafficPercent)
+	if prod.legacyClass != "" {
+		annotations[annotationIngressClass] = prod.legacyClass
+	}
+	paths := make([]networkingv1.HTTPIngressPath, len(prod.paths))
+	for i, p := range prod.paths {
+		paths[i] = networkingv1.HTTPIngressPath{Path: p.Path, PathType: p.PathType, Backend: backend}
+	}
+
 	// Create canary Ingress
-	pathType := networkingv1.PathTypePrefix
 	ingress := &networkingv1.Ingress{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        ingressName,
 			Namespace:   exp.Namespace,
-			Annotations: canaryAnnotations(exp.Spec.Match, trafficPercent),
+			Annotations: annotations,
 			Labels:      ownedLabels(exp),
 		},
 		Spec: networkingv1.IngressSpec{
-			Rules: []networkingv1.IngressRule{
-				{
-					Host: host,
-					IngressRuleValue: networkingv1.IngressRuleValue{
-						HTTP: &networkingv1.HTTPIngressRuleValue{
-							Paths: []networkingv1.HTTPIngressPath{
-								{
-									Path:     "/",
-									PathType: &pathType,
-									Backend: networkingv1.IngressBackend{
-										Service: &networkingv1.IngressServiceBackend{
-											Name: serviceName,
-											Port: networkingv1.ServiceBackendPort{
-												Number: 80,
-											},
-										},
-									},
-								},
-							},
-						},
-					},
+			IngressClassName: prod.class,
+			Rules: []networkingv1.IngressRule{{
+				Host: host,
+				IngressRuleValue: networkingv1.IngressRuleValue{
+					HTTP: &networkingv1.HTTPIngressRuleValue{Paths: paths},
 				},
-			},
+			}},
 		},
 	}
 
@@ -113,6 +117,68 @@ func (n *nginxRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.Ex
 
 	log.Info("Canary Ingress reconciled", "ingress", ingressName, "weight", trafficPercent)
 	return nil
+}
+
+// annotationIngressClass is the annotation that named an Ingress's class
+// before spec.ingressClassName.
+const annotationIngressClass = "kubernetes.io/ingress.class"
+
+// ingressShape is what a canary Ingress takes from production's: its class
+// and the paths of the host.
+type ingressShape struct {
+	class       *string
+	legacyClass string
+	paths       []networkingv1.HTTPIngressPath
+}
+
+// productionIngress returns the class and paths of the Ingresses in namespace
+// that serve host. ingress-nginx weights only the paths that the canary and a
+// production Ingress of the same class both list, so the canary copies them.
+// Several Ingresses can share the host; the class is that of the first by name,
+// and the paths are those of every one with that class. Without a production
+// Ingress the canary covers "/" and leaves the class to the cluster's default.
+// The list goes to the API server, because the cache holds only Expo's own
+// Ingresses.
+func (n *nginxRouter) productionIngress(ctx context.Context, namespace, host string) (ingressShape, error) {
+	list := &networkingv1.IngressList{}
+	if err := n.r.reader().List(ctx, list, client.InNamespace(namespace)); err != nil {
+		return ingressShape{}, fmt.Errorf("failed to list Ingresses for host %s: %w", host, err)
+	}
+	slices.SortFunc(list.Items, func(a, b networkingv1.Ingress) int { return strings.Compare(a.Name, b.Name) })
+
+	var shape ingressShape
+	seen := map[string]bool{}
+	for i := range list.Items {
+		ing := &list.Items[i]
+		if ing.Annotations[annotationCanary] == labelValueTrue {
+			continue
+		}
+		legacy := ing.Annotations[annotationIngressClass]
+		for _, rule := range ing.Spec.Rules {
+			if rule.Host != host || rule.HTTP == nil {
+				continue
+			}
+			if len(shape.paths) == 0 {
+				shape.class, shape.legacyClass = ing.Spec.IngressClassName, legacy
+			} else if !equality.Semantic.DeepEqual(shape.class, ing.Spec.IngressClassName) || shape.legacyClass != legacy {
+				continue
+			}
+			for _, p := range rule.HTTP.Paths {
+				key := p.Path
+				if p.PathType != nil {
+					key += " " + string(*p.PathType)
+				}
+				if !seen[key] {
+					seen[key] = true
+					shape.paths = append(shape.paths, p)
+				}
+			}
+		}
+	}
+	if len(shape.paths) == 0 {
+		shape.paths = []networkingv1.HTTPIngressPath{{Path: "/", PathType: new(networkingv1.PathTypePrefix)}}
+	}
+	return shape, nil
 }
 
 // CleanupSplit deletes the canary Ingress. The Ingress is owned and labelled,
@@ -126,6 +192,9 @@ func (n *nginxRouter) CleanupSplit(ctx context.Context, exp *experimentalv1.Expe
 			return nil
 		}
 		return fmt.Errorf("failed to read Ingress %s: %w", key.Name, err)
+	}
+	if !ownsObject(exp, ingress) {
+		return nil
 	}
 	if err := n.r.Delete(ctx, ingress); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("failed to delete Ingress %s: %w", key.Name, err)

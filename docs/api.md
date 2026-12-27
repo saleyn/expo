@@ -167,8 +167,8 @@ validation rules.
 |-------|-------|
 | **True** | Experiment name, cluster targeting, baseline selector, and traffic configuration are all valid |
 | **False** | One or more validation checks failed |
-| **Reason** | One of: `Valid`, `NamingConventionError`, `NameError`, `TTLError`, `ClusterTargetingError`, `BaselineSelectorError`, `TrafficModeError`, `ImagePolicyError`, `TrafficLimitError` |
-| **Watch For** | SpecValid=false with reason `BaselineSelectorError` means no pods match the selector; `ClusterTargetingError` means experiment targets different cluster; `ImagePolicyError` means `image` is outside `--allowed-image-registries`; `TrafficLimitError` means `trafficPercent` is above `--max-traffic-percent`; `TTLError` means `ttl` is not a positive duration; `NameError` means the name is longer than 59 characters (52 for a StatefulSet), so the experiment Service or the StatefulSet's pod names would exceed 63 |
+| **Reason** | One of: `Valid`, `NamingConventionError`, `NameError`, `TTLError`, `ClusterTargetingError`, `BaselineSelectorError`, `BaselineVolumeError`, `TrafficModeError`, `ImagePolicyError`, `TrafficLimitError` |
+| **Watch For** | SpecValid=false with reason `BaselineSelectorError` means no pods match the selector; `BaselineVolumeError` means the baseline pod mounts a writable persistent volume claim and the manager runs without `--allow-baseline-claims`; `ClusterTargetingError` means experiment targets different cluster; `ImagePolicyError` means `image` is outside `--allowed-image-registries`; `TrafficLimitError` means `trafficPercent` is above `--max-traffic-percent`; `TTLError` means `ttl` is not a positive duration; `NameError` means the name is longer than 59 characters (52 for a StatefulSet), so the experiment Service or the StatefulSet's pod names would exceed 63 |
 
 A spec error takes the experiment out of production traffic: its split routing
 is removed, and in `all` mode its workload is deleted, because its pods are in
@@ -176,7 +176,9 @@ the production pool. Other workloads keep running without traffic. A failure to
 list the baseline pods is not a spec error; the pass is retried and the
 experiment keeps running. The controller does not watch the baseline pods, so
 it reconciles an `all`-mode experiment at least every 30 seconds to notice
-when the baseline is gone.
+when the baseline is gone. An experiment that failed because of its baseline
+is checked every 30 seconds too, so it recovers when the baseline is back. A
+`Failed` experiment still expires at the end of its `ttl`.
 
 ### ResourcesCreated
 
@@ -202,8 +204,8 @@ experiment's traffic mode.
 | **True (split/all)** | Service and routing in place. In split mode the message names the backend, for example `(backend: gateway)`, and True means that at least one pod of the experiment is ready. Under the gateway backend, True also means that a parent Gateway accepted the `HTTPRoute` and is `Programmed` for it, and that the listener the route names is `Programmed` too. A parent Gateway object that cannot be found is not `Programmed`, so the experiment waits |
 | **False (pending)** | Waiting for routing configuration to complete |
 | **False (error)** | Traffic routing failed or conflicts detected |
-| **Reason** | One of: `NoTrafficMode`, `CanaryConflict`, `WorkloadNotReady`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
-| **Watch For** | TrafficRouted=false with reason `CanaryConflict` → another experiment is using the same host. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example several `HTTPRoute`s list its host under the gateway backend |
+| **Reason** | One of: `NoTrafficMode`, `SpecInvalid`, `CanaryConflict`, `WorkloadNotReady`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
+| **Watch For** | TrafficRouted=false with reason `CanaryConflict` → an older experiment is using the same host. Reason `SpecInvalid` → a spec error took the experiment out of traffic; see `SpecValid`. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example several `HTTPRoute`s list its host under the gateway backend |
 
 In split mode on either backend, `WorkloadNotReady` means that no pod of the
 experiment is ready. A Service without a ready pod would fail every request it

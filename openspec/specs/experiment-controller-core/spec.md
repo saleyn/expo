@@ -50,6 +50,20 @@ controlled by labels and traffic mode in traffic-routing spec).
 - **WHEN** an Experiment with `workloadType: StatefulSet` is created
 - **THEN** a StatefulSet named `experiment-<name>` is created with ordinal pod
   naming and matching replicas
+- **AND** a headless Service `<name>-headless` gives its pods DNS names
+
+#### Scenario: workloadType changes
+- **WHEN** `workloadType` of a running Experiment changes
+- **THEN** the workload of the former type is deleted
+
+### Requirement: Controller changes only objects that belong to the experiment
+
+The controller MUST NOT change or delete an object that the Experiment does not own. An object belongs to the Experiment when the Experiment is its controller owner, or when it has no controller owner and carries the Experiment's labels.
+
+#### Scenario: A name is taken by a production object
+- **WHEN** an Experiment needs a ConfigMap whose name another application's ConfigMap has
+- **THEN** the pass fails with an error that names the object, and the object stays unchanged
+- **AND** the object also stays when the Experiment is disabled or deleted
 
 ### Requirement: Controller creates ConfigMap for experiment config
 
@@ -66,14 +80,17 @@ variables or a volume (implementation detail per design.md).
 
 #### Scenario: No ConfigMap is created when config is empty
 - **WHEN** an Experiment omits the `config` field
-- **THEN** no ConfigMap is created for the experiment
+- **THEN** no ConfigMap is created for the experiment, and one that an earlier
+  spec created is deleted
 
 ### Requirement: Controller validates single canary per host
 
 When an `Experiment` has `traffic: split`, the controller MUST enforce that only
 one experiment uses `split` mode on the same hostname at a time. If a second
 experiment tries to use `split` on that hostname, the controller SHALL reject
-the reconciliation and set status to `Failed` with a clear error message.
+the reconciliation and set status to `Failed` with a clear error message. The
+older experiment holds the host and MUST keep running. The controller MUST
+reconcile the refused experiment when the host becomes free.
 
 #### Scenario: First canary experiment on a host succeeds
 - **WHEN** an Experiment with `traffic: split` and `host: api.example.com` is
@@ -86,6 +103,11 @@ the reconciliation and set status to `Failed` with a clear error message.
   is created while the first is active
 - **THEN** the second experiment status becomes `Failed` with message indicating
   a canary already exists on that host
+- **AND** the first experiment keeps its status and its traffic
+
+#### Scenario: The host becomes free
+- **WHEN** the experiment that holds the host is disabled or deleted
+- **THEN** the refused experiment is reconciled and its split is written
 
 ### Requirement: Controller implements TTL and automatic cleanup
 
@@ -219,6 +241,14 @@ If an Experiment specifies `baselineSelector`, the controller MUST validate that
 - **WHEN** an Experiment omits `baselineSelector`
 - **THEN** reconciliation proceeds with a minimal default pod template
 
+### Requirement: Experiments do not write to the baseline's volumes
+
+A pod template copied from a baseline MUST NOT keep the pod's hostname or subdomain. A baseline pod that mounts a persistent volume claim for writing MUST be a spec error with reason `BaselineVolumeError`, unless the manager runs with `--allow-baseline-claims`.
+
+#### Scenario: Baseline is a database pod
+- **WHEN** the baseline pod mounts the claim `data-db-0` for writing
+- **THEN** `SpecValid` is False with reason `BaselineVolumeError` and no workload is created
+
 ### Requirement: Controller sets ControllerActive status condition
 
 The controller MUST set a `ControllerActive` status condition on every `Experiment` resource to signal that the controller is running and processing it. This condition MUST be set to `true` during active reconciliation and updated within 30 seconds of any CR change. If the controller crashes or is restarted, the condition reflects the current state.
@@ -331,7 +361,10 @@ names, traffic mode, image policy, traffic limit, baseline selector), the
 controller MUST set phase `Failed` and `SpecValid=False`, MUST remove the
 experiment's split routing, and MUST delete its workload when the workload's
 pods carry baseline labels and so are in the production pool. Other workloads
-SHALL keep running without traffic. A failure to list baseline pods is not a
+SHALL keep running without traffic. The status MUST then report
+`trafficServing: "0%"` and `TrafficRouted=False`, and the TTL MUST still apply.
+An experiment that failed because of its baseline pods MUST be checked again at
+least every 30 seconds. A failure to list baseline pods is not a
 spec error: the controller SHALL return it for a retry and withdraw nothing.
 
 #### Scenario: Baseline pods disappear under a running all-mode experiment
@@ -341,6 +374,7 @@ spec error: the controller SHALL return it for a retry and withdraw nothing.
   `BaselineSelectorError`
 - **AND** the experiment's workload is deleted, so production Services do not
   select only experiment pods
+- **AND** the experiment runs again within 30 seconds of the pods' return
 
 #### Scenario: A split experiment's spec becomes invalid
 - **WHEN** a running `split` Experiment changes to an image outside the
@@ -447,6 +481,10 @@ The git webhook server MUST decode GitHub push and pull request events, GitLab P
 #### Scenario: Delivery to a standby replica
 - **WHEN** the manager runs two replicas and a delivery reaches the replica that is not the leader
 - **THEN** that replica handles the delivery
+
+#### Scenario: The API server is briefly unavailable
+- **WHEN** disabling an experiment fails with a transient API server error
+- **THEN** the server retries it before it answers the delivery
 
 ### Requirement: Git webhook events reach only the experiments they concern
 

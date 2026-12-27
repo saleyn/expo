@@ -232,3 +232,59 @@ func TestDisableSkipsExperimentsThatFailToUpdate(t *testing.T) {
 		t.Fatalf("HandlePush should skip failing experiments, got %v", err)
 	}
 }
+
+// TestDisableRetriesTransientErrors checks that an API server that is briefly
+// unavailable does not leave the experiment of a deleted branch running.
+func TestDisableRetriesTransientErrors(t *testing.T) {
+	unavailable := apierrors.NewServiceUnavailable("restarting")
+	getFails, updateFails, statusFails := 1, 1, 1
+	fail := func(left *int) error {
+		if *left > 0 {
+			*left--
+			return unavailable
+		}
+		return nil
+	}
+	funcs := &interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if err := fail(&getFails); err != nil {
+				return err
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if err := fail(&updateFails); err != nil {
+				return err
+			}
+			return c.Update(ctx, obj, opts...)
+		},
+		SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+			if err := fail(&statusFails); err != nil {
+				return err
+			}
+			return c.SubResource(sub).Update(ctx, obj, opts...)
+		},
+	}
+	c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, nil))
+	if err := NewExperimentHandler(c).HandlePush(&PushEvent{Ref: "refs/heads/" + checkoutBranch, Deleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if exp := getExperiment(t, c, testExpA); !isDisabled(exp) || exp.Status.Phase != experimentalv1.PhaseDisabled {
+		t.Errorf("experiment enabled=%v phase=%s, want it disabled", exp.Spec.Enabled, exp.Status.Phase)
+	}
+}
+
+func TestDisableStopsRetryingWhenTheRequestEnds(t *testing.T) {
+	funcs := &interceptor.Funcs{
+		Update: func(context.Context, client.WithWatch, client.Object, ...client.UpdateOption) error {
+			return apierrors.NewServiceUnavailable("down")
+		},
+	}
+	c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, nil))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := NewExperimentHandler(c).disableExperiment(ctx, client.ObjectKey{Namespace: testNamespace, Name: testExpA}, "msg")
+	if !apierrors.IsServiceUnavailable(err) {
+		t.Errorf("disableExperiment = %v, want the last API error", err)
+	}
+}

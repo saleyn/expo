@@ -34,7 +34,8 @@ import (
 // Fake clients that hold it need its kind as a status subresource, so the
 // reconciler's apply keeps the status.
 func readyWorkload(exp *experimentalv1.Experiment) client.Object {
-	meta := metav1.ObjectMeta{Name: exp.Name, Namespace: exp.Namespace, Generation: 1}
+	meta := metav1.ObjectMeta{Name: exp.Name, Namespace: exp.Namespace, Generation: 1,
+		Labels: ownedLabels(exp)}
 	if exp.Spec.WorkloadType == experimentalv1.WorkloadTypeStatefulSet {
 		return &appsv1.StatefulSet{ObjectMeta: meta, Status: appsv1.StatefulSetStatus{
 			ObservedGeneration: 1, Replicas: 1, ReadyReplicas: 1,

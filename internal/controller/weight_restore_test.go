@@ -16,11 +16,15 @@ specific language governing permissions and limitations under the License.
 package controller
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
@@ -180,5 +184,43 @@ func TestSplitRecordStaysReadable(t *testing.T) {
 	}
 	if old.Experiment != exp.Name || len(old.Weights) != 1 || *old.Weights[0][0] != 3 {
 		t.Errorf("record = %+v", old)
+	}
+}
+
+// TestRouteThatLosesTheHostGetsItsWeightsBack checks that an experiment which
+// reports no traffic, because no route lists its host any more, has none.
+func TestRouteThatLosesTheHostGetsItsWeightsBack(t *testing.T) {
+	exp := splitExperiment("experiment-dyn-lost", statusHost, 10)
+	fail := false
+	f := newSafetyFixture(t, TrafficBackendGateway, exp, interceptor.Funcs{
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if _, ok := obj.(*gatewayv1.HTTPRoute); ok && fail {
+				return errAPI
+			}
+			return c.Update(ctx, obj, opts...)
+		},
+	}, readyWorkload(exp))
+	if err := f.pass(); err != nil {
+		t.Fatal(err)
+	}
+	route := storedRoute(t, f.c, statusRoute)
+	if !weightedBy(route, exp) {
+		t.Fatal("the route is not weighted")
+	}
+	route.Spec.Hostnames = []gatewayv1.Hostname{"renamed.example.com"}
+	if err := f.c.Update(context.Background(), route); err != nil {
+		t.Fatal(err)
+	}
+	fail = true
+	if err := f.pass(); !errors.Is(err, errAPI) {
+		t.Errorf("pass = %v, want the failed update", err)
+	}
+	fail = false
+	_ = f.pass()
+	if got := f.stored(); trafficCondition(got).Reason != reasonNoMatchingRoute || got.Status.TrafficServing != "0%" {
+		t.Errorf("reason %s, serving %s", trafficCondition(got).Reason, got.Status.TrafficServing)
+	}
+	if weightedBy(storedRoute(t, f.c, statusRoute), exp) {
+		t.Error("the route still sends requests to the experiment")
 	}
 }

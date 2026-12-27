@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -122,6 +123,13 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 		return routeListError(err)
 	}
 	target, err := g.productionRoute(ctx, routes.Items, exp.Namespace, host)
+	if cfgErr, ok := errors.AsType[*trafficConfigError](err); ok && cfgErr.Reason() == reasonNoMatchingRoute {
+		// A route weighted before it lost the host can still serve
+		// other hosts, and must not keep sending their requests here.
+		if err := g.cleanupRoutes(ctx, routes.Items, exp); err != nil {
+			return err
+		}
+	}
 	if err != nil {
 		return err
 	}

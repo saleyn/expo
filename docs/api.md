@@ -232,7 +232,7 @@ Under the gateway backend, more reasons explain `TrafficRouted=False`:
 
 | Reason | Meaning |
 |--------|---------|
-| `NoMatchingRoute` | No `HTTPRoute` in the namespace lists the host |
+| `NoMatchingRoute` | No `HTTPRoute` in the namespace lists the host. A route that was weighted before it lost the host gets its weights back |
 | `ParentNotAccepted` | The route is not weighted yet, because no parent Gateway reports `Accepted=True` for it, so no traffic flows yet. The message names the parent. The experiment is `Pending`, not `Failed`. The route keeps its platform rules, with no split weights, until a parent accepts it. The controller applies the weights then, and the condition recovers on its own |
 | `ParentNotProgrammed` | A parent accepts the route, but the parent Gateway, or the listener the route names, is not `Programmed`. The experiment is `Pending`, and the route keeps its platform rules until the Gateway is `Programmed`. Changes to the Gateway's status reconcile the experiment |
 | `CRDsMissing` | The cluster stopped serving the `HTTPRoute` kind while the controller was running |

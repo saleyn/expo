@@ -217,19 +217,48 @@ func TestDisableReturnsNonConflictError(t *testing.T) {
 	}
 }
 
-func TestDisableSkipsExperimentsThatFailToUpdate(t *testing.T) {
-	funcs := &interceptor.Funcs{
-		Update: func(_ context.Context, _ client.WithWatch, _ client.Object, _ ...client.UpdateOption) error {
-			return errors.New("forbidden")
+// TestFailedDisableFailsTheDelivery checks that an experiment that cannot be
+// disabled fails the delivery, and does not keep the others from being
+// disabled.
+func TestFailedDisableFailsTheDelivery(t *testing.T) {
+	const other = "experiment-dyn-z"
+	errForbidden := errors.New("forbidden")
+	for name, handle := range map[string]func(*ExperimentHandler) error{
+		"branch deleted": func(h *ExperimentHandler) error {
+			return h.HandlePush(&PushEvent{Ref: "refs/heads/" + checkoutBranch, Deleted: true})
 		},
-	}
-	c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, nil))
-	h := NewExperimentHandler(c)
+		"branch merged": func(h *ExperimentHandler) error {
+			return h.disableExperimentsOnMerge(context.Background(), checkoutBranch, "")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// failure is what the update of the first experiment returns.
+			failure := errForbidden
+			funcs := &interceptor.Funcs{
+				Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+					if obj.GetName() == testExpA {
+						return failure
+					}
+					return c.Update(ctx, obj, opts...)
+				},
+			}
+			c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, new(true)),
+				newExperiment(other, checkoutBranch, new(true)))
+			h := NewExperimentHandler(c)
 
-	// A failing experiment is logged and skipped; the branch deletion itself
-	// still succeeds.
-	if err := h.HandlePush(&PushEvent{Ref: "refs/heads/" + checkoutBranch, Deleted: true}); err != nil {
-		t.Fatalf("HandlePush should skip failing experiments, got %v", err)
+			if err := handle(h); !errors.Is(err, errForbidden) {
+				t.Errorf("error = %v, want the failed update", err)
+			}
+			if !isDisabled(getExperiment(t, c, other)) {
+				t.Error("the other experiment was not disabled")
+			}
+
+			// An experiment deleted since the list needs no disable.
+			failure = apierrors.NewNotFound(schema.GroupResource{}, testExpA)
+			if err := handle(h); err != nil {
+				t.Errorf("error = %v, want none for a deleted experiment", err)
+			}
+		})
 	}
 }
 

@@ -485,6 +485,7 @@ The git webhook server MUST decode GitHub push and pull request events, GitLab P
 #### Scenario: The API server is briefly unavailable
 - **WHEN** disabling an experiment fails with a transient API server error
 - **THEN** the server retries it before it answers the delivery
+- **AND** when the disable still fails, the server answers with status 500
 
 ### Requirement: Git webhook events reach only the experiments they concern
 

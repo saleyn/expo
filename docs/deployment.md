@@ -201,8 +201,9 @@ manager's `git-webhook` container port, 8444, so keep that port in
 
 An API server that is briefly unavailable does not lose an event: the server
 retries the disable for a few seconds. When it still fails, the manager logs
-`Failed to disable experiment` and answers the delivery with 200, so watch the
-log for that message and disable the experiment by hand.
+`Failed to disable experiment` and answers the delivery with 500, so the
+provider shows it as failed. Send it again from the provider's webhook page;
+disabling an experiment twice is harmless.
 
 Put TLS in front of the Service with an Ingress or load balancer:
 

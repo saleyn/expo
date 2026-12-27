@@ -168,7 +168,7 @@ apiVersion: expo.aleynikov.org/v1
 kind: Experiment
 metadata:
   name: test-traffic-split
-  namespace: %s
+  namespace: %[1]s
 spec:
   branch: main
   workloadType: Deployment
@@ -179,6 +179,24 @@ spec:
   traffic: split
   host: api-canary.example.com
   trafficPercent: 20
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: test-traffic-split-prod
+  namespace: %[1]s
+spec:
+  rules:
+  - host: api-canary.example.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: test-traffic-split-prod
+            port:
+              number: 80
 `, experimentNamespace)
 
 			cmd := exec.Command("kubectl", "apply", "-f", "-")

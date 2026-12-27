@@ -124,7 +124,8 @@ routing and automatic cleanup.
   - `Disabled`: Experiment disabled, resources being cleaned up
   - `Failed`: Reconciliation failed
 
-- **podsReady** (string): Human-readable pod readiness (e.g., `2/2`)
+- **podsReady** (string): Human-readable pod readiness (e.g., `2/2`). Unset while
+  the experiment is disabled, because it has no pods then
 - **trafficServing** (string): Actual traffic percentage being served (e.g.,
   `10%`)
 - **conditions** ([]Condition): Detailed status conditions (see Status
@@ -136,7 +137,8 @@ routing and automatic cleanup.
     - **name** (string): The route's name
     - **parentRef** (string): The parent Gateway that was examined, as
       `namespace/name`
-- **message** (string): Human-readable error or status message
+- **message** (string): Why the experiment waits, failed or was stopped. Empty
+  while it is `Running`, and after `enabled: false`
 - **autoDisabled** (object): Set when a merge or a deletion of the branch stopped
   the experiment: `reason` (`merge` or `branch_delete`), `branch` and `time`
 - **observedGeneration** (integer): Reflects the generation of the most recently
@@ -209,7 +211,7 @@ experiment's traffic mode.
 | **True (split/all)** | Service and routing in place. In split mode the message names the backend, for example `(backend: gateway)`, and True means that at least one pod of the experiment is ready. Under the gateway backend, True also means that a parent Gateway accepted the `HTTPRoute` and is `Programmed` for it, and that the listener the route names is `Programmed` too. A parent Gateway object that cannot be found is not `Programmed`, so the experiment waits |
 | **False (pending)** | Waiting for routing configuration to complete |
 | **False (error)** | Traffic routing failed or conflicts detected |
-| **Reason** | One of: `NoTrafficMode`, `SpecInvalid`, `CanaryConflict`, `WorkloadNotReady`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
+| **Reason** | One of: `NoTrafficMode`, `SpecInvalid`, `CanaryConflict`, `WorkloadNotReady`, `NoMatchingIngress`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
 | **Watch For** | TrafficRouted=false with reason `CanaryConflict` → an older experiment is using the same host. Reason `SpecInvalid` → a spec error took the experiment out of traffic; see `SpecValid`. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example several `HTTPRoute`s list its host under the gateway backend |
 
 In split mode on either backend, `WorkloadNotReady` means that no pod of the
@@ -219,6 +221,12 @@ removed again if every pod stops being ready. The experiment is `Pending`, and
 `Ready` reads `PodsNotReady`. The workload watch reconciles the experiment when
 a pod becomes ready. Under the gateway backend a route problem below is
 reported first.
+
+Under the nginx backend, `NoMatchingIngress` means that no production Ingress in
+the cluster serves the experiment's `host`, for example because of a typo.
+ingress-nginx ignores a canary that has no production Ingress to merge with, so
+the experiment gets no traffic and is `Failed`. The controller looks again every
+30 seconds.
 
 Under the gateway backend, more reasons explain `TrafficRouted=False`:
 
@@ -730,7 +738,8 @@ Common causes:
 
 ### Traffic not routing (split mode)
 
-- Verify `host` field matches the production Ingress or `HTTPRoute` hostname
+- Verify `host` field matches the production Ingress or `HTTPRoute` hostname. The
+  reason `NoMatchingIngress` or `NoMatchingRoute` means that none has it
 - Check only one experiment uses `split` per host
 - Confirm pods pass readiness probe: `TrafficRouted` reads `WorkloadNotReady`
   until one pod is ready, and no split routing is written before then

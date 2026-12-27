@@ -47,6 +47,9 @@ const (
 	reasonTrafficConfigError = "TrafficConfigError"
 	// reasonNoMatchingRoute means no HTTPRoute lists the experiment's host.
 	reasonNoMatchingRoute = "NoMatchingRoute"
+	// reasonNoMatchingIngress means no production Ingress serves the
+	// experiment's host, so ingress-nginx has nothing to split.
+	reasonNoMatchingIngress = "NoMatchingIngress"
 	// reasonParentNotAccepted means no parent Gateway accepts the route, so
 	// the experiment's weights are not on it.
 	reasonParentNotAccepted = "ParentNotAccepted"
@@ -70,6 +73,13 @@ var waitingReasons = map[string]bool{
 	reasonWorkloadNotReady:    true,
 	reasonParentNotAccepted:   true,
 	reasonParentNotProgrammed: true,
+}
+
+// noProductionReasons are the reasons that mean production does not serve the
+// host at all, so the experiment gets none of its traffic either.
+var noProductionReasons = map[string]bool{
+	reasonNoMatchingRoute:   true,
+	reasonNoMatchingIngress: true,
 }
 
 // trafficConfigError is a split-mode error that the cluster's configuration or

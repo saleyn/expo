@@ -552,6 +552,23 @@ kubectl rollout status deployment/expo-controller-manager -n expo-system
 kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager
 ```
 
+### Changes after 0.2.1
+
+- **Synced StatefulSets.** The chart now sets `serviceName` to a new headless
+  Service, `experiment-syn-<name>-headless`, which gives the pods DNS names.
+  Kubernetes does not allow this field to change, so the update of an existing
+  synced StatefulSet is refused. Delete the StatefulSet once and let the GitOps
+  tool create it again. With `--cascade=orphan` its pods keep running meanwhile:
+  `kubectl delete statefulset experiment-syn-<name> --cascade=orphan`. Dynamic
+  StatefulSets are not affected.
+- **Derived names.** A branch with a `.`, such as `release/1.2`, now gives the
+  name `release-1-2`. Such an experiment gets a new name when its file is applied
+  again. Delete the one with the old name, or set `name`. Other names that
+  Kubernetes accepted are unchanged.
+- **nginx backend.** A `split` experiment whose host no production Ingress serves
+  is now `Failed` with reason `NoMatchingIngress`. Before, it was shown as
+  `Running` although it got no traffic.
+
 ## Uninstall
 
 Delete or disable running experiments first, while the controller still runs,

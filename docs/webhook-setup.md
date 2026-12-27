@@ -43,6 +43,14 @@ that, so a branch of the same name in another repository does not disable an exp
 Set `repository` when one webhook secret serves several repositories, as with an organization
 webhook.
 
+The merge of a pull request from a fork stops nothing, since its branch is the fork's and not one of
+this repository. An experiment that runs such a branch needs a `ttl`.
+
+Expo learns of a merge or a deleted branch only from these events. One that is sent while no manager
+replica runs, or before the experiment is created, is not made up for later. Set a `ttl` on every
+experiment, so that it ends in any case, and redeliver the event from the Git provider if the
+experiment should stop sooner.
+
 ## Setup
 
 ### Prerequisites
@@ -333,6 +341,8 @@ kubectl create secret generic github-webhook-secret \
 3. **Request size:**
    - The server reads at most 25 MiB of a request body, GitHub's largest payload, and answers
      larger requests with 413 before checking their signature
+   - The bodies of all requests together hold at most 96 MiB, and a request must arrive within 30
+     seconds. While the total is used up, requests are answered with 503; redeliver them later
 
 4. **Rate Limiting:**
    - Implement rate limiting on webhook endpoints

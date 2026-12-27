@@ -17,6 +17,22 @@ spec:
     targetPort: 8080
 ---
 # Source: expo-experiments/templates/synced.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: experiment-syn-database-query-opt-headless
+  namespace: production
+  labels:
+    app.kubernetes.io/managed-by: gitops
+    experiment: "true"
+    experiment-name: experiment-syn-database-query-opt
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    experiment-name: experiment-syn-database-query-opt
+---
+# Source: expo-experiments/templates/synced.yaml
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -28,7 +44,7 @@ metadata:
     experiment-name: experiment-syn-database-query-opt
 spec:
   replicas: 3
-  serviceName: experiment-syn-database-query-opt-svc
+  serviceName: experiment-syn-database-query-opt-headless
   selector:
     matchLabels:
       experiment-name: experiment-syn-database-query-opt

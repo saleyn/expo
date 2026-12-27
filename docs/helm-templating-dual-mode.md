@@ -67,7 +67,7 @@ spec:
     spec:
       containers:
       - name: experiment
-        image: {{ .image | default (printf "%s:%s" .registry (.branch | replace "/" "-")) }}
+        image: {{ .image | default (printf "%s:%s" .registry (regexReplaceAll "[^A-Za-z0-9_.-]" .branch "-")) }}
         ports:
         - containerPort: {{ .containerPort | default 8080 }}
       {{- if .config }}

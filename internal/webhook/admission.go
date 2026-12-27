@@ -75,19 +75,9 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 	var reason string
 
 	// 1. Validate naming convention
-	if !strings.HasPrefix(exp.Name, "experiment-dyn-") {
-		allErrors = append(allErrors, fmt.Sprintf(
-			"Experiment name must follow convention: experiment-dyn-* (e.g., experiment-dyn-checkout-v2), got: %s",
-			exp.Name,
-		))
+	if nameErrors := validateName(&exp, ar.Request.Operation); len(nameErrors) > 0 {
+		allErrors = append(allErrors, nameErrors...)
 		reason = firstReason(reason, expometrics.AdmissionReasonName)
-	}
-	// A name cannot change, so its length is checked when it is chosen.
-	if ar.Request.Operation == admissionv1.Create {
-		if msg := experimentalv1.NameTooLong(exp.Name, exp.Spec.WorkloadType); msg != "" {
-			allErrors = append(allErrors, msg)
-			reason = firstReason(reason, expometrics.AdmissionReasonName)
-		}
 	}
 
 	// 2. Validate traffic mode
@@ -115,6 +105,11 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 			exp.Spec.Traffic,
 		))
 		reason = firstReason(reason, expometrics.AdmissionReasonPrereq)
+	}
+
+	if err := experimentalv1.ValidateBaselineSelector(exp.Spec.BaselineSelector); err != nil {
+		allErrors = append(allErrors, err.Error())
+		reason = firstReason(reason, expometrics.AdmissionReasonField)
 	}
 
 	// Split fields that the manager's traffic backend cannot honor. The manager
@@ -194,6 +189,29 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 	logger.Info("Validation passed")
 	countReview(expometrics.AdmissionAllowed, expometrics.AdmissionReasonNone)
 	return admissionResponse(true, "Validation passed")
+}
+
+// validateName returns what is wrong with the experiment's name. A name cannot
+// change, so its length and characters are checked only when it is chosen.
+func validateName(exp *experimentalv1.Experiment, op admissionv1.Operation) []string {
+	var msgs []string
+	if !strings.HasPrefix(exp.Name, "experiment-dyn-") {
+		msgs = append(msgs, fmt.Sprintf(
+			"Experiment name must follow convention: experiment-dyn-* (e.g., experiment-dyn-checkout-v2), got: %s",
+			exp.Name,
+		))
+	}
+	if op == admissionv1.Create {
+		for _, msg := range []string{
+			experimentalv1.NameTooLong(exp.Name, exp.Spec.WorkloadType),
+			experimentalv1.NameInvalid(exp.Name),
+		} {
+			if msg != "" {
+				msgs = append(msgs, msg)
+			}
+		}
+	}
+	return msgs
 }
 
 // updateNeedsNoReview returns why an update is allowed without validation, or

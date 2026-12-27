@@ -112,6 +112,13 @@ func (h *ExperimentHandler) HandlePullRequest(event *PullRequestEvent) error {
 	// A pull request closed without merging is action closed too; only a
 	// merge disables experiments with disableOnMerge.
 	if event.Action == actionClosed && event.PullRequest.Merged {
+		if event.PullRequest.FromFork {
+			// The branch is the fork's. This repository can have
+			// one of the same name, which the merge says nothing
+			// about.
+			logger.Info("PR from a fork merged, leaving experiments as they are")
+			return nil
+		}
 		logger.Info("PR merged, checking if should disable experiments")
 		ctx, cancel := context.WithTimeout(context.Background(), handlerTimeout)
 		defer cancel()

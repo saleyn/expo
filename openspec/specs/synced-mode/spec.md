@@ -17,6 +17,7 @@ When an experiment has `mode: synced`, Helm MUST render a standard Deployment (o
 #### Scenario: Synced StatefulSet is rendered
 - **WHEN** an experiment has `mode: synced`, `workloadType: StatefulSet`, and `name: payment-state`
 - **THEN** a StatefulSet named `experiment-syn-payment-state` is rendered with ordinal pod naming and replicas from the spec
+- **AND** its `serviceName` is a rendered headless Service named `experiment-syn-payment-state-headless`
 
 ### Requirement: Synced mode does not create Experiment CRs
 

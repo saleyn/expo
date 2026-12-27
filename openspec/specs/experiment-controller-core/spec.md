@@ -577,7 +577,10 @@ disable` write must still succeed for such an experiment.
 
 An experiment's name MUST be at most 59 characters, or 52 for a StatefulSet, so
 that the experiment Service `<name>-svc` and the StatefulSet's pod and revision
-names fit in 63 characters. A `ttl` MUST be a positive duration. `expo lint` and
+names fit in 63 characters. It MUST hold only lowercase letters, digits and `-`;
+`expo lint`, the chart, and admission on create refuse any other. A name that
+`expo` or the chart derives from a branch MUST meet this rule, and an image tag
+derived from a branch MUST be a valid tag. A `ttl` MUST be a positive duration. `expo lint` and
 the admission webhook MUST refuse a name or TTL outside these limits, admission
 checking the name only on create, and the reconciler MUST report a stored one as
 the spec error `NameError` or `TTLError` and withdraw the experiment from
@@ -587,6 +590,11 @@ traffic.
 - **WHEN** an experiment is stored with `ttl: 7days`
 - **THEN** `SpecValid` is False with reason `TTLError`
 - **AND** the experiment does not run without expiry
+
+#### Scenario: Branch with characters that a name cannot hold
+- **WHEN** `expo create feature/JIRA-12_fix` runs
+- **THEN** the experiment is named `experiment-dyn-jira-12-fix`
+- **AND** its default image tag is `feature-JIRA-12_fix`
 
 #### Scenario: Name too long
 - **WHEN** an experiment named with 60 characters is created with admission
@@ -599,7 +607,14 @@ The git webhook server MUST decode GitHub push and pull request events, GitLab
 Push Hook and Merge Request Hook events, and Gitea push, delete and pull request
 events, each in the provider's own format. A deleting push MUST be recognized by
 GitHub's `deleted` flag or an all-zero `after` commit. The server MUST refuse a
-body over 25 MiB before reading more of it, and MUST run on every replica.
+body over 25 MiB before reading more of it, MUST limit the memory that all
+bodies hold together and the time that a request may take to arrive, and MUST run
+on every replica.
+
+#### Scenario: Many large uploads without a valid signature
+- **WHEN** clients hold more parallel uploads open than the total allows
+- **THEN** further requests are answered with status 503
+- **AND** the manager keeps running
 
 #### Scenario: Delivery to a standby replica
 - **WHEN** the manager runs two replicas and a delivery reaches the replica that
@@ -616,6 +631,11 @@ body over 25 MiB before reading more of it, and MUST run on every replica.
 A merge request or pull request MUST disable experiments with `disableOnMerge`
 only when it was merged. An event MUST reach only experiments whose `branch` is
 its branch and whose `repository` and `gitProvider`, when set, match the event.
+The merge of a pull request from a fork MUST NOT disable any experiment.
+
+#### Scenario: Merge from a fork
+- **WHEN** a pull request from branch `feature/x` of a fork is merged
+- **THEN** an experiment of this repository's branch `feature/x` stays enabled
 
 #### Scenario: GitLab branch deletion
 - **WHEN** GitLab sends a Push Hook for `refs/heads/feature/x` with an all-zero
@@ -650,7 +670,14 @@ change the spec. The record MUST stop the experiment until a user restarts it wi
 
 The controller does not watch production Ingresses, so it MUST reconcile a
 `split` experiment on the nginx backend at least every 30 seconds, to keep the
-class and paths of its canary Ingress equal to production's.
+class and paths of its canary Ingress equal to production's. It MUST report
+`TrafficRouted=False` with reason `NoMatchingIngress` and phase `Failed` while no
+production Ingress serves the host, since ingress-nginx then splits nothing.
+
+#### Scenario: Host without a production Ingress
+- **WHEN** an experiment's `host` is one that no production Ingress serves
+- **THEN** the experiment is `Failed` with reason `NoMatchingIngress`
+- **AND** within 30 seconds of the creation of such an Ingress it is `Running`
 
 #### Scenario: A production Ingress gets a new path
 - **WHEN** a path is added to the production Ingress of a running experiment's

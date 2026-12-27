@@ -105,15 +105,22 @@ These keys belong to the file, not to the Experiment spec.
 ### Name Derivation
 
 When `name` is missing, the short name comes from `branch`: the `feature/`
-prefix is removed and every remaining `/` becomes `-`.
+prefix is removed, letters become lowercase, and each run of characters other
+than letters, digits and `-` becomes one `-`.
 
 | `branch` | Short name | Dynamic resource | Synced objects |
 |---|---|---|---|
 | `feature/checkout-v2` | `checkout-v2` | `experiment-dyn-checkout-v2` | `experiment-syn-checkout-v2` |
 | `bugfix/auth-token-leak` | `bugfix-auth-token-leak` | `experiment-dyn-bugfix-auth-token-leak` | `experiment-syn-bugfix-auth-token-leak` |
+| `feature/JIRA-12_fix` | `jira-12-fix` | `experiment-dyn-jira-12-fix` | `experiment-syn-jira-12-fix` |
+
+Two branches can give the same name, such as `fix_a` and `fix/a`. Set `name` for
+one of them then.
 
 A `name` that already starts with `experiment-dyn-` or `experiment-syn-` is an
-error. Write `checkout-beta`, not `experiment-dyn-checkout-beta`.
+error. Write `checkout-beta`, not `experiment-dyn-checkout-beta`. A `name` with
+characters other than lowercase letters, digits and `-` is an error too, because
+Kubernetes refuses it.
 
 ## Experiment Spec Keys
 
@@ -182,12 +189,15 @@ When `image` is set, it is used as written.
 When `image` is omitted:
 
 - **Dynamic experiments:** the controller uses
-  `ghcr.io/saleyn/expo:<branch>`, where each `/` in the
-  branch becomes `-`. `feature/checkout-v2` gives
+  `ghcr.io/saleyn/expo:<tag>`. `feature/checkout-v2` gives
   `ghcr.io/saleyn/expo:feature-checkout-v2`.
-- **Synced entries:** the chart uses `<globals.registry>:<branch>`, with each `/`
-  in the branch replaced by `-`. The chart fails if neither `image` nor
+- **Synced entries:** the chart uses `<globals.registry>:<tag>`. The chart fails if neither `image` nor
   `globals.registry` is set.
+
+Both make the tag from the branch in the same way: each character that a tag
+cannot hold, such as `/`, `#` or `+`, becomes `-`; a leading `-` or `.` is
+dropped; and the rest is cut to 128 characters. Letters keep their case. The
+build that pushes the image must use the same tag.
 
 ## Helm Values Keys
 
@@ -221,6 +231,8 @@ in the table below.
 | `apiVersion` or `kind` present | `expo apply` |
 | `branch` missing | `expo apply`, chart |
 | Name carries a prefix | `expo apply`, `expo lint`, chart |
+| Name with characters other than lowercase letters, digits and `-` | `expo apply`, `expo lint`, admission webhook on create, chart |
+| `baselineSelector` with a key or value that is not a valid label, or an empty value | `expo apply`, `expo lint`, admission webhook |
 | `mode` not `synced` or `dynamic` | `expo apply`, `expo lint`, chart |
 | `mode: synced` | refused by `expo apply`. Render it with the chart. |
 | `clusters` and `targetClusters` together | `expo apply` |

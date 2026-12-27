@@ -94,7 +94,9 @@ the host, the controller SHALL report `TrafficRouted=False` with reason
 When a `split` Experiment under the `gateway` backend is disabled, expires, is
 deleted, or leaves `split` mode, the controller SHALL remove the experiment's
 backends and rules from the production route and restore the weights it changed,
-leaving the route as it was before the experiment. A rule that another writer
+leaving the route as it was before the experiment. Rules that another writer
+added, removed or reordered in the meantime SHALL NOT change which weights a rule
+gets back. A rule that another writer
 changed in the meantime SHALL be left as that writer left it.
 
 #### Scenario: Route is restored on disable
@@ -103,6 +105,11 @@ changed in the meantime SHALL be left as that writer left it.
   Service
 - **AND** each rule's production weights equal their values before the
   experiment
+
+#### Scenario: A rule was inserted while the experiment ran
+- **WHEN** another writer inserts a rule at the front of the weighted route and
+  the Experiment is then disabled
+- **THEN** each production rule has the weights it had before the experiment
 
 #### Scenario: Restoration is idempotent
 - **WHEN** cleanup runs again after the route was already restored, or after the

@@ -140,7 +140,7 @@
         "defaults": {
           "color": {"mode": "thresholds"},
           "thresholds": {"mode": "absolute", "steps": [
-            {"color": "green", "value": null},
+            {"color": "text", "value": null},
             {"color": "red", "value": 1}
           ]},
           "unit": "short",
@@ -176,7 +176,7 @@
         "defaults": {
           "color": {"mode": "thresholds"},
           "thresholds": {"mode": "absolute", "steps": [
-            {"color": "green", "value": null},
+            {"color": "text", "value": null},
             {"color": "orange", "value": 1}
           ]},
           "unit": "short",

@@ -68,7 +68,7 @@ func TestLongNameIsASpecError(t *testing.T) {
 
 func TestAllModeExperimentsAreRechecked(t *testing.T) {
 	ctx := context.Background()
-	r := &ExperimentReconciler{}
+	r := &ExperimentReconciler{TrafficBackend: TrafficBackendGateway}
 	exp := splitExperiment("experiment-dyn-recheck", statusHost, 10)
 	exp.CreationTimestamp = metav1.Now()
 	if res, _ := r.nextCheck(ctx, exp); res.RequeueAfter != 0 {

@@ -495,14 +495,23 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 // the baseline is gone and withdraws the experiment.
 const baselineRecheckInterval = 30 * time.Second
 
-// nextCheck schedules the next pass: at TTL expiry, and for an all-mode
-// experiment no later than baselineRecheckInterval.
+// ingressRecheckInterval is how often a split experiment on the nginx backend
+// is reconciled while nothing else changes. Its canary copies the class and
+// paths of the production Ingresses, which the controller does not watch, so
+// this is how the canary follows a change to them.
+const ingressRecheckInterval = 30 * time.Second
+
+// nextCheck schedules the next pass: at TTL expiry, and sooner for an
+// experiment that depends on objects the controller does not watch.
 func (r *ExperimentReconciler) nextCheck(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
-	if exp.Spec.Traffic != experimentalv1.TrafficModeAll {
-		return r.requeueIfTTLSet(ctx, exp)
-	}
 	result, err := r.requeueIfTTLSet(ctx, exp)
-	return within(result, baselineRecheckInterval), err
+	switch {
+	case exp.Spec.Traffic == experimentalv1.TrafficModeAll:
+		result = within(result, baselineRecheckInterval)
+	case exp.Spec.Traffic == experimentalv1.TrafficModeSplit && r.trafficRouter().Name() == TrafficBackendNginx:
+		result = within(result, ingressRecheckInterval)
+	}
+	return result, err
 }
 
 // within returns result with a requeue no later than d.

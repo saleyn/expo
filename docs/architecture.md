@@ -105,14 +105,14 @@ flowchart TB
 
 The name in the file is a short name. The mode adds the prefix, so the same
 short name becomes `experiment-dyn-NAME` or `experiment-syn-NAME`, and a file
-never carries a prefix itself. See
-[Dual-mode templating](helm-templating-dual-mode.md).
+never carries a prefix itself. See [Dual-mode
+templating](helm-templating-dual-mode.md).
 
 ## The reconcile loop
 
-The reconciler watches Experiments and the objects they own. Each pass reads
-the Experiment, works out the desired state in memory, applies it, and writes
-the status once at the end.
+The reconciler watches Experiments and the objects they own. Each pass reads the
+Experiment, works out the desired state in memory, applies it, and writes the
+status once at the end.
 
 ```mermaid
 flowchart TD
@@ -162,18 +162,18 @@ Design choices in the loop:
   spec's generation changes, so the controller's own status writes do not
   retrigger it. Changes to owned objects always do.
 - **A split experiment has a finalizer.** Before it writes any routing, the
-  reconciler adds `expo.aleynikov.org/routing` to an enabled split experiment.
-  A deletion then waits until the router's cleanup has run, so the production
+  reconciler adds `expo.aleynikov.org/routing` to an enabled split experiment. A
+  deletion then waits until the router's cleanup has run, so the production
   route never points at the experiment Service after garbage collection has
   deleted it. The NotFound path still undoes routing for experiments created
   before the finalizer existed.
 - **Spec errors withdraw traffic, then wait; routing errors retry.** A spec
   problem found in validation (unknown cluster, missing baseline pods, an image
-  outside the allowed registries, a percentage above the cap) sets `Failed`
-  with a condition, undoes the experiment's split routing, deletes its workload
-  when its pods are in the production pool (`all` mode), and waits for the next
-  change. A running experiment whose spec turns invalid, for example because
-  its baseline pods are gone, thus stops taking production traffic. A failure to
+  outside the allowed registries, a percentage above the cap) sets `Failed` with
+  a condition, undoes the experiment's split routing, deletes its workload when
+  its pods are in the production pool (`all` mode), and waits for the next
+  change. A running experiment whose spec turns invalid, for example because its
+  baseline pods are gone, thus stops taking production traffic. A failure to
   list the baseline pods is not a spec error: it is returned and retried, and
   nothing is withdrawn. A host conflict sets `Failed` and waits. An error while
   applying objects or routing, including a configuration error such as
@@ -181,10 +181,10 @@ Design choices in the loop:
   backend, a change to a route for the host also triggers a pass. A split that
   cannot carry traffic yet is not a failure of the experiment: it is `Pending`
   with reason `WorkloadNotReady` (no pod is ready), `ParentNotAccepted` or
-  `ParentNotProgrammed`, and the workload, route and Gateway watches reconcile it
-  once the missing piece is in place.
-- **Leaving a cluster removes the experiment there.** When `targetClusters`
-  no longer names this cluster, the reconciler removes the workload, routing,
+  `ParentNotProgrammed`, and the workload, route and Gateway watches reconcile
+  it once the missing piece is in place.
+- **Leaving a cluster removes the experiment there.** When `targetClusters` no
+  longer names this cluster, the reconciler removes the workload, routing,
   Service and ConfigMap, as for a disabled experiment. A failure to read the
   cluster name is returned and retried, never taken as another cluster's name,
   so an API blip does not tear down a running experiment.
@@ -228,8 +228,8 @@ stateDiagram-v2
 `NAME` is the Experiment's name, which already starts with `experiment-dyn-`.
 Every owned object has a controller owner reference to the Experiment, so
 Kubernetes deletes them with it, and carries the labels
-`app.kubernetes.io/managed-by`, `experiment: "true"` and `experiment-name: NAME`.
-Earlier releases named the ConfigMap, Service and Ingress with a doubled
+`app.kubernetes.io/managed-by`, `experiment: "true"` and `experiment-name:
+NAME`. Earlier releases named the ConfigMap, Service and Ingress with a doubled
 `experiment-` prefix; the reconciler deletes such objects when the Experiment
 controls them.
 
@@ -245,9 +245,10 @@ one named `http`, else the first TCP port, else 8080.
 
 **The workload.** With `baselineSelector`, the experiment copies the pod spec of
 a running production pod, minus what Kubernetes filled in (node, priority,
-injected token volume, a StatefulSet pod's hostname and subdomain), and runs `image` in it when set. Without one it runs a
-single container with `image`, or an image derived from the branch. In all mode
-the pods also carry the baseline's labels, so production Services select them.
+injected token volume, a StatefulSet pod's hostname and subdomain), and runs
+`image` in it when set. Without one it runs a single container with `image`, or
+an image derived from the branch. In all mode the pods also carry the baseline's
+labels, so production Services select them.
 
 ## Traffic routing
 
@@ -260,8 +261,8 @@ the pods also carry the baseline's labels, so production Services select them.
 ### The traffic router
 
 Split mode depends on the cluster's data plane, but the experiment file does
-not. The reconciler creates the experiment Service itself, because every
-backend routes to it, and hands the weighting to a `TrafficRouter`:
+not. The reconciler creates the experiment Service itself, because every backend
+routes to it, and hands the weighting to a `TrafficRouter`:
 
 ```go
 type TrafficRouter interface {
@@ -275,15 +276,16 @@ The operator picks the router for the whole manager with `--traffic-backend`
 (`nginx`, `gateway` or `auto`), resolved once at startup. The backend is a fact
 about the cluster, not about the experiment, so it is not an Experiment field:
 the same file runs on any cluster. The resolved backend is logged and named in
-each split experiment's `TrafficRouted` message, and `status.traffic` records it.
+each split experiment's `TrafficRouted` message, and `status.traffic` records
+it.
 
-**A split waits until it can carry traffic.** Both routers write the split
-only when at least one pod of the experiment is ready, since a Service with no
-ready pod answers every request with an error. Until then, and again whenever
-every pod stops being ready, the router removes its split, and the experiment
-is `Pending` with reason `WorkloadNotReady`; the workload watch reconciles it
-when a pod becomes ready. Pods of an earlier revision count, so a new image
-that crashes keeps the split on the pods that still run.
+**A split waits until it can carry traffic.** Both routers write the split only
+when at least one pod of the experiment is ready, since a Service with no ready
+pod answers every request with an error. Until then, and again whenever every
+pod stops being ready, the router removes its split, and the experiment is
+`Pending` with reason `WorkloadNotReady`; the workload watch reconciles it when
+a pod becomes ready. Pods of an earlier revision count, so a new image that
+crashes keeps the split on the pods that still run.
 
 **Parent Gateway acceptance.** An HTTPRoute lists one or more Gateways in
 `parentRefs`. The Gateway controller (e.g., Envoy Gateway) becomes a "parent" by
@@ -292,11 +294,11 @@ marking it `Accepted: True` or `Accepted: False`. The gateway router writes the
 weights only when a parent accepted the route, that parent Gateway is
 `Programmed`, and the listener the route names, when it names one, is
 `Programmed` too. A Gateway object that cannot be found is not `Programmed`, so
-the experiment waits; the same holds when the cluster does not serve the
-Gateway kind. While any of this is missing, the experiment stays `Pending` with
-reason `ParentNotAccepted` or `ParentNotProgrammed`, the route keeps its
-platform rules, and a route problem is reported before `WorkloadNotReady`. The
-HTTPRoute watch and a Gateway watch trigger a new pass when either changes.
+the experiment waits; the same holds when the cluster does not serve the Gateway
+kind. While any of this is missing, the experiment stays `Pending` with reason
+`ParentNotAccepted` or `ParentNotProgrammed`, the route keeps its platform
+rules, and a route problem is reported before `WorkloadNotReady`. The HTTPRoute
+watch and a Gateway watch trigger a new pass when either changes.
 
 ```mermaid
 flowchart LR
@@ -315,8 +317,10 @@ Service. ingress-nginx merges it with the production Ingress for the same host
 and applies the weight and the header and cookie rules. It merges path by path
 and within one ingress class, so the canary copies the class and the paths of
 the production Ingresses for the host in its namespace. Without one it covers
-`/` and has no class. Production Ingresses are not watched: the canary follows a
-change to one at the experiment's next pass.
+`/` and has no class. Production Ingresses are not watched, because the
+manager's cache holds only Expo's own objects. Instead, a split experiment on
+this backend is reconciled at least every 30 seconds, so the canary follows a
+change to a production Ingress within that time.
 
 **gateway.** Gateway API has no canary merge, and it gives a tie between two
 routes for the same host and path to the older route. A separate experiment
@@ -336,10 +340,9 @@ flowchart LR
   after -- CleanupSplit --> before
 ```
 
-- In every rule with backends, each production weight `w` becomes
-  `w × (100 − p)` and the experiment Service is added at `p × W`, where `W` is
-  the rule's total. The experiment gets `p`% of each rule and production keeps
-  its ratios.
+- In every rule with backends, each production weight `w` becomes `w × (100 −
+  p)` and the experiment Service is added at `p × W`, where `W` is the rule's
+  total. The experiment gets `p`% of each rule and production keeps its ratios.
 - `match` adds one rule per weighted rule, named `expo-NAME-n`, that copies the
   rule's matches and adds the header (or a `Cookie` regular expression), so
   Gateway API prefers it for matching requests.
@@ -348,24 +351,23 @@ flowchart LR
   restores those weights, except in a rule someone else rewrote meanwhile.
 - Every pass undoes the experiment's change and applies the current spec, so a
   new weight replaces the old one and an unchanged spec writes nothing. Writes
-  use the route's resourceVersion and retry on conflict. While the split
-  cannot carry traffic (no accepting, `Programmed` parent, or no ready pod), a
-  pass removes the experiment's earlier weights and writes nothing else.
+  use the route's resourceVersion and retry on conflict. While the split cannot
+  carry traffic (no accepting, `Programmed` parent, or no ready pod), a pass
+  removes the experiment's earlier weights and writes nothing else.
 - The controller never creates or deletes a route. It watches `HTTPRoute`s and
   `Gateway`s only on the gateway backend, so clusters without Gateway API never
   watch the types.
 
-**Tag propagation.** With `experimentGroup`, the gateway router also serves
-the group's other services. The edge route, marked
-`expo.aleynikov.org/tag-role: edge`, decides membership and sets the tag. The
-`internal` route, marked `tag-role: internal`, gets one rule per production rule
-that matches the promoted header and sends tagged requests to the experiment.
-Requests without the tag go to production. The platform writes a strip of
-inbound tags on every edge rule, and the controller checks it. While the
-experiment runs, the controller moves the strip of each weighted rule onto the
-production backends, so the strip and the tag act at the same level; cleanup
-puts it back. The [tag propagation guide](tag-propagation.md) covers the
-details.
+**Tag propagation.** With `experimentGroup`, the gateway router also serves the
+group's other services. The edge route, marked `expo.aleynikov.org/tag-role:
+edge`, decides membership and sets the tag. The `internal` route, marked
+`tag-role: internal`, gets one rule per production rule that matches the
+promoted header and sends tagged requests to the experiment. Requests without
+the tag go to production. The platform writes a strip of inbound tags on every
+edge rule, and the controller checks it. While the experiment runs, the
+controller moves the strip of each weighted rule onto the production backends,
+so the strip and the tag act at the same level; cleanup puts it back. The [tag
+propagation guide](tag-propagation.md) covers the details.
 
 ```mermaid
 flowchart LR
@@ -384,10 +386,10 @@ two created in the same second, the one whose name sorts first holds it. When
 the holder is disabled, deleted or moved to another host, the refused one is
 reconciled and takes over. An older experiment that is enabled again, or moved
 to the host, takes it back. The check compares Experiment specs, before any
-router runs, so the rule is the same on every backend. The
-comparison is safe because the controller runs one worker
-(`MaxConcurrentReconciles: 1`), so two experiments are never reconciled at
-once; raising it would need a lock or an index on the host.
+router runs, so the rule is the same on every backend. The comparison is safe
+because the controller runs one worker (`MaxConcurrentReconciles: 1`), so two
+experiments are never reconciled at once; raising it would need a lock or an
+index on the host.
 
 **Switching backends.** Each router undoes only its own routing, so when the
 manager starts it runs a sweep, as the leader, of what the other backend left:
@@ -447,11 +449,11 @@ provider (`/webhook/github`, `/webhook/gitlab`, `/webhook/gitea`). Each request
 is authenticated with the provider's signature or token, using a secret from an
 environment variable that comes from a Kubernetes Secret. The body is capped at
 25 MiB, since it is read before it is authenticated. Each provider's own payload
-is decoded into one push or pull request event. An event reaches the
-experiments of its branch, narrowed to one repository by `repository` and to
-one provider by `gitProvider` when those are set, so a branch of the same name
-in another repository does not disable them. It only ever disables experiments;
-it never creates one.
+is decoded into one push or pull request event. An event reaches the experiments
+of its branch, narrowed to one repository by `repository` and to one provider by
+`gitProvider` when those are set, so a branch of the same name in another
+repository does not disable them. It only ever disables experiments; it never
+creates one.
 
 ## Multi-cluster targeting
 
@@ -460,9 +462,9 @@ the clusters that should run it, and each controller compares the list with its
 own name, from the `CLUSTER_NAME` environment variable or the `cluster-name` key
 of the `expo-system/cluster-info` ConfigMap. A controller outside the list skips
 the experiment, and removes what it ran there if the list used to name its
-cluster. A failure to read the ConfigMap is retried; only a missing ConfigMap
-or key gives the default name. With `--valid-cluster-names`, a name outside the configured set
-is a spec error, so a typo does not silently match no cluster.
+cluster. A failure to read the ConfigMap is retried; only a missing ConfigMap or
+key gives the default name. With `--valid-cluster-names`, a name outside the
+configured set is a spec error, so a typo does not silently match no cluster.
 
 ## Validation layers
 
@@ -484,27 +486,27 @@ webhook port, but only when a serving certificate is mounted. The
 installs it with cert-manager. It is not part of `config/default`. Until it is
 applied, the reconciler's checks are the only cluster-side defense.
 
-Admission checks a create in full, and an update only when it could make a
-valid experiment invalid. An update passes unchecked when the experiment is
-being deleted, when its spec is unchanged, as with a finalizer or label
-change, or when the only change disables it. The policy comes from manager
-flags, which can tighten after an experiment is stored. Checking every update
-in full would then refuse the controller's removal of its finalizer, so the
-experiment could never be deleted, and refuse the TTL, git webhook and
-`expo disable` writes that turn it off. The reconciler reports such an
-experiment as a spec error and takes it out of traffic.
+Admission checks a create in full, and an update only when it could make a valid
+experiment invalid. An update passes unchecked when the experiment is being
+deleted, when its spec is unchanged, as with a finalizer or label change, or
+when the only change disables it. The policy comes from manager flags, which can
+tighten after an experiment is stored. Checking every update in full would then
+refuse the controller's removal of its finalizer, so the experiment could never
+be deleted, and refuse the TTL, git webhook and `expo disable` writes that turn
+it off. The reconciler reports such an experiment as a spec error and takes it
+out of traffic.
 
 ## Observability
 
-The manager serves its metrics on the endpoint that the `ServiceMonitor` scrapes.
-The `expo_` series come in two kinds. Fleet state (which Experiments exist, their
-phase, conditions, split percentage and pod counts) is read from the manager
-cache when Prometheus scrapes, so a scrape makes no API-server request and a
-deleted Experiment leaves no series. Lifecycle and webhook counters (auto-disables,
-git webhook results, admission reviews) increase at the action they count. The
-controller-runtime and client-go metrics for reconcile, workqueue and API-call
-health are exported as well. See [Metrics](metrics.md) for each series, its labels
-and example queries.
+The manager serves its metrics on the endpoint that the `ServiceMonitor`
+scrapes. The `expo_` series come in two kinds. Fleet state (which Experiments
+exist, their phase, conditions, split percentage and pod counts) is read from
+the manager cache when Prometheus scrapes, so a scrape makes no API-server
+request and a deleted Experiment leaves no series. Lifecycle and webhook
+counters (auto-disables, git webhook results, admission reviews) increase at the
+action they count. The controller-runtime and client-go metrics for reconcile,
+workqueue and API-call health are exported as well. See [Metrics](metrics.md)
+for each series, its labels and example queries.
 
 ## Deployment
 
@@ -532,6 +534,33 @@ the `expo_` series described in [Observability](#observability).
 Split experiments carry a finalizer that only the controller removes, so delete
 or disable them before uninstalling it; otherwise their deletion waits. See
 [Deployment](deployment.md).
+
+### Kustomize and Helm
+
+Kustomize and Helm are alternatives for the same job: turning base Kubernetes
+YAML into the manifests a cluster applies. Kustomize overlays patches on plain
+YAML with no templating language; Helm renders Go templates against a
+`values.yaml` and packages the result as a versioned, redistributable chart. A
+project usually picks one. Expo uses both, for three artifacts that do not
+overlap:
+
+| Artifact | Tool | Purpose |
+|---|---|---|
+| `config/` | kustomize | Source of truth for the controller's manifests, the kubebuilder scaffold that `make install`, `make deploy` and `make build-installer` operate on. For contributors running against a dev cluster, not for end users. |
+| `dist/chart`, `dist/install.yaml` | Helm, flat YAML | The controller packaged for end users. Both come from the `config/` kustomize output: `make build-installer` generates the flat `install.yaml`, and the kubebuilder Helm plugin scaffolded the chart, which is maintained by hand since. |
+| `charts/expo-experiments` | Helm | For users to author their own `Experiment` resources, not to install the controller. Helm fits that GitOps flow: many experiments from one `values.yaml`, synced by a tool such as Argo CD, as in [Dual-mode templating](helm-templating-dual-mode.md). |
+
+So kustomize is the authoring form for the controller, and Helm serves the two
+jobs kustomize does not: a packaged controller install for the Helm ecosystem,
+and a templating front end for users' experiment files. The controller's Helm
+chart was scaffolded from the kustomize tree by the kubebuilder Helm plugin, but
+`make build-installer` does not regenerate it. A change to `config/` must be
+carried over to `dist/chart`, by hand or by running the plugin again.
+
+`make deploy` runs `kustomize edit set image`, which rewrites the tracked
+`config/manager/kustomization.yaml` in place: `config/` is both the authoring
+source and a mutable build input, a known rough edge of the kubebuilder
+kustomize setup rather than of Helm.
 
 ## Repository map
 
@@ -570,47 +599,47 @@ exactly when the experiment ends. A GitOps tool that reverts the route has to
 ignore those fields.
 
 **The restore is conditional.** Restore puts a weight back only when the
-experiment's backend is still present and the rule count matches the record.
-If another writer changed the route, Expo leaves that change alone instead of
+experiment's backend is still present and the rule count matches the record. If
+another writer changed the route, Expo leaves that change alone instead of
 overwriting it.
 
-**A deleted Experiment restores the route before it goes.** The production
-route is not owned, so Kubernetes garbage collection cannot clean it up, and it
-would delete the experiment Service while the route still sends it traffic. A
-split experiment therefore carries a finalizer, and the reconciler runs the
-router's cleanup before it removes it. The cost is that deleting a split
-experiment needs a running controller. For an experiment without the
-finalizer, the reconciler runs the cleanup when it gets the NotFound, with the
-name and namespace it still has.
+**A deleted Experiment restores the route before it goes.** The production route
+is not owned, so Kubernetes garbage collection cannot clean it up, and it would
+delete the experiment Service while the route still sends it traffic. A split
+experiment therefore carries a finalizer, and the reconciler runs the router's
+cleanup before it removes it. The cost is that deleting a split experiment needs
+a running controller. For an experiment without the finalizer, the reconciler
+runs the cleanup when it gets the NotFound, with the name and namespace it still
+has.
 
 **A split needs a ready pod.** Writing the weights while the experiment has no
-ready pod would send that share of production requests to a Service that
-answers each with an error, while the status already showed the problem. The
-routers wait for one ready pod and remove the split when none is. The cost is
-that a split appears a little later than the workload.
+ready pod would send that share of production requests to a Service that answers
+each with an error, while the status already showed the problem. The routers
+wait for one ready pod and remove the split when none is. The cost is that a
+split appears a little later than the workload.
 
 **A spec error withdraws traffic.** The status of a running experiment whose
 spec turns invalid says `Failed`, and the traffic follows the status: its split
-is undone, and an `all`-mode workload, whose pods production Services select,
-is deleted. A workload that takes no production traffic keeps running, so a
-typo does not throw away pods someone may be inspecting.
+is undone, and an `all`-mode workload, whose pods production Services select, is
+deleted. A workload that takes no production traffic keeps running, so a typo
+does not throw away pods someone may be inspecting.
 
 **Creating an Experiment is a production deploy.** An Experiment can run any
-image, copy a production pod with its service account, environment and
-Secrets, and take a share of a host's requests or join the production pool.
-Access to `experiments` is granted on that basis. A baseline pod that mounts a
-writable persistent volume claim is refused, unless the manager runs with
-`--allow-baseline-claims`: the copy would write to production's data. Three
-more flags narrow it: `--allowed-image-registries`, `--max-traffic-percent`
-and `--drop-baseline-service-account`. The reconciler enforces the first two as
-spec errors, and admission refuses them when it is installed. See
+image, copy a production pod with its service account, environment and Secrets,
+and take a share of a host's requests or join the production pool. Access to
+`experiments` is granted on that basis. A baseline pod that mounts a writable
+persistent volume claim is refused, unless the manager runs with
+`--allow-baseline-claims`: the copy would write to production's data. Three more
+flags narrow it: `--allowed-image-registries`, `--max-traffic-percent` and
+`--drop-baseline-service-account`. The reconciler enforces the first two as spec
+errors, and admission refuses them when it is installed. See
 [Deployment](deployment.md#4-who-may-create-experiments).
 
 **Owned objects are named from the Experiment.** `<name>-config`, `-svc` and
 `-canary` cannot collide across experiments, because the names already start
-with `experiment-dyn-`. An object of the same name that belongs to something else
-is never changed or deleted. Earlier releases doubled that prefix, so the reconciler
-deletes objects under the old names when it adopts an Experiment.
+with `experiment-dyn-`. An object of the same name that belongs to something
+else is never changed or deleted. Earlier releases doubled that prefix, so the
+reconciler deletes objects under the old names when it adopts an Experiment.
 
 **Unsupported fields are rejected, not ignored.** A field that one backend does
 not honour is an error on that backend: `expo lint` reports it, admission
@@ -619,8 +648,8 @@ ignoring it would make the same file behave differently on each cluster. The
 cost is that a new backend-specific field must be listed in
 `BackendSpecificFields` to be checked.
 
-**Admission is opt-in and requires a certificate.** Admission validation
-catches invalid Experiments before they are stored, but it adds a dependency on
+**Admission is opt-in and requires a certificate.** Admission validation catches
+invalid Experiments before they are stored, but it adds a dependency on
 cert-manager, and with `failurePolicy: Fail` a stopped webhook blocks every
 Experiment write. Default installs therefore leave it out. The server only
 starts when a serving certificate is mounted, because without one it cannot
@@ -639,8 +668,8 @@ other registries need no code change.
   `host`. Calls between services are weighted only when the experiments share an
   `experimentGroup`, which needs the gateway backend and the edge and internal
   routes. See [tag propagation](tag-propagation.md).
-- **A percentage inside a match** (for example 5% of requests with a header)
-  is not supported on either backend.
+- **A percentage inside a match** (for example 5% of requests with a header) is
+  not supported on either backend.
 - **Admission validation is opt-in.** It needs cert-manager and
   `config/webhook`, as described under [Validation layers](#validation-layers).
   Its failure policy is `Fail`, so while the webhook is down, Experiments cannot
@@ -648,12 +677,25 @@ other registries need no code change.
 - **GitOps and the gateway backend.** A GitOps tool that manages the production
   `HTTPRoute` must ignore its rules, or it reverts the experiment's weights. See
   [Traffic backends](api.md#traffic-backends).
-- **The data plane is trusted.** `TrafficRouted=True` means that a pod is
-  ready and that the Gateway reports the route accepted and `Programmed`. Expo
-  does not send requests to check that the split reaches the pods.
+- **The data plane is trusted.** `TrafficRouted=True` means that a pod is ready
+  and that the Gateway reports the route accepted and `Programmed`. Expo does
+  not send requests to check that the split reaches the pods.
 - **Deletion needs the controller.** A split experiment's finalizer is removed
   only by the controller. With the controller gone, remove it by hand after
   restoring the route.
 - **The traffic cap counts the percentage only.** Requests that match `match`
   reach the experiment whatever the cap, and an `all`-mode experiment's share
   follows its replica count.
+- **No grace period for a missing baseline.** When a check finds no pod that
+  matches `baselineSelector`, the experiment is withdrawn at once, even if the
+  pods are only being replaced. In `all` mode a delay could leave experiment
+  pods as the only ones that serve production. The experiment runs again within
+  30 seconds of the pods' return.
+- **The name prefix is not enforced.** The controller accepts an Experiment
+  whose name does not start with `experiment-dyn-`, so that existing ones keep
+  working. Its objects can then have the same names as other objects in the
+  namespace. Expo leaves those alone, and the experiment reports an error.
+- **A failed webhook disable is not queued.** The git webhook server retries a
+  disable for a few seconds, then answers the delivery with 500. Someone may
+  have to send it again from the Git provider. Set a `ttl`, so the experiment
+  ends even when nobody does.

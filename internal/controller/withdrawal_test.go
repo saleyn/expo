@@ -332,6 +332,41 @@ func TestCanaryFollowsProductionIngress(t *testing.T) {
 	}
 }
 
+// TestCanaryFollowsIngressChanges checks that a split experiment on nginx is
+// rechecked, and that the recheck brings the canary in line with a production
+// Ingress that appeared after it.
+func TestCanaryFollowsIngressChanges(t *testing.T) {
+	class, path := "shop-class", "/shop"
+	exp := splitExperiment("experiment-dyn-follow", statusHost, 10)
+	f := newSafetyFixture(t, TrafficBackendNginx, exp, interceptor.Funcs{}, readyWorkload(exp))
+	if res, _ := f.passOf(exp.Name); res.RequeueAfter != ingressRecheckInterval {
+		t.Errorf("RequeueAfter = %v, want %v", res.RequeueAfter, ingressRecheckInterval)
+	}
+
+	prod := &networkingv1.Ingress{
+		ObjectMeta: metav1.ObjectMeta{Name: "shop-ingress", Namespace: testNamespace},
+		Spec: networkingv1.IngressSpec{IngressClassName: new(class), Rules: []networkingv1.IngressRule{{
+			Host: statusHost,
+			IngressRuleValue: networkingv1.IngressRuleValue{HTTP: &networkingv1.HTTPIngressRuleValue{
+				Paths: []networkingv1.HTTPIngressPath{{Path: path, PathType: new(networkingv1.PathTypePrefix)}}}},
+		}}},
+	}
+	if err := f.c.Create(context.Background(), prod); err != nil {
+		t.Fatal(err)
+	}
+	f.passOf(exp.Name)
+	got := &networkingv1.Ingress{}
+	if !f.exists(got, ingressNameFor(exp)) {
+		t.Fatal("no canary Ingress")
+	}
+	if c := got.Spec.IngressClassName; c == nil || *c != class {
+		t.Errorf("ingressClassName = %v, want %s", c, class)
+	}
+	if paths := got.Spec.Rules[0].HTTP.Paths; len(paths) != 1 || paths[0].Path != path {
+		t.Errorf("paths = %v, want %s", paths, path)
+	}
+}
+
 func TestCanaryReturnsIngressListError(t *testing.T) {
 	exp := splitExperiment("experiment-dyn-canary-list", statusHost, 10)
 	f := newSafetyFixture(t, TrafficBackendNginx, exp, interceptor.Funcs{

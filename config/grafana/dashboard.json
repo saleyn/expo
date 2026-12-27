@@ -10,42 +10,13 @@
     }
   ],
   "__requires": [
-    {
-      "type": "grafana",
-      "id": "grafana",
-      "name": "Grafana",
-      "version": "9.0.0"
-    },
-    {
-      "type": "datasource",
-      "id": "prometheus",
-      "name": "Prometheus",
-      "version": "1.0.0"
-    },
-    {
-      "type": "panel",
-      "id": "stat",
-      "name": "Stat",
-      "version": ""
-    },
-    {
-      "type": "panel",
-      "id": "timeseries",
-      "name": "Time series",
-      "version": ""
-    },
-    {
-      "type": "panel",
-      "id": "table",
-      "name": "Table",
-      "version": ""
-    },
-    {
-      "type": "panel",
-      "id": "bargauge",
-      "name": "Bar gauge",
-      "version": ""
-    }
+    {"type": "grafana", "id": "grafana", "name": "Grafana", "version": "9.0.0"},
+    {"type": "datasource", "id": "prometheus", "name": "Prometheus", "version": "1.0.0"},
+    {"type": "panel", "id": "stat", "name": "Stat", "version": ""},
+    {"type": "panel", "id": "timeseries", "name": "Time series", "version": ""},
+    {"type": "panel", "id": "table", "name": "Table", "version": ""},
+    {"type": "panel", "id": "bargauge", "name": "Bar gauge", "version": ""},
+    {"type": "panel", "id": "state-timeline", "name": "State timeline", "version": ""}
   ],
   "annotations": {
     "list": [
@@ -57,10 +28,22 @@
         "iconColor": "rgba(0, 211, 255, 1)",
         "name": "Annotations & Alerts",
         "type": "dashboard"
+      },
+      {
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "enable": true,
+        "hide": false,
+        "iconColor": "red",
+        "name": "Auto-disables",
+        "expr": "sum by (reason) (increase(expo_experiment_auto_disables_total[2m])) > 0",
+        "step": "2m",
+        "titleFormat": "Auto-disable",
+        "textFormat": "reason: {{reason}}",
+        "tagKeys": "reason"
       }
     ]
   },
-  "description": "Fleet overview, canary traffic split, production pod health, and controller diagnostics for the Expo experiment controller. The Cluster dropdown uses the external label your Prometheus adds (prometheus.prometheusSpec.externalLabels.cluster); on a single-cluster setup it shows All and applies no filter. The Namespace dropdown uses exported_namespace (default ServiceMonitor behaviour without honorLabels). Production-pod panels require kube-state-metrics (included in kube-prometheus-stack).",
+  "description": "Fleet overview, experiment lifetime timeline, canary traffic split, production pod health, and controller diagnostics for the Expo experiment controller. The Cluster dropdown uses the external label your Prometheus adds (prometheus.prometheusSpec.externalLabels.cluster); on a single-cluster setup it shows All and applies no filter. The Namespace dropdown uses exported_namespace (default ServiceMonitor behaviour without honorLabels). Production-pod panels require kube-state-metrics (included in kube-prometheus-stack).",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -285,17 +268,71 @@
       "collapsed": false,
       "gridPos": {"h": 1, "w": 24, "x": 0, "y": 4},
       "id": 7,
-      "title": "Traffic Splitting",
+      "title": "Experiment Lifetime",
       "type": "row"
     },
 
     {
       "id": 8,
+      "type": "state-timeline",
+      "title": "Experiment Phase Timeline (Gantt)",
+      "description": "Each row is one Experiment; coloured segments show its phase over time. A row exists only while the Experiment exists, so its horizontal extent is the experiment's lifetime. Pending=yellow, Running=green, Failed=red, Disabled=blue. Widen the dashboard time range (top-right) to see longer histories; gaps mean the experiment did not exist then.",
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 5},
+      "options": {
+        "mergeValues": false,
+        "showValue": "never",
+        "alignValue": "left",
+        "rowHeight": 0.9,
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "single", "sort": "none"}
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "hideFrom": {"legend": false, "tooltip": false, "viz": false},
+            "insertNulls": false
+          },
+          "color": {"mode": "thresholds"},
+          "mappings": [{
+            "type": "value",
+            "options": {
+              "1": {"text": "Pending",  "color": "yellow", "index": 0},
+              "2": {"text": "Running",  "color": "green",  "index": 1},
+              "3": {"text": "Failed",   "color": "red",    "index": 2},
+              "4": {"text": "Disabled", "color": "blue",   "index": 3}
+            }
+          }],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "gray", "value": null}]},
+          "noValue": " "
+        },
+        "overrides": []
+      },
+      "targets": [{
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "expr": "sum by (experiment, exported_namespace) (\n  (expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", phase=\"Pending\"}  * 1) or\n  (expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", phase=\"Running\"}  * 2) or\n  (expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", phase=\"Failed\"}   * 3) or\n  (expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", phase=\"Disabled\"} * 4)\n)",
+        "legendFormat": "{{experiment}}",
+        "refId": "A"
+      }]
+    },
+
+    {
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 13},
+      "id": 9,
+      "title": "Traffic Splitting",
+      "type": "row"
+    },
+
+    {
+      "id": 10,
       "type": "timeseries",
       "title": "Traffic Split %",
       "description": "Canary share each split experiment serves. Branch label is joined from expo_experiment_info. Use the fullscreen view (panel title → View) to focus on this during a recording.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 9, "w": 16, "x": 0, "y": 5},
+      "gridPos": {"h": 9, "w": 16, "x": 0, "y": 14},
       "options": {
         "legend": {"calcs": ["last"], "displayMode": "table", "placement": "bottom", "showLegend": true},
         "tooltip": {"mode": "multi", "sort": "desc"}
@@ -338,12 +375,12 @@
     },
 
     {
-      "id": 9,
+      "id": 11,
       "type": "timeseries",
       "title": "Experiment Pods Ready / Desired",
       "description": "Ready (solid) and desired (dashed) pod counts per experiment. A persistent gap means pods are starting or crashlooping.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 9, "w": 8, "x": 16, "y": 5},
+      "gridPos": {"h": 9, "w": 8, "x": 16, "y": 14},
       "options": {
         "legend": {"calcs": ["last"], "displayMode": "table", "placement": "bottom", "showLegend": true},
         "tooltip": {"mode": "multi", "sort": "none"}
@@ -400,19 +437,19 @@
 
     {
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 14},
-      "id": 10,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 23},
+      "id": 12,
       "title": "Pod Health",
       "type": "row"
     },
 
     {
-      "id": 11,
+      "id": 13,
       "type": "timeseries",
       "title": "Production Pods Ready / Desired",
       "description": "Pod counts for every non-experiment deployment in the namespace. Ready (solid) vs desired (dashed). Requires kube-state-metrics.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 15},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 24},
       "options": {
         "legend": {"calcs": ["last"], "displayMode": "table", "placement": "bottom", "showLegend": true},
         "tooltip": {"mode": "multi", "sort": "none"}
@@ -468,12 +505,12 @@
     },
 
     {
-      "id": 12,
+      "id": 14,
       "type": "timeseries",
       "title": "Total Pods — Production vs Experiment",
       "description": "Aggregate ready-pod count for production deployments (green) versus experiment pods (orange). An experiment rollout should not reduce the production pool.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 15},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 24},
       "options": {
         "legend": {"calcs": ["last"], "displayMode": "table", "placement": "bottom", "showLegend": true},
         "tooltip": {"mode": "multi", "sort": "desc"}
@@ -533,19 +570,19 @@
 
     {
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 23},
-      "id": 13,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 32},
+      "id": 15,
       "title": "Experiment Fleet",
       "type": "row"
     },
 
     {
-      "id": 14,
+      "id": 16,
       "type": "table",
       "title": "Experiment Fleet",
       "description": "Current state of every Experiment. Phase is colour-coded. Use the column filter icons to drill down. Cluster column appears only when a cluster label is present.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 24},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 33},
       "options": {
         "cellHeight": "sm",
         "footer": {"countRows": false, "enablePagination": false, "fields": "", "reducer": ["sum"], "show": false},
@@ -635,19 +672,19 @@
 
     {
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 32},
-      "id": 15,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 41},
+      "id": 17,
       "title": "Active Condition Failures",
       "type": "row"
     },
 
     {
-      "id": 16,
+      "id": 18,
       "type": "table",
       "title": "Failing Conditions (non-disabled experiments)",
       "description": "Experiments with at least one condition set to false, excluding experiments that are already Disabled (which keep the conditions of their last enabled pass). An empty table means all running experiments are healthy. TrafficRouted=false usually means the backend rejected the split; Ready=false during a rollout is expected.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 33},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 42},
       "options": {
         "cellHeight": "sm",
         "footer": {"countRows": false, "enablePagination": false, "fields": "", "reducer": ["sum"], "show": false},
@@ -721,19 +758,19 @@
 
     {
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 41},
-      "id": 17,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 50},
+      "id": 19,
       "title": "Lifecycle Events",
       "type": "row"
     },
 
     {
-      "id": 18,
+      "id": 20,
       "type": "timeseries",
       "title": "Auto-disables",
-      "description": "Rate of automatic experiment disables by reason: ttl, merge, branch_delete.",
+      "description": "Rate of automatic experiment disables by reason: ttl, merge, branch_delete. Each occurrence is also marked as a red annotation on every time panel.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 42},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 51},
       "options": {
         "legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true},
         "tooltip": {"mode": "multi", "sort": "desc"}
@@ -775,12 +812,12 @@
     },
 
     {
-      "id": 19,
+      "id": 21,
       "type": "timeseries",
       "title": "Git Webhook Events",
       "description": "Incoming git webhook requests by provider and result. rejected_signature usually means a misconfigured secret.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 42},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 51},
       "options": {
         "legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true},
         "tooltip": {"mode": "multi", "sort": "desc"}
@@ -822,12 +859,12 @@
     },
 
     {
-      "id": 20,
+      "id": 22,
       "type": "timeseries",
       "title": "Admission Reviews",
       "description": "Experiment admission reviews by result and the first check that denied them.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 42},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 51},
       "options": {
         "legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true},
         "tooltip": {"mode": "multi", "sort": "desc"}
@@ -870,19 +907,81 @@
 
     {
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 50},
-      "id": 21,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 59},
+      "id": 23,
       "title": "Controller Health",
       "type": "row"
     },
 
     {
-      "id": 22,
+      "id": 24,
+      "type": "stat",
+      "title": "Traffic Backend",
+      "description": "The traffic backend the manager resolved at startup (expo_traffic_backend_info). nginx or gateway.",
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "gridPos": {"h": 8, "w": 4, "x": 0, "y": 60},
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "textMode": "name"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "fixed", "fixedColor": "blue"},
+          "noValue": "unknown"
+        },
+        "overrides": []
+      },
+      "targets": [{
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "expr": "max by (backend) (expo_traffic_backend_info)",
+        "instant": true,
+        "legendFormat": "{{backend}}",
+        "refId": "A"
+      }]
+    },
+
+    {
+      "id": 25,
+      "type": "stat",
+      "title": "Controller Version",
+      "description": "Version of the running Expo controller (expo_build_info).",
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "gridPos": {"h": 8, "w": 4, "x": 4, "y": 60},
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "textMode": "name"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "fixed", "fixedColor": "purple"},
+          "noValue": "unknown"
+        },
+        "overrides": []
+      },
+      "targets": [{
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "expr": "max by (version) (expo_build_info)",
+        "instant": true,
+        "legendFormat": "{{version}}",
+        "refId": "A"
+      }]
+    },
+
+    {
+      "id": 26,
       "type": "timeseries",
       "title": "Reconcile Errors",
       "description": "Rate of reconcile errors for the experiment controller. Any sustained non-zero value warrants investigation.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 51},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 60},
       "options": {
         "legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true},
         "tooltip": {"mode": "single", "sort": "none"}
@@ -924,12 +1023,12 @@
     },
 
     {
-      "id": 23,
+      "id": 27,
       "type": "timeseries",
       "title": "Reconcile Latency",
       "description": "Reconcile duration percentiles for the experiment controller.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 51},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 60},
       "options": {
         "legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true},
         "tooltip": {"mode": "multi", "sort": "desc"}
@@ -1030,10 +1129,10 @@
       }
     ]
   },
-  "time": {"from": "now-1h", "to": "now"},
+  "time": {"from": "now-6h", "to": "now"},
   "timepicker": {},
   "timezone": "browser",
   "title": "Expo Controller",
   "uid": "expo-controller-v1",
-  "version": 2
+  "version": 3
 }

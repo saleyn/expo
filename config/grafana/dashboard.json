@@ -683,7 +683,7 @@
       "id": 18,
       "type": "table",
       "title": "Failing Conditions (non-disabled experiments)",
-      "description": "Experiments with at least one condition set to false, excluding experiments that are already Disabled (which keep the conditions of their last enabled pass). An empty table means all running experiments are healthy. TrafficRouted=false usually means the backend rejected the split; Ready=false during a rollout is expected.",
+      "description": "Experiments with at least one health condition set to false (ControllerActive, SpecValid, ResourcesCreated, TrafficRouted, Ready), excluding experiments that are already Disabled (which keep the conditions of their last enabled pass). The kstatus-style Reconciling condition is intentionally omitted: its False state means a pass completed (the healthy steady state), not a failure. An empty table means all running experiments are healthy. TrafficRouted=false usually means the backend rejected the split; Ready=false during a rollout is expected.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
       "gridPos": {"h": 8, "w": 24, "x": 0, "y": 42},
       "options": {
@@ -719,7 +719,7 @@
       },
       "targets": [{
         "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-        "expr": "expo_experiment_condition{\n  status=\"false\",\n  exported_namespace=~\"$namespace\",\n  cluster=~\"$cluster\"\n} unless on (exported_namespace, experiment)\nexpo_experiment_info{phase=\"Disabled\"}",
+        "expr": "expo_experiment_condition{\n  status=\"false\",\n  type=~\"ControllerActive|SpecValid|ResourcesCreated|TrafficRouted|Ready\",\n  exported_namespace=~\"$namespace\",\n  cluster=~\"$cluster\"\n} unless on (exported_namespace, experiment)\nexpo_experiment_info{phase=\"Disabled\"}",
         "format": "table",
         "instant": true,
         "legendFormat": "",

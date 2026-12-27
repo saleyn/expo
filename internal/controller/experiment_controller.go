@@ -38,6 +38,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -491,7 +492,7 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 		if cfgErr, ok := errors.AsType[*trafficConfigError](err); ok && cfgErr.Reason() == reasonNoMatchingIngress {
 			// Production Ingresses are not watched, so the host is
 			// looked up again at the usual interval, not after an
-			// error backoff that grows to many minutes.
+			// error backoff that grows beyond it.
 			return r.nextCheck(ctx, exp)
 		}
 		return ctrl.Result{}, err
@@ -527,6 +528,18 @@ func (r *ExperimentReconciler) nextCheck(ctx context.Context, exp *experimentalv
 		result = within(result, ingressRecheckInterval)
 	}
 	return result, err
+}
+
+// maxRetryDelay caps the delay between retries of a failing pass. The default
+// cap of controller-runtime is about 17 minutes. A failing or waiting experiment
+// is stopped at the end of its TTL by such a retry, since a pass that returns an
+// error cannot also ask for a later one, so the cap is how late that can be.
+const maxRetryDelay = time.Minute
+
+// newRetryLimiter returns the rate limiter for failing passes: exponential from
+// controller-runtime's first delay, up to maxRetryDelay.
+func newRetryLimiter() workqueue.TypedRateLimiter[reconcile.Request] {
+	return workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](5*time.Millisecond, maxRetryDelay)
 }
 
 // within returns result with a requeue no later than d.
@@ -882,7 +895,18 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 				// failing.
 				phase = experimentalv1.PhasePending
 			}
-			if waitingReasons[reason] || noProductionReasons[reason] {
+			// The router has undone the routing of a split that waits.
+			// Any other configuration error can leave the routing of
+			// an earlier pass in place, for example when a second
+			// route starts to list the host. A Failed experiment must
+			// not keep taking traffic, so that is undone here.
+			if !waitingReasons[reason] && !nothingToUndoReasons[reason] {
+				if undoErr := r.trafficRouter().CleanupSplit(ctx, exp); undoErr != nil {
+					err = errors.Join(err, fmt.Errorf("failed to remove split routing: %w", undoErr))
+				} else {
+					stopServing(exp)
+				}
+			} else {
 				stopServing(exp)
 			}
 		}
@@ -1897,7 +1921,7 @@ func (r *ExperimentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return !e.ObjectNew.GetDeletionTimestamp().IsZero()
 	}}
 	b := ctrl.NewControllerManagedBy(mgr).
-		WithOptions(controller.Options{MaxConcurrentReconciles: 1}).
+		WithOptions(controller.Options{MaxConcurrentReconciles: 1, RateLimiter: newRetryLimiter()}).
 		For(&experimentalv1.Experiment{}, builder.WithPredicates(
 			predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, deleting, stopChanged))).
 		Watches(&experimentalv1.Experiment{}, handler.EnqueueRequestsFromMapFunc(r.experimentsForHost),

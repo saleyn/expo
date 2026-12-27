@@ -75,11 +75,12 @@ var waitingReasons = map[string]bool{
 	reasonParentNotProgrammed: true,
 }
 
-// noProductionReasons are the reasons that mean production does not serve the
-// host at all, so the experiment gets none of its traffic either.
-var noProductionReasons = map[string]bool{
-	reasonNoMatchingRoute:   true,
+// nothingToUndoReasons are the reasons of a configuration error that need no
+// cleanup of earlier routing. ingress-nginx ignores the canary of a host that no
+// production Ingress serves, and routes of a kind that is gone are gone too.
+var nothingToUndoReasons = map[string]bool{
 	reasonNoMatchingIngress: true,
+	reasonCRDsMissing:       true,
 }
 
 // trafficConfigError is a split-mode error that the cluster's configuration or

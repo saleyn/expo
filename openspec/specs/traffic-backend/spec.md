@@ -72,9 +72,16 @@ that route sending matching requests to the experiment Service.
 The controller SHALL use the `HTTPRoute` in the experiment's namespace whose
 `spec.hostnames` contains the experiment's `host`. If there is no such route,
 the controller SHALL report `TrafficRouted=False` with reason `NoMatchingRoute`
-naming the host, and SHALL NOT change any route. If more than one route lists
+naming the host. If more than one route lists
 the host, the controller SHALL report `TrafficRouted=False` with reason
-`TrafficConfigError` naming both routes, and SHALL NOT change any route.
+`TrafficConfigError` naming both routes. In both cases it SHALL NOT weight any
+route, and SHALL restore a route that the experiment weighted before.
+
+#### Scenario: A second route starts to list the host
+- **WHEN** a running Experiment weights a route and another `HTTPRoute` that
+  lists its host is created
+- **THEN** the Experiment is `Failed` with reason `TrafficConfigError`
+- **AND** the first route has its original weights
 
 #### Scenario: No route serves the host
 - **WHEN** the `gateway` backend is active and no `HTTPRoute` in the namespace

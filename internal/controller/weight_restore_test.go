@@ -21,11 +21,15 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
 
 // weightedRule returns a rule for path with one production ref per weight; -1
@@ -187,40 +191,77 @@ func TestSplitRecordStaysReadable(t *testing.T) {
 	}
 }
 
-// TestRouteThatLosesTheHostGetsItsWeightsBack checks that an experiment which
-// reports no traffic, because no route lists its host any more, has none.
-func TestRouteThatLosesTheHostGetsItsWeightsBack(t *testing.T) {
-	exp := splitExperiment("experiment-dyn-lost", statusHost, 10)
-	fail := false
-	f := newSafetyFixture(t, TrafficBackendGateway, exp, interceptor.Funcs{
-		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
-			if _, ok := obj.(*gatewayv1.HTTPRoute); ok && fail {
-				return errAPI
+// TestConfigErrorTakesTheSplitOffTheRoute checks that an experiment which turns
+// Failed over the routes in its namespace leaves no weights behind, retries the
+// cleanup when it fails, and claims no traffic only once it is done.
+func TestConfigErrorTakesTheSplitOffTheRoute(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		change       func(context.Context, client.Client, *gatewayv1.HTTPRoute) error
+	}{
+		{"route loses the host", reasonNoMatchingRoute,
+			func(ctx context.Context, c client.Client, route *gatewayv1.HTTPRoute) error {
+				route.Spec.Hostnames = []gatewayv1.Hostname{"renamed.example.com"}
+				return c.Update(ctx, route)
+			}},
+		{"second route lists the host", reasonTrafficConfigError,
+			func(ctx context.Context, c client.Client, _ *gatewayv1.HTTPRoute) error {
+				return c.Create(ctx, prodRoute("second", statusHost, ""))
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exp := splitExperiment("experiment-dyn-lost", statusHost, 10)
+			fail := false
+			f := newSafetyFixture(t, TrafficBackendGateway, exp, interceptor.Funcs{
+				Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+					if _, ok := obj.(*gatewayv1.HTTPRoute); ok && fail {
+						return errAPI
+					}
+					return c.Update(ctx, obj, opts...)
+				},
+			}, readyWorkload(exp))
+			if err := f.pass(); err != nil {
+				t.Fatal(err)
 			}
-			return c.Update(ctx, obj, opts...)
-		},
-	}, readyWorkload(exp))
-	if err := f.pass(); err != nil {
-		t.Fatal(err)
+			route := storedRoute(t, f.c, statusRoute)
+			if !weightedBy(route, exp) {
+				t.Fatal("the route is not weighted")
+			}
+			if err := tc.change(context.Background(), f.c, route); err != nil {
+				t.Fatal(err)
+			}
+			fail = true
+			if err := f.pass(); !errors.Is(err, errAPI) {
+				t.Errorf("pass = %v, want the failed update", err)
+			}
+			if got := f.stored(); got.Status.TrafficServing != servingTenPercent {
+				t.Errorf("serving %s while the weights are still there", got.Status.TrafficServing)
+			}
+			fail = false
+			_ = f.pass()
+			got := f.stored()
+			if got.Status.Phase != experimentalv1.PhaseFailed || trafficCondition(got).Reason != tc.reason ||
+				got.Status.TrafficServing != "0%" {
+				t.Errorf("phase %s, reason %s, serving %s",
+					got.Status.Phase, trafficCondition(got).Reason, got.Status.TrafficServing)
+			}
+			if weightedBy(storedRoute(t, f.c, statusRoute), exp) {
+				t.Error("the route still sends requests to the experiment")
+			}
+		})
 	}
-	route := storedRoute(t, f.c, statusRoute)
-	if !weightedBy(route, exp) {
-		t.Fatal("the route is not weighted")
+}
+
+// TestRetriesStayFrequent checks the longest delay after which a failing or
+// waiting experiment is looked at again, and so how late its TTL can end.
+func TestRetriesStayFrequent(t *testing.T) {
+	limiter := newRetryLimiter()
+	req := reconcile.Request{}
+	first, last := limiter.When(req), time.Duration(0)
+	for range 50 {
+		last = limiter.When(req)
 	}
-	route.Spec.Hostnames = []gatewayv1.Hostname{"renamed.example.com"}
-	if err := f.c.Update(context.Background(), route); err != nil {
-		t.Fatal(err)
-	}
-	fail = true
-	if err := f.pass(); !errors.Is(err, errAPI) {
-		t.Errorf("pass = %v, want the failed update", err)
-	}
-	fail = false
-	_ = f.pass()
-	if got := f.stored(); trafficCondition(got).Reason != reasonNoMatchingRoute || got.Status.TrafficServing != "0%" {
-		t.Errorf("reason %s, serving %s", trafficCondition(got).Reason, got.Status.TrafficServing)
-	}
-	if weightedBy(storedRoute(t, f.c, statusRoute), exp) {
-		t.Error("the route still sends requests to the experiment")
+	if first > time.Second || last != maxRetryDelay {
+		t.Errorf("retry delays go from %v to %v, want up to %v", first, last, maxRetryDelay)
 	}
 }

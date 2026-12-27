@@ -175,7 +175,10 @@ Design choices in the loop:
   list the baseline pods is not a spec error: it is returned and retried, and
   nothing is withdrawn. A host conflict sets `Failed` and waits. An error while
   applying objects or routing, including a configuration error such as
-  `NoMatchingRoute`, is returned and retried with backoff; on the gateway
+  `NoMatchingRoute`, is returned and retried with a delay that grows to one
+  minute, which is also how late the end of the `ttl` of a failing or waiting
+  experiment can be noticed. A configuration error also takes the split off the
+  production route, so a `Failed` experiment does not keep its share. On the gateway
   backend, a change to a route for the host also triggers a pass. A host that no
   production Ingress serves (`NoMatchingIngress`, nginx backend) is looked up
   again every 30 seconds. A split that

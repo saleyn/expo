@@ -596,6 +596,10 @@ traffic.
 - **THEN** the experiment is named `experiment-dyn-jira-12-fix`
 - **AND** its default image tag is `feature-JIRA-12_fix`
 
+#### Scenario: TTL ends while the experiment waits
+- **WHEN** the TTL of an experiment ends while it is `Pending` or `Failed`
+- **THEN** the experiment is stopped within about one minute
+
 #### Scenario: Name too long
 - **WHEN** an experiment named with 60 characters is created with admission
   installed

@@ -60,188 +60,193 @@
       }
     ]
   },
-  "description": "Fleet overview and canary lifecycle for the Expo experiment controller. The namespace filter uses the exported_namespace label (default ServiceMonitor behaviour). If your ServiceMonitor has honorLabels: true, replace exported_namespace with namespace in every query and in the namespace variable definition.",
+  "description": "Fleet overview, canary traffic split, production pod health, and controller diagnostics for the Expo experiment controller. The Cluster dropdown uses the external label your Prometheus adds (prometheus.prometheusSpec.externalLabels.cluster); on a single-cluster setup it shows All and applies no filter. The Namespace dropdown uses exported_namespace (default ServiceMonitor behaviour without honorLabels). Production-pod panels require kube-state-metrics (included in kube-prometheus-stack).",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
   "id": null,
   "links": [],
   "panels": [
+
     {
       "id": 1,
       "type": "stat",
       "title": "Running Experiments",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 4, "w": 4, "x": 0, "y": 0},
+      "gridPos": {"h": 4, "w": 3, "x": 0, "y": 0},
       "options": {
         "colorMode": "background",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": {
-          "calcs": ["lastNotNull"],
-          "fields": "",
-          "values": false
-        },
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
         "textMode": "auto"
       },
       "fieldConfig": {
         "defaults": {
           "color": {"mode": "thresholds"},
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {"color": "text", "value": null},
-              {"color": "green", "value": 1}
-            ]
-          },
+          "thresholds": {"mode": "absolute", "steps": [
+            {"color": "text", "value": null},
+            {"color": "green", "value": 1}
+          ]},
           "unit": "short",
           "noValue": "0"
         },
         "overrides": []
       },
-      "targets": [
-        {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-          "expr": "count(expo_experiment_info{exported_namespace=~\"$namespace\", phase=\"Running\"}) OR vector(0)",
-          "instant": true,
-          "legendFormat": "",
-          "refId": "A"
-        }
-      ]
+      "targets": [{
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "expr": "count(expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", phase=\"Running\"}) OR vector(0)",
+        "instant": true,
+        "legendFormat": "",
+        "refId": "A"
+      }]
     },
+
     {
       "id": 2,
       "type": "stat",
-      "title": "Split Experiments",
+      "title": "Split (Canary)",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 4, "w": 4, "x": 4, "y": 0},
+      "gridPos": {"h": 4, "w": 3, "x": 3, "y": 0},
       "options": {
         "colorMode": "background",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": {
-          "calcs": ["lastNotNull"],
-          "fields": "",
-          "values": false
-        },
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
         "textMode": "auto"
       },
       "fieldConfig": {
         "defaults": {
           "color": {"mode": "thresholds"},
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {"color": "text", "value": null},
-              {"color": "blue", "value": 1}
-            ]
-          },
+          "thresholds": {"mode": "absolute", "steps": [
+            {"color": "text", "value": null},
+            {"color": "blue", "value": 1}
+          ]},
           "unit": "short",
           "noValue": "0"
         },
         "overrides": []
       },
-      "targets": [
-        {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-          "expr": "count(expo_experiment_info{exported_namespace=~\"$namespace\", traffic=\"split\"}) OR vector(0)",
-          "instant": true,
-          "legendFormat": "",
-          "refId": "A"
-        }
-      ]
+      "targets": [{
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "expr": "count(expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", traffic=\"split\"}) OR vector(0)",
+        "instant": true,
+        "legendFormat": "",
+        "refId": "A"
+      }]
     },
+
     {
       "id": 3,
       "type": "stat",
       "title": "Failed Experiments",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 4, "w": 4, "x": 8, "y": 0},
+      "gridPos": {"h": 4, "w": 3, "x": 6, "y": 0},
       "options": {
         "colorMode": "background",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": {
-          "calcs": ["lastNotNull"],
-          "fields": "",
-          "values": false
-        },
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
         "textMode": "auto"
       },
       "fieldConfig": {
         "defaults": {
           "color": {"mode": "thresholds"},
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {"color": "green", "value": null},
-              {"color": "red", "value": 1}
-            ]
-          },
+          "thresholds": {"mode": "absolute", "steps": [
+            {"color": "green", "value": null},
+            {"color": "red", "value": 1}
+          ]},
           "unit": "short",
           "noValue": "0"
         },
         "overrides": []
       },
-      "targets": [
-        {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-          "expr": "count(expo_experiment_info{exported_namespace=~\"$namespace\", phase=\"Failed\"}) OR vector(0)",
-          "instant": true,
-          "legendFormat": "",
-          "refId": "A"
-        }
-      ]
+      "targets": [{
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "expr": "count(expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", phase=\"Failed\"}) OR vector(0)",
+        "instant": true,
+        "legendFormat": "",
+        "refId": "A"
+      }]
     },
+
     {
       "id": 4,
       "type": "stat",
-      "title": "Pods with Issues",
-      "description": "Total pods behind on desired count across all running experiments.",
+      "title": "Experiment Pods Behind",
+      "description": "Experiment pods not yet at their desired count (starting, crashlooping, or evicted).",
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "gridPos": {"h": 4, "w": 3, "x": 9, "y": 0},
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "textMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [
+            {"color": "green", "value": null},
+            {"color": "orange", "value": 1}
+          ]},
+          "unit": "short",
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "targets": [{
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "expr": "sum(\n  expo_experiment_pods_desired{exported_namespace=~\"$namespace\", cluster=~\"$cluster\"}\n  - expo_experiment_pods_ready{exported_namespace=~\"$namespace\", cluster=~\"$cluster\"}\n  > 0\n) OR vector(0)",
+        "instant": true,
+        "legendFormat": "",
+        "refId": "A"
+      }]
+    },
+
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Production Pods Ready",
+      "description": "Ready pods across all non-experiment deployments in the namespace. Requires kube-state-metrics (included in kube-prometheus-stack). Experiment deployments (name matches experiment-dyn-*) are excluded.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
       "gridPos": {"h": 4, "w": 4, "x": 12, "y": 0},
       "options": {
         "colorMode": "background",
-        "graphMode": "none",
+        "graphMode": "area",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": {
-          "calcs": ["lastNotNull"],
-          "fields": "",
-          "values": false
-        },
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
         "textMode": "auto"
       },
       "fieldConfig": {
         "defaults": {
           "color": {"mode": "thresholds"},
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {"color": "green", "value": null},
-              {"color": "orange", "value": 1}
-            ]
-          },
+          "thresholds": {"mode": "absolute", "steps": [
+            {"color": "text", "value": null},
+            {"color": "green", "value": 1}
+          ]},
           "unit": "short",
           "noValue": "0"
         },
         "overrides": []
       },
-      "targets": [
-        {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-          "expr": "sum(\n  expo_experiment_pods_desired{exported_namespace=~\"$namespace\"}\n  - expo_experiment_pods_ready{exported_namespace=~\"$namespace\"}\n  > 0\n) OR vector(0)",
-          "instant": true,
-          "legendFormat": "",
-          "refId": "A"
-        }
-      ]
+      "targets": [{
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "expr": "sum(\n  kube_deployment_status_replicas_ready{\n    namespace=~\"$namespace\",\n    cluster=~\"$cluster\",\n    deployment!~\"experiment-dyn-.*\"\n  }\n) OR vector(0)",
+        "instant": true,
+        "legendFormat": "",
+        "refId": "A"
+      }]
     },
+
     {
-      "id": 5,
+      "id": 6,
       "type": "bargauge",
       "title": "Experiments by Phase",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
@@ -249,11 +254,7 @@
       "options": {
         "displayMode": "gradient",
         "orientation": "horizontal",
-        "reduceOptions": {
-          "calcs": ["lastNotNull"],
-          "fields": "",
-          "values": false
-        },
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
         "showUnfilled": true,
         "minVizHeight": 10,
         "minVizWidth": 0
@@ -265,55 +266,38 @@
           "noValue": "0"
         },
         "overrides": [
-          {
-            "matcher": {"id": "byName", "options": "Running"},
-            "properties": [{"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}}]
-          },
-          {
-            "matcher": {"id": "byName", "options": "Failed"},
-            "properties": [{"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}]
-          },
-          {
-            "matcher": {"id": "byName", "options": "Pending"},
-            "properties": [{"id": "color", "value": {"fixedColor": "yellow", "mode": "fixed"}}]
-          },
-          {
-            "matcher": {"id": "byName", "options": "Disabled"},
-            "properties": [{"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}}]
-          }
+          {"matcher": {"id": "byName", "options": "Running"},  "properties": [{"id": "color", "value": {"fixedColor": "green",  "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "Failed"},   "properties": [{"id": "color", "value": {"fixedColor": "red",    "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "Pending"},  "properties": [{"id": "color", "value": {"fixedColor": "yellow", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "Disabled"}, "properties": [{"id": "color", "value": {"fixedColor": "blue",   "mode": "fixed"}}]}
         ]
       },
-      "targets": [
-        {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-          "expr": "count by (phase) (expo_experiment_info{exported_namespace=~\"$namespace\"})",
-          "instant": true,
-          "legendFormat": "{{phase}}",
-          "refId": "A"
-        }
-      ]
+      "targets": [{
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "expr": "count by (phase) (expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\"})",
+        "instant": true,
+        "legendFormat": "{{phase}}",
+        "refId": "A"
+      }]
     },
+
     {
       "collapsed": false,
       "gridPos": {"h": 1, "w": 24, "x": 0, "y": 4},
-      "id": 6,
-      "title": "Traffic",
+      "id": 7,
+      "title": "Traffic Splitting",
       "type": "row"
     },
+
     {
-      "id": 7,
+      "id": 8,
       "type": "timeseries",
       "title": "Traffic Split %",
-      "description": "Canary share each split experiment serves. The branch label is joined from expo_experiment_info.",
+      "description": "Canary share each split experiment serves. Branch label is joined from expo_experiment_info. Use the fullscreen view (panel title → View) to focus on this during a recording.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
       "gridPos": {"h": 9, "w": 16, "x": 0, "y": 5},
       "options": {
-        "legend": {
-          "calcs": ["last"],
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true
-        },
+        "legend": {"calcs": ["last"], "displayMode": "table", "placement": "bottom", "showLegend": true},
         "tooltip": {"mode": "multi", "sort": "desc"}
       },
       "fieldConfig": {
@@ -341,36 +325,27 @@
           "max": 100,
           "min": 0,
           "unit": "percent",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [{"color": "green", "value": null}]
-          }
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}
         },
         "overrides": []
       },
-      "targets": [
-        {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-          "expr": "expo_experiment_traffic_percent{exported_namespace=~\"$namespace\"}\n  * on (exported_namespace, experiment) group_left (branch)\nexpo_experiment_info",
-          "legendFormat": "{{experiment}}  ({{branch}})",
-          "refId": "A"
-        }
-      ]
+      "targets": [{
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "expr": "expo_experiment_traffic_percent{exported_namespace=~\"$namespace\", cluster=~\"$cluster\"}\n  * on (exported_namespace, experiment, cluster) group_left (branch)\nexpo_experiment_info",
+        "legendFormat": "{{experiment}}  ({{branch}})",
+        "refId": "A"
+      }]
     },
+
     {
-      "id": 8,
+      "id": 9,
       "type": "timeseries",
-      "title": "Pods Ready / Desired",
-      "description": "Ready and desired pod counts per experiment. A gap between lines means pods are starting or crashlooping.",
+      "title": "Experiment Pods Ready / Desired",
+      "description": "Ready (solid) and desired (dashed) pod counts per experiment. A persistent gap means pods are starting or crashlooping.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
       "gridPos": {"h": 9, "w": 8, "x": 16, "y": 5},
       "options": {
-        "legend": {
-          "calcs": ["last"],
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true
-        },
+        "legend": {"calcs": ["last"], "displayMode": "table", "placement": "bottom", "showLegend": true},
         "tooltip": {"mode": "multi", "sort": "none"}
       },
       "fieldConfig": {
@@ -397,59 +372,183 @@
           },
           "min": 0,
           "unit": "short",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [{"color": "green", "value": null}]
-          }
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}
+        },
+        "overrides": [{
+          "matcher": {"id": "byFrameRefID", "options": "B"},
+          "properties": [
+            {"id": "custom.lineStyle", "value": {"dash": [6, 4], "fill": "dash"}},
+            {"id": "custom.fillOpacity", "value": 0}
+          ]
+        }]
+      },
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+          "expr": "expo_experiment_pods_ready{exported_namespace=~\"$namespace\", cluster=~\"$cluster\"}",
+          "legendFormat": "ready — {{experiment}}",
+          "refId": "A"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+          "expr": "expo_experiment_pods_desired{exported_namespace=~\"$namespace\", cluster=~\"$cluster\"}",
+          "legendFormat": "desired — {{experiment}}",
+          "refId": "B"
+        }
+      ]
+    },
+
+    {
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 14},
+      "id": 10,
+      "title": "Pod Health",
+      "type": "row"
+    },
+
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Production Pods Ready / Desired",
+      "description": "Pod counts for every non-experiment deployment in the namespace. Ready (solid) vs desired (dashed). Requires kube-state-metrics.",
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 15},
+      "options": {
+        "legend": {"calcs": ["last"], "displayMode": "table", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "multi", "sort": "none"}
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {"legend": false, "tooltip": false, "viz": false},
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {"type": "linear"},
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {"group": "A", "mode": "none"},
+            "thresholdsStyle": {"mode": "off"}
+          },
+          "min": 0,
+          "unit": "short",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}
+        },
+        "overrides": [{
+          "matcher": {"id": "byFrameRefID", "options": "B"},
+          "properties": [
+            {"id": "custom.lineStyle", "value": {"dash": [6, 4], "fill": "dash"}},
+            {"id": "custom.fillOpacity", "value": 0}
+          ]
+        }]
+      },
+      "targets": [
+        {
+          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+          "expr": "kube_deployment_status_replicas_ready{\n  namespace=~\"$namespace\",\n  cluster=~\"$cluster\",\n  deployment!~\"experiment-dyn-.*\"\n}",
+          "legendFormat": "ready — {{deployment}}",
+          "refId": "A"
+        },
+        {
+          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+          "expr": "kube_deployment_spec_replicas{\n  namespace=~\"$namespace\",\n  cluster=~\"$cluster\",\n  deployment!~\"experiment-dyn-.*\"\n}",
+          "legendFormat": "desired — {{deployment}}",
+          "refId": "B"
+        }
+      ]
+    },
+
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Total Pods — Production vs Experiment",
+      "description": "Aggregate ready-pod count for production deployments (green) versus experiment pods (orange). An experiment rollout should not reduce the production pool.",
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 15},
+      "options": {
+        "legend": {"calcs": ["last"], "displayMode": "table", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "pods",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "gradientMode": "none",
+            "hideFrom": {"legend": false, "tooltip": false, "viz": false},
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {"type": "linear"},
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {"group": "A", "mode": "none"},
+            "thresholdsStyle": {"mode": "off"}
+          },
+          "min": 0,
+          "unit": "short",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}
         },
         "overrides": [
           {
-            "matcher": {"id": "byFrameRefID", "options": "B"},
-            "properties": [
-              {"id": "custom.lineStyle", "value": {"dash": [6, 4], "fill": "dash"}},
-              {"id": "custom.fillOpacity", "value": 0}
-            ]
+            "matcher": {"id": "byName", "options": "production pods ready"},
+            "properties": [{"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "experiment pods ready"},
+            "properties": [{"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]
           }
         ]
       },
       "targets": [
         {
           "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-          "expr": "expo_experiment_pods_ready{exported_namespace=~\"$namespace\"}",
-          "legendFormat": "ready — {{experiment}}",
+          "expr": "sum(\n  kube_deployment_status_replicas_ready{\n    namespace=~\"$namespace\",\n    cluster=~\"$cluster\",\n    deployment!~\"experiment-dyn-.*\"\n  }\n)",
+          "legendFormat": "production pods ready",
           "refId": "A"
         },
         {
           "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-          "expr": "expo_experiment_pods_desired{exported_namespace=~\"$namespace\"}",
-          "legendFormat": "desired — {{experiment}}",
+          "expr": "sum(\n  expo_experiment_pods_ready{\n    exported_namespace=~\"$namespace\",\n    cluster=~\"$cluster\"\n  }\n)",
+          "legendFormat": "experiment pods ready",
           "refId": "B"
         }
       ]
     },
+
     {
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 14},
-      "id": 9,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 23},
+      "id": 13,
       "title": "Experiment Fleet",
       "type": "row"
     },
+
     {
-      "id": 10,
+      "id": 14,
       "type": "table",
       "title": "Experiment Fleet",
-      "description": "Current state of every Experiment. Phase is colour-coded. Refresh follows the dashboard interval.",
+      "description": "Current state of every Experiment. Phase is colour-coded. Use the column filter icons to drill down. Cluster column appears only when a cluster label is present.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 15},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 24},
       "options": {
         "cellHeight": "sm",
-        "footer": {
-          "countRows": false,
-          "enablePagination": false,
-          "fields": "",
-          "reducer": ["sum"],
-          "show": false
-        },
+        "footer": {"countRows": false, "enablePagination": false, "fields": "", "reducer": ["sum"], "show": false},
         "showHeader": true
       },
       "fieldConfig": {
@@ -460,114 +559,183 @@
             "filterable": true,
             "inspect": false
           },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [{"color": "green", "value": null}]
-          }
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}
         },
         "overrides": [
           {
             "matcher": {"id": "byName", "options": "Phase"},
             "properties": [
-              {
-                "id": "custom.cellOptions",
-                "value": {"type": "color-background", "mode": "basic"}
-              },
-              {
-                "id": "mappings",
-                "value": [
-                  {"options": {"Running":  {"color": "green",  "index": 0, "text": "Running"}},  "type": "value"},
-                  {"options": {"Pending":  {"color": "yellow", "index": 1, "text": "Pending"}},  "type": "value"},
-                  {"options": {"Failed":   {"color": "red",    "index": 2, "text": "Failed"}},   "type": "value"},
-                  {"options": {"Disabled": {"color": "blue",   "index": 3, "text": "Disabled"}}, "type": "value"}
-                ]
-              }
+              {"id": "custom.cellOptions", "value": {"type": "color-background", "mode": "basic"}},
+              {"id": "mappings", "value": [
+                {"options": {"Running":  {"color": "green",  "index": 0, "text": "Running"}},  "type": "value"},
+                {"options": {"Pending":  {"color": "yellow", "index": 1, "text": "Pending"}},  "type": "value"},
+                {"options": {"Failed":   {"color": "red",    "index": 2, "text": "Failed"}},   "type": "value"},
+                {"options": {"Disabled": {"color": "blue",   "index": 3, "text": "Disabled"}}, "type": "value"}
+              ]}
             ]
           },
           {
             "matcher": {"id": "byName", "options": "Traffic Mode"},
             "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {"options": {"split": {"index": 0, "text": "split (canary)"}}, "type": "value"},
-                  {"options": {"all":   {"index": 1, "text": "all (shadow)"}},   "type": "value"},
-                  {"options": {"none":  {"index": 2, "text": "none"}},           "type": "value"}
-                ]
-              }
+              {"id": "mappings", "value": [
+                {"options": {"split": {"index": 0, "text": "split (canary)"}}, "type": "value"},
+                {"options": {"all":   {"index": 1, "text": "all (shadow)"}},   "type": "value"},
+                {"options": {"none":  {"index": 2, "text": "none"}},           "type": "value"}
+              ]}
             ]
           }
         ]
       },
-      "targets": [
-        {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-          "expr": "expo_experiment_info{exported_namespace=~\"$namespace\"}",
-          "format": "table",
-          "instant": true,
-          "legendFormat": "",
-          "refId": "A"
-        }
-      ],
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true,
-              "Value": true,
-              "__name__": true,
-              "container": true,
-              "endpoint": true,
-              "instance": true,
-              "job": true,
-              "namespace": true,
-              "pod": true,
-              "service": true
-            },
-            "renameByName": {
-              "exported_namespace": "Namespace",
-              "experiment": "Experiment",
-              "branch": "Branch",
-              "workload": "Workload",
-              "traffic": "Traffic Mode",
-              "phase": "Phase",
-              "group": "Group"
-            },
-            "indexByName": {
-              "exported_namespace": 0,
-              "experiment": 1,
-              "phase": 2,
-              "traffic": 3,
-              "branch": 4,
-              "workload": 5,
-              "group": 6
-            }
+      "targets": [{
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "expr": "expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\"}",
+        "format": "table",
+        "instant": true,
+        "legendFormat": "",
+        "refId": "A"
+      }],
+      "transformations": [{
+        "id": "organize",
+        "options": {
+          "excludeByName": {
+            "Time": true,
+            "Value": true,
+            "__name__": true,
+            "container": true,
+            "endpoint": true,
+            "instance": true,
+            "job": true,
+            "namespace": true,
+            "pod": true,
+            "service": true
+          },
+          "renameByName": {
+            "cluster": "Cluster",
+            "exported_namespace": "Namespace",
+            "experiment": "Experiment",
+            "branch": "Branch",
+            "workload": "Workload",
+            "traffic": "Traffic Mode",
+            "phase": "Phase",
+            "group": "Group"
+          },
+          "indexByName": {
+            "cluster": 0,
+            "exported_namespace": 1,
+            "experiment": 2,
+            "phase": 3,
+            "traffic": 4,
+            "branch": 5,
+            "workload": 6,
+            "group": 7
           }
         }
-      ]
+      }]
     },
+
     {
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 23},
-      "id": 11,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 32},
+      "id": 15,
+      "title": "Active Condition Failures",
+      "type": "row"
+    },
+
+    {
+      "id": 16,
+      "type": "table",
+      "title": "Failing Conditions (non-disabled experiments)",
+      "description": "Experiments with at least one condition set to false, excluding experiments that are already Disabled (which keep the conditions of their last enabled pass). An empty table means all running experiments are healthy. TrafficRouted=false usually means the backend rejected the split; Ready=false during a rollout is expected.",
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 33},
+      "options": {
+        "cellHeight": "sm",
+        "footer": {"countRows": false, "enablePagination": false, "fields": "", "reducer": ["sum"], "show": false},
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left",
+            "cellOptions": {"type": "auto"},
+            "filterable": true,
+            "inspect": false
+          },
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}]}
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "Condition"},
+            "properties": [
+              {"id": "custom.cellOptions", "value": {"type": "color-background", "mode": "basic"}},
+              {"id": "mappings", "value": [
+                {"options": {"TrafficRouted":    {"color": "red",    "index": 0}}, "type": "value"},
+                {"options": {"Ready":            {"color": "orange", "index": 1}}, "type": "value"},
+                {"options": {"ResourcesCreated": {"color": "red",    "index": 2}}, "type": "value"},
+                {"options": {"SpecValid":        {"color": "red",    "index": 3}}, "type": "value"},
+                {"options": {"ControllerActive": {"color": "red",    "index": 4}}, "type": "value"}
+              ]}
+            ]
+          }
+        ]
+      },
+      "targets": [{
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "expr": "expo_experiment_condition{\n  status=\"false\",\n  exported_namespace=~\"$namespace\",\n  cluster=~\"$cluster\"\n} unless on (exported_namespace, experiment)\nexpo_experiment_info{phase=\"Disabled\"}",
+        "format": "table",
+        "instant": true,
+        "legendFormat": "",
+        "refId": "A"
+      }],
+      "transformations": [{
+        "id": "organize",
+        "options": {
+          "excludeByName": {
+            "Time": true,
+            "Value": true,
+            "__name__": true,
+            "container": true,
+            "endpoint": true,
+            "instance": true,
+            "job": true,
+            "namespace": true,
+            "pod": true,
+            "service": true,
+            "status": true
+          },
+          "renameByName": {
+            "cluster": "Cluster",
+            "exported_namespace": "Namespace",
+            "experiment": "Experiment",
+            "type": "Condition"
+          },
+          "indexByName": {
+            "cluster": 0,
+            "exported_namespace": 1,
+            "experiment": 2,
+            "type": 3
+          }
+        }
+      }]
+    },
+
+    {
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 41},
+      "id": 17,
       "title": "Lifecycle Events",
       "type": "row"
     },
+
     {
-      "id": 12,
+      "id": 18,
       "type": "timeseries",
       "title": "Auto-disables",
-      "description": "Rate of automatic experiment disables, broken out by reason (ttl, merge, branch_delete).",
+      "description": "Rate of automatic experiment disables by reason: ttl, merge, branch_delete.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 24},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 42},
       "options": {
-        "legend": {
-          "calcs": ["sum"],
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true
-        },
+        "legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true},
         "tooltip": {"mode": "multi", "sort": "desc"}
       },
       "fieldConfig": {
@@ -594,36 +762,27 @@
           },
           "min": 0,
           "unit": "short",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [{"color": "green", "value": null}]
-          }
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}
         },
         "overrides": []
       },
-      "targets": [
-        {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-          "expr": "sum by (reason) (rate(expo_experiment_auto_disables_total[$__rate_interval]))",
-          "legendFormat": "{{reason}}",
-          "refId": "A"
-        }
-      ]
+      "targets": [{
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "expr": "sum by (reason) (rate(expo_experiment_auto_disables_total[$__rate_interval]))",
+        "legendFormat": "{{reason}}",
+        "refId": "A"
+      }]
     },
+
     {
-      "id": 13,
+      "id": 19,
       "type": "timeseries",
       "title": "Git Webhook Events",
       "description": "Incoming git webhook requests by provider and result. rejected_signature usually means a misconfigured secret.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 24},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 42},
       "options": {
-        "legend": {
-          "calcs": ["sum"],
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true
-        },
+        "legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true},
         "tooltip": {"mode": "multi", "sort": "desc"}
       },
       "fieldConfig": {
@@ -650,36 +809,27 @@
           },
           "min": 0,
           "unit": "short",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [{"color": "green", "value": null}]
-          }
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}
         },
         "overrides": []
       },
-      "targets": [
-        {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-          "expr": "sum by (provider, result) (rate(expo_git_webhook_events_total[$__rate_interval]))",
-          "legendFormat": "{{provider}} / {{result}}",
-          "refId": "A"
-        }
-      ]
+      "targets": [{
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "expr": "sum by (provider, result) (rate(expo_git_webhook_events_total[$__rate_interval]))",
+        "legendFormat": "{{provider}} / {{result}}",
+        "refId": "A"
+      }]
     },
+
     {
-      "id": 14,
+      "id": 20,
       "type": "timeseries",
       "title": "Admission Reviews",
       "description": "Experiment admission reviews by result and the first check that denied them.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 24},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 42},
       "options": {
-        "legend": {
-          "calcs": ["sum"],
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true
-        },
+        "legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true},
         "tooltip": {"mode": "multi", "sort": "desc"}
       },
       "fieldConfig": {
@@ -706,43 +856,35 @@
           },
           "min": 0,
           "unit": "short",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [{"color": "green", "value": null}]
-          }
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}
         },
         "overrides": []
       },
-      "targets": [
-        {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-          "expr": "sum by (result, reason) (rate(expo_admission_reviews_total[$__rate_interval]))",
-          "legendFormat": "{{result}} / {{reason}}",
-          "refId": "A"
-        }
-      ]
+      "targets": [{
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "expr": "sum by (result, reason) (rate(expo_admission_reviews_total[$__rate_interval]))",
+        "legendFormat": "{{result}} / {{reason}}",
+        "refId": "A"
+      }]
     },
+
     {
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 32},
-      "id": 15,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 50},
+      "id": 21,
       "title": "Controller Health",
       "type": "row"
     },
+
     {
-      "id": 16,
+      "id": 22,
       "type": "timeseries",
       "title": "Reconcile Errors",
       "description": "Rate of reconcile errors for the experiment controller. Any sustained non-zero value warrants investigation.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 33},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 51},
       "options": {
-        "legend": {
-          "calcs": ["mean", "max"],
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true
-        },
+        "legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true},
         "tooltip": {"mode": "single", "sort": "none"}
       },
       "fieldConfig": {
@@ -769,36 +911,27 @@
           },
           "min": 0,
           "unit": "short",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [{"color": "green", "value": null}]
-          }
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}
         },
         "overrides": []
       },
-      "targets": [
-        {
-          "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-          "expr": "sum(rate(controller_runtime_reconcile_errors_total{controller=\"experiment\"}[$__rate_interval]))",
-          "legendFormat": "errors/s",
-          "refId": "A"
-        }
-      ]
+      "targets": [{
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "expr": "sum(rate(controller_runtime_reconcile_errors_total{controller=\"experiment\"}[$__rate_interval]))",
+        "legendFormat": "errors/s",
+        "refId": "A"
+      }]
     },
+
     {
-      "id": 17,
+      "id": 23,
       "type": "timeseries",
       "title": "Reconcile Latency",
       "description": "Reconcile duration percentiles for the experiment controller.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 33},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 51},
       "options": {
-        "legend": {
-          "calcs": ["mean", "max"],
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true
-        },
+        "legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true},
         "tooltip": {"mode": "multi", "sort": "desc"}
       },
       "fieldConfig": {
@@ -825,10 +958,7 @@
           },
           "min": 0,
           "unit": "s",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [{"color": "green", "value": null}]
-          }
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}
         },
         "overrides": []
       },
@@ -853,6 +983,7 @@
         }
       ]
     }
+
   ],
   "refresh": "15s",
   "schemaVersion": 38,
@@ -862,7 +993,26 @@
       {
         "current": {"selected": false, "text": "All", "value": "$__all"},
         "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-        "definition": "label_values(expo_experiment_info, exported_namespace)",
+        "definition": "label_values(expo_experiment_info, cluster)",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Cluster",
+        "multi": false,
+        "name": "cluster",
+        "options": [],
+        "query": {
+          "query": "label_values(expo_experiment_info, cluster)",
+          "refId": "StandardVariableQuery"
+        },
+        "refresh": 2,
+        "regex": "",
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "current": {"selected": false, "text": "All", "value": "$__all"},
+        "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+        "definition": "label_values(expo_experiment_info{cluster=~\"$cluster\"}, exported_namespace)",
         "hide": 0,
         "includeAll": true,
         "label": "Namespace",
@@ -870,7 +1020,7 @@
         "name": "namespace",
         "options": [],
         "query": {
-          "query": "label_values(expo_experiment_info, exported_namespace)",
+          "query": "label_values(expo_experiment_info{cluster=~\"$cluster\"}, exported_namespace)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 2,
@@ -885,5 +1035,5 @@
   "timezone": "browser",
   "title": "Expo Controller",
   "uid": "expo-controller-v1",
-  "version": 1
+  "version": 2
 }

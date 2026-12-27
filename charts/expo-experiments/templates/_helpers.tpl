@@ -1,16 +1,20 @@
 {{/*
 expo.shortName returns the short name of an entry. It is the name key, or the
-branch-derived name the CLI uses: feature/ is dropped and / becomes -. The chart
+branch-derived name the CLI uses: feature/ is dropped, letters become lowercase,
+and each run of other characters that a name cannot hold becomes -. The chart
 adds experiment-syn- or experiment-dyn- from the mode, so a prefixed name is an
 error, as it is in expo lint and expo apply.
 */}}
 {{- define "expo.shortName" -}}
-{{- $name := .name | default (regexReplaceAll "/" (trimPrefix "feature/" (.branch | default "")) "-") -}}
+{{- $name := .name | default (regexReplaceAll "[^a-z0-9-]+" (trimPrefix "feature/" (.branch | default "") | lower) "-" | trimAll "-") -}}
 {{- if not $name -}}
-{{- fail "every experiment needs a name or a branch" -}}
+{{- fail "every experiment needs a name, or a branch with a letter or digit" -}}
 {{- end -}}
 {{- if or (hasPrefix "experiment-dyn-" $name) (hasPrefix "experiment-syn-" $name) -}}
 {{- fail (printf "name %q must not include the experiment-dyn- or experiment-syn- prefix; the chart adds it from mode" $name) -}}
+{{- end -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" $name) -}}
+{{- fail (printf "name %q must hold only lowercase letters, digits and -, and start and end with a letter or digit" $name) -}}
 {{- end -}}
 {{- $name -}}
 {{- end -}}
@@ -40,7 +44,8 @@ true
 
 {{/*
 expo.image returns the container image: the entry's image, or the registry
-with the branch as the tag, as the docs describe.
+with the branch as the tag, as the docs describe. Each character that a tag cannot
+hold becomes -, a leading - or . is dropped, and a tag has at most 128 characters.
 */}}
 {{- define "expo.image" -}}
 {{- if .entry.image -}}
@@ -49,7 +54,7 @@ with the branch as the tag, as the docs describe.
 {{- if not .globals.registry -}}
 {{- fail (printf "experiment %q needs an image or globals.registry" .name) -}}
 {{- end -}}
-{{- printf "%s:%s" .globals.registry (regexReplaceAll "/" .entry.branch "-") -}}
+{{- printf "%s:%s" .globals.registry (regexReplaceAll "^[.-]+" (regexReplaceAll "[^A-Za-z0-9_.-]" .entry.branch "-") "" | trunc 128) -}}
 {{- end -}}
 {{- end -}}
 

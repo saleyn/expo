@@ -18,7 +18,6 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -86,6 +85,9 @@ Example:
 
 func runCreate(branch string, opts *CreateOptions) error {
 	// Generate experiment name from branch
+	if shortNameFromBranch(branch) == "" {
+		return fmt.Errorf("branch %q holds no letter or digit to name the experiment after", branch)
+	}
 	expName := branchToExperimentName(branch)
 
 	// Create Experiment resource
@@ -204,6 +206,5 @@ func branchToExperimentName(branch string) string {
 // shortNameFromBranch derives the short experiment name from a branch name:
 // feature/checkout-v2 -> checkout-v2.
 func shortNameFromBranch(branch string) string {
-	name := strings.TrimPrefix(branch, "feature/")
-	return strings.ReplaceAll(name, "/", "-")
+	return experimentalv1.ShortNameFromBranch(branch)
 }

@@ -25,6 +25,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -37,6 +38,8 @@ type Server struct {
 	mux      *http.ServeMux
 	handlers map[string]Handler
 	secrets  map[string]string
+	// bodies is the memory left for request bodies. See bodyBudget.
+	bodies bodyBudget
 }
 
 // Provider names used for handler registration, secrets, and routing.
@@ -76,12 +79,15 @@ type Repository struct {
 	HTMLURL  string `json:"html_url"`
 }
 
-// PullRequest represents PR info in webhook. Merged tells a merged pull
-// request from one closed without merging; both have action closed.
+// PullRequest represents PR info in webhook. Merged tells a merged pull request
+// from one closed without merging; both have action closed. FromFork is set by
+// the decoders when the branch belongs to another repository than the one that
+// the pull request is for.
 type PullRequest struct {
-	Head   Branch `json:"head"`
-	State  string `json:"state"`
-	Merged bool   `json:"merged"`
+	Head     Branch `json:"head"`
+	State    string `json:"state"`
+	Merged   bool   `json:"merged"`
+	FromFork bool   `json:"-"`
 }
 
 // Branch represents branch info
@@ -95,6 +101,7 @@ func NewServer() *Server {
 		mux:      http.NewServeMux(),
 		handlers: make(map[string]Handler),
 		secrets:  make(map[string]string),
+		bodies:   bodyBudget{limit: maxBodiesBytes},
 	}
 }
 
@@ -102,6 +109,25 @@ func NewServer() *Server {
 // rejects every request, so webhooks are never accepted unauthenticated.
 func (s *Server) SetSecret(provider string, secret string) {
 	s.secrets[provider] = secret
+}
+
+// canBeAuthentic reports whether the body can still decide if a request is
+// authentic. It cannot when the provider has no secret, when the authentication
+// header is missing, or when GitLab's token, which does not depend on the body,
+// is wrong. The body of such a request is not kept.
+func (s *Server) canBeAuthentic(provider string, r *http.Request) bool {
+	secret, auth := s.secrets[provider], r.Header.Get(authHeaders[provider])
+	if provider == providerGitLab {
+		return secret != "" && verifyGitLabToken(auth, secret)
+	}
+	return secret != "" && auth != ""
+}
+
+// authHeaders names the header that carries each provider's signature or token.
+var authHeaders = map[string]string{
+	providerGitHub: "X-Hub-Signature-256",
+	providerGitea:  "X-Gitea-Signature",
+	providerGitLab: "X-Gitlab-Token",
 }
 
 // authorize checks the provider's authentication header against its secret. It
@@ -120,11 +146,11 @@ func (s *Server) authorize(w http.ResponseWriter, provider string, r *http.Reque
 	var ok bool
 	switch provider {
 	case providerGitHub:
-		ok = VerifySignature(body, r.Header.Get("X-Hub-Signature-256"), secret)
+		ok = VerifySignature(body, r.Header.Get(authHeaders[provider]), secret)
 	case providerGitea:
-		ok = verifyGiteaSignature(body, r.Header.Get("X-Gitea-Signature"), secret)
+		ok = verifyGiteaSignature(body, r.Header.Get(authHeaders[provider]), secret)
 	case providerGitLab:
-		ok = verifyGitLabToken(r.Header.Get("X-Gitlab-Token"), secret)
+		ok = verifyGitLabToken(r.Header.Get(authHeaders[provider]), secret)
 	}
 
 	if !ok {
@@ -149,6 +175,17 @@ func (s *Server) SetupRoutes() {
 	s.mux.HandleFunc("/health", s.handleHealth)
 }
 
+// Limits of one connection. Without them a client could hold a connection, and
+// the part of a body that it sent, for as long as it likes. The write timeout
+// also covers the read and the handler, which has handlerTimeout.
+const (
+	readHeaderTimeout = 10 * time.Second
+	readTimeout       = 30 * time.Second
+	writeTimeout      = readTimeout + handlerTimeout + 10*time.Second
+	idleTimeout       = 60 * time.Second
+	maxHeaderBytes    = 32 << 10
+)
+
 // Serve runs the git webhook server on addr until ctx is cancelled. It is meant
 // to be added to the controller manager, so it stops when the manager does.
 func (s *Server) Serve(ctx context.Context, addr string) error {
@@ -156,7 +193,11 @@ func (s *Server) Serve(ctx context.Context, addr string) error {
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           s.mux,
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
 	}
 
 	log.Log.Info("Starting git webhook server", "addr", addr)
@@ -191,6 +232,68 @@ func recordEvent(provider, result string) {
 // authenticated, so without a cap anyone who reaches the endpoint could make
 // the controller hold any amount of data. GitHub caps its payloads at 25 MiB.
 const maxBodyBytes = 25 << 20
+
+// maxBodiesBytes caps the memory of all request bodies together, well below the
+// manager's default memory limit of 512Mi. It holds a payload of the largest
+// size next to many of the usual few KiB.
+const maxBodiesBytes = 96 << 20
+
+// errBodyBudget reports that other requests hold all of maxBodiesBytes.
+var errBodyBudget = errors.New("too many request bodies in memory")
+
+// bodyBudget counts the memory that request bodies hold. Most of them are not
+// authenticated yet, so without a limit on their sum a number of parallel
+// uploads, each below maxBodyBytes, could exhaust the manager's memory.
+type bodyBudget struct {
+	limit int64
+	used  atomic.Int64
+}
+
+// take reserves n bytes, or reports false when they do not fit.
+func (b *bodyBudget) take(n int) bool {
+	if b.used.Add(int64(n)) > b.limit {
+		b.used.Add(-int64(n))
+		return false
+	}
+	return true
+}
+
+// release gives back n bytes.
+func (b *bodyBudget) release(n int) { b.used.Add(-int64(n)) }
+
+// firstBodyBuffer is the size of the buffer that a body starts with.
+const firstBodyBuffer = 8 << 10
+
+// read returns all of r. The buffer grows with the data that arrived, not with
+// the length that the client announced, so a client has to send what it makes
+// the server hold. The caller releases the capacity of the returned slice, also
+// when read fails.
+func (b *bodyBudget) read(r io.Reader) ([]byte, error) {
+	var buf []byte
+	for {
+		if len(buf) == cap(buf) {
+			// The last step leaves room for one byte more than a
+			// body may have, which is where MaxBytesReader reports
+			// it.
+			size := min(max(firstBodyBuffer, 2*cap(buf)), maxBodyBytes+1)
+			if !b.take(size) {
+				return buf, errBodyBudget
+			}
+			grown := make([]byte, len(buf), size)
+			copy(grown, buf)
+			b.release(cap(buf))
+			buf = grown
+		}
+		n, err := r.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if errors.Is(err, io.EOF) {
+			return buf, nil
+		}
+		if err != nil {
+			return buf, err
+		}
+	}
+}
 
 // decoders turn the body of one event type into the event the handler takes.
 // At most one is set; neither means the event type is ignored.
@@ -260,10 +363,23 @@ func (s *Server) handleProvider(w http.ResponseWriter, r *http.Request, provider
 		return
 	}
 
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	defer func() { _ = r.Body.Close() }()
+	var body []byte
+	var err error
+	if limited := http.MaxBytesReader(w, r.Body, maxBodyBytes); s.canBeAuthentic(provider, r) {
+		body, err = s.bodies.read(limited)
+		defer func() { s.bodies.release(cap(body)) }()
+	} else {
+		// authorize rejects it below without looking at the body.
+		_, err = io.Copy(io.Discard, limited)
+	}
 	if err != nil {
 		recordEvent(provider, expometrics.ResultError)
+		if errors.Is(err, errBodyBudget) {
+			logger.Info("Rejected webhook request, other request bodies hold the memory for them", "limit", maxBodiesBytes)
+			http.Error(w, "Server busy", http.StatusServiceUnavailable)
+			return
+		}
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 			logger.Info("Webhook request body too large", "limit", maxBodyBytes)
 			http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)

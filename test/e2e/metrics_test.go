@@ -308,8 +308,29 @@ spec:
 
 		By("creating one experiment per traffic mode, and one with a one-minute TTL")
 		apply(experiment("experiment-dyn-m-none", "  traffic: none\n"))
-		// The split is routed, and its share exported, only once a pod is
-		// ready, so the pods run an image that k3s already holds.
+		// The split is routed, and its share exported, only once a pod
+		// is ready, so the pods run an image that k3s already holds.
+		// ingress-nginx splits a host only when a production Ingress
+		// serves it.
+		apply(fmt.Sprintf(`
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: %[1]s
+  namespace: %[2]s
+spec:
+  rules:
+  - host: metrics-split.example.test
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: %[1]s
+            port:
+              number: 80
+`, metricsProdName, metricsTestNamespace))
 		apply(experiment("experiment-dyn-m-split", fmt.Sprintf(
 			"  image: rancher/mirrored-pause:3.6\n  traffic: split\n  trafficPercent: %d\n"+
 				"  host: metrics-split.example.test\n", metricsSplitPercent)))

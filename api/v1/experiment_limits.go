@@ -17,6 +17,7 @@ package v1
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -42,6 +43,50 @@ func NameTooLong(name string, workload WorkloadType) string {
 	}
 	return fmt.Sprintf("metadata.name is %d characters, above the limit of %d for a %s: %s",
 		len(name), limit, workload, why)
+}
+
+// validName matches a name that every object of an experiment can carry. The
+// Experiment itself may have dots in its name, but a Service may not.
+var validName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+
+// NameInvalid returns why name cannot be the name of an experiment, or "" when
+// it can. NameTooLong checks its length.
+func NameInvalid(name string) string {
+	if validName.MatchString(name) {
+		return ""
+	}
+	return fmt.Sprintf("metadata.name %q must hold only lowercase letters, digits and '-', "+
+		"and start and end with a letter or digit", name)
+}
+
+var (
+	notNameChars = regexp.MustCompile(`[^a-z0-9-]+`)
+	notTagChars  = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
+)
+
+// ShortNameFromBranch derives the short experiment name from a Git branch:
+// feature/ is dropped, letters become lowercase, and each run of other
+// characters that a Kubernetes name cannot hold becomes "-", so
+// feature/JIRA-12_fix gives jira-12-fix. The Helm chart uses the same rule. It
+// returns "" for a branch without a letter or digit.
+func ShortNameFromBranch(branch string) string {
+	name := strings.ToLower(strings.TrimPrefix(branch, "feature/"))
+	return strings.Trim(notNameChars.ReplaceAllString(name, "-"), "-")
+}
+
+// maxImageTagLength is the longest tag that image registries accept.
+const maxImageTagLength = 128
+
+// ImageTagFromBranch derives the image tag of a Git branch: each character that
+// a tag cannot hold, such as "/", becomes "-", the leading "-" and "." that a
+// tag cannot start with are dropped, and the rest is cut to the longest tag
+// allowed. The Helm chart uses the same rule.
+func ImageTagFromBranch(branch string) string {
+	tag := strings.TrimLeft(notTagChars.ReplaceAllString(branch, "-"), "-.")
+	if len(tag) > maxImageTagLength {
+		tag = tag[:maxImageTagLength]
+	}
+	return tag
 }
 
 // TTLInvalid returns why spec.ttl is not a positive duration, or "" when it

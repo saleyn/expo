@@ -29,6 +29,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"k8s.io/apimachinery/pkg/util/validation"
 	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
 
 	experimentalv1 "github.com/saleyn/expo/api/v1"
@@ -663,6 +664,12 @@ func validateRequiredFields(exp *experimentalv1.Experiment, mode string) []strin
 			issues = append(issues, msg)
 		}
 	}
+	// Kubernetes refuses other characters in either mode.
+	if exp.Name != "" {
+		if msg := experimentalv1.NameInvalid(exp.Name); msg != "" {
+			issues = append(issues, msg)
+		}
+	}
 
 	// spec.branch: required, MinLength=1.
 	if exp.Spec.Branch == "" {
@@ -751,30 +758,34 @@ func validateSpecValues(exp *experimentalv1.Experiment) []string {
 		}
 	}
 
+	if err := experimentalv1.ValidateBaselineSelector(exp.Spec.BaselineSelector); err != nil {
+		issues = append(issues, err.Error())
+	}
 	// spec.baselineSelector: warn if a key does not follow Kubernetes label conventions.
 	for key := range exp.Spec.BaselineSelector {
 		if !isValidLabelKey(key) {
 			issues = append(issues, fmt.Sprintf(
 				warningPrefix+"spec.baselineSelector key %q doesn't match Kubernetes label conventions "+
-					"(should be lowercase alphanumeric with hyphens)", key))
+					"(should be lowercase alphanumeric with hyphens, after an optional prefix and /)", key))
 		}
 	}
 	return issues
 }
 
-// isValidLabelKey checks if a string is a valid Kubernetes label key
-// Valid keys must be alphanumeric (lowercase) with optional hyphens and dots
+// isValidLabelKey checks if a string follows the convention for Kubernetes
+// label keys: lowercase alphanumeric with hyphens and dots, after an optional
+// prefix such as app.kubernetes.io/. Kubernetes also accepts uppercase letters
+// and underscores, which is why a key that fails here is only a warning.
 func isValidLabelKey(s string) bool {
-	if len(s) == 0 || len(s) > 63 {
-		return false
-	}
-	for _, ch := range s {
-		if (ch < 'a' || ch > 'z') && (ch < '0' || ch > '9') && ch != '-' && ch != '.' {
+	name := s
+	if prefix, rest, ok := strings.Cut(s, "/"); ok {
+		if len(validation.IsDNS1123Subdomain(prefix)) > 0 {
 			return false
 		}
+		name = rest
 	}
-	// Must start and end with alphanumeric
-	return (s[0] >= 'a' && s[0] <= 'z') || (s[0] >= '0' && s[0] <= '9')
+	return len(name) <= validation.DNS1123LabelMaxLength &&
+		len(validation.IsDNS1123Subdomain(name)) == 0
 }
 
 // validateTTLFormat accepts exactly what the controller accepts: it calls the

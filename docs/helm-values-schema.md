@@ -72,7 +72,7 @@ Each experiment in an `experiments/*.yaml` file MUST include:
 - **`enabled`** (boolean, default: true): Whether the experiment is active
 - **`ttl`** (string, optional, e.g., `"7d"`, `"48h"`): Time-to-live for the experiment (dynamic mode only)
 - **`targetClusters`** (array of strings, optional): List of cluster names where the experiment runs. Dynamic entries only: the synced template does not render it, so choose clusters for synced entries in the GitOps tool
-- **`image`** (string, optional): Container image URI. If omitted, the chart uses `globals.registry` with the branch as the tag, and each `/` in the branch becomes `-`. The chart fails if neither `image` nor `globals.registry` is set
+- **`image`** (string, optional): Container image URI. If omitted, the chart uses `globals.registry` with a tag made from the branch, where characters that a tag cannot hold, such as `/`, become `-` (see [Image](experiment-file.md#image)). The chart fails if neither `image` nor `globals.registry` is set
 
 ## Mode-Specific Behavior
 

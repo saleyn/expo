@@ -25,7 +25,7 @@ takes over the series.
 | `expo_experiment_info` | gauge | `experiment`, `namespace`, `branch`, `workload`, `traffic`, `phase`, `group` | One series per Experiment, always `1`. Count and group Experiments with it. `group` is the `experimentGroup` of the Experiment, empty when it has none. Join on it to map each experiment to its group. |
 | `expo_experiment_condition` | gauge | `experiment`, `namespace`, `type`, `status` | One series per status condition, always `1`. `status` is `true`, `false` or `unknown`. A disabled Experiment keeps the conditions of its last enabled pass. |
 | `expo_experiment_traffic_percent` | gauge | `experiment`, `namespace` | Traffic share a `split` Experiment serves, from 0 to 100. Only `split` Experiments have this series. |
-| `expo_experiment_pods_ready` | gauge | `experiment`, `namespace` | Ready pods of the workload, from `status.podsReady`, which the controller sets. |
+| `expo_experiment_pods_ready` | gauge | `experiment`, `namespace` | Ready pods of the workload, from `status.podsReady`, which the controller sets. Absent while the experiment is disabled. |
 | `expo_experiment_pods_desired` | gauge | `experiment`, `namespace` | Desired pods of the workload, from `status.podsReady`. |
 
 A series is omitted, not set to zero, when its source is not set yet. For
@@ -69,7 +69,7 @@ label is `unknown` when the handler does not know the sender.
 | `rejected_signature` | Failed authentication. This includes a provider whose secret is not set, which rejects every request. |
 | `rejected_parse` | The body is not the JSON the event type needs. |
 | `ignored` | Authenticated, but with no handler, an event type the controller does not act on, or a Gitea delete event for a tag. |
-| `error` | The body could not be read or was over 25 MiB, or the handler failed. |
+| `error` | The body could not be read or was over 25 MiB, other requests used up the memory for bodies, or the handler failed. |
 
 Requests with a method other than `POST` are not counted. They are not webhook
 deliveries.

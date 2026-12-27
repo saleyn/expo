@@ -1,6 +1,6 @@
 {{- /*
 Synced entries become plain Kubernetes objects for a GitOps tool to apply: a
-workload, a Service, and for split traffic a canary Ingress. The name is
+workload, a Service, a headless Service for a StatefulSet, and for split traffic a canary Ingress. The name is
 experiment-syn-<name>, and ttl does not apply, because Git owns the lifetime.
 */ -}}
 {{- $globals := .Values.globals | default dict -}}
@@ -37,7 +37,7 @@ metadata:
 spec:
   replicas: {{ $replicas }}
 {{- if eq $kind "StatefulSet" }}
-  serviceName: {{ $full }}-svc
+  serviceName: {{ $full }}-headless
 {{- end }}
   selector:
     matchLabels:
@@ -81,6 +81,25 @@ spec:
   ports:
   - port: 80
     targetPort: {{ $port }}
+{{- if eq $kind "StatefulSet" }}
+{{- /* Gives each pod its DNS name. Pods are published before they are ready, so
+the members of a clustered application find each other while they start. */}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-headless
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/managed-by: gitops
+    experiment: "true"
+    experiment-name: {{ $full }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    experiment-name: {{ $full }}
+{{- end }}
 {{- if eq $traffic "split" }}
 {{- $weight := 1 }}
 {{- if hasKey $e "trafficPercent" }}{{- $weight = $e.trafficPercent }}{{- end }}

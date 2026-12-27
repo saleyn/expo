@@ -69,7 +69,8 @@ fields:
 
 - `phase` (enum: `Pending`, `Running`, `Disabled`, `Failed`): Current lifecycle
   phase.
-- `podsReady` (string): Human-readable pod readiness (e.g., `2/2`).
+- `podsReady` (string): Human-readable pod readiness (e.g., `2/2`). Unset while
+  the experiment is disabled.
 - `trafficServing` (string): For `split` mode, the actual traffic percentage
   being served (e.g., `10%`).
 - `conditions` ([]Condition): Detailed status conditions (e.g., `Reconciling`,
@@ -85,7 +86,8 @@ fields:
   when status is current.
 - `autoDisabled` (object, optional): The merge or branch deletion that stopped the
   experiment, with `reason`, `branch` and `time`.
-- `message` (string, optional): Human-readable status message.
+- `message` (string, optional): Why the experiment waits, failed or was stopped.
+  Empty while it is `Running`.
 
 #### Scenario: Experiment status updates as pods reconcile
 - **WHEN** an `Experiment` is created and the controller creates underlying pods

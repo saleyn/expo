@@ -50,11 +50,32 @@ func decodeGitHubPush(body []byte) (*PushEvent, error) {
 }
 
 // decodeGitHubPullRequest decodes a GitHub or Gitea pull request event. Both
-// report a merge as action closed with pull_request.merged true.
+// report a merge as action closed with pull_request.merged true, and both name
+// the repository of the branch in pull_request.head.repo. That is null once the
+// repository is deleted, which only a fork's can be when the pull request's own
+// repository sends the event.
 func decodeGitHubPullRequest(body []byte) (*PullRequestEvent, error) {
 	var event PullRequestEvent
 	if err := json.Unmarshal(body, &event); err != nil {
 		return nil, err
+	}
+	var source struct {
+		PullRequest struct {
+			Head struct {
+				Repo json.RawMessage `json:"repo"`
+			} `json:"head"`
+		} `json:"pull_request"`
+	}
+	if err := json.Unmarshal(body, &source); err != nil {
+		return nil, err
+	}
+	if raw := source.PullRequest.Head.Repo; len(raw) > 0 {
+		var repo *Repository
+		if err := json.Unmarshal(raw, &repo); err != nil {
+			return nil, err
+		}
+		event.PullRequest.FromFork = repo == nil ||
+			!strings.EqualFold(repo.FullName, event.Repository.FullName)
 	}
 	return &event, nil
 }
@@ -91,7 +112,8 @@ func decodeGitLabPush(body []byte) (*PushEvent, error) {
 
 // decodeGitLabMergeRequest decodes a GitLab Merge Request Hook, whose fields
 // are under object_attributes. A merge becomes action closed with merged set,
-// and a close without merge becomes action closed alone.
+// and a close without merge becomes action closed alone. A merge request from a
+// fork has a source project other than its target.
 func decodeGitLabMergeRequest(body []byte) (*PullRequestEvent, error) {
 	var payload struct {
 		Project          gitlabProject `json:"project"`
@@ -99,6 +121,8 @@ func decodeGitLabMergeRequest(body []byte) (*PullRequestEvent, error) {
 			Action       string `json:"action"`
 			State        string `json:"state"`
 			SourceBranch string `json:"source_branch"`
+			SourceID     int64  `json:"source_project_id"`
+			TargetID     int64  `json:"target_project_id"`
 		} `json:"object_attributes"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
@@ -113,9 +137,10 @@ func decodeGitLabMergeRequest(body []byte) (*PullRequestEvent, error) {
 		Repository: payload.Project.repository(),
 		Action:     action,
 		PullRequest: PullRequest{
-			Head:   Branch{Ref: attrs.SourceBranch},
-			State:  attrs.State,
-			Merged: attrs.Action == gitlabActionMerge,
+			Head:     Branch{Ref: attrs.SourceBranch},
+			State:    attrs.State,
+			Merged:   attrs.Action == gitlabActionMerge,
+			FromFork: attrs.SourceID != attrs.TargetID,
 		},
 	}, nil
 }

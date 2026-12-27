@@ -17,6 +17,8 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -74,6 +76,11 @@ type splitRecord struct {
 	// experiment changed them. A nil entry is a rule the experiment left alone,
 	// and a nil weight is one that was unset.
 	Weights [][]*int32 `json:"weights"`
+	// Keys holds, for each weighted rule, a hash of its matches. Cleanup
+	// finds a rule's weights by it, since a rule that someone adds to the
+	// route moves the others to new positions. Earlier releases wrote no
+	// keys.
+	Keys []string `json:"keys,omitempty"`
 	// MovedStrip is true when the experiment moved the tag strip of its
 	// weighted rules onto their production refs, so cleanup moves it back.
 	MovedStrip bool `json:"movedStrip,omitempty"`
@@ -516,15 +523,16 @@ func experimentRefIndex(refs []gatewayv1.HTTPBackendRef, service, namespace stri
 
 // stripSplit undoes exp's change to route: it removes the experiment's match
 // rules and backend refs, restores the recorded weights of each rule that still
-// refers to the experiment Service, moves the tag strip back from the
-// production refs to the rule, and drops the record. A rule another writer
-// rewrote in between keeps what they wrote.
+// refers to the experiment Service, wherever it is in the route now, moves the
+// tag strip back from the production refs to the rule, and drops the record. A
+// rule another writer rewrote in between keeps what they wrote.
 func stripSplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) {
 	rec := readSplitRecord(route)
 	if rec != nil && rec.Experiment != exp.Name {
 		rec = nil
 	}
 	service := serviceNameFor(exp)
+	restorer := newWeightRestorer(rec, route, service)
 	rules := make([]gatewayv1.HTTPRouteRule, 0, len(route.Spec.Rules))
 	for i := range route.Spec.Rules {
 		rule := *route.Spec.Rules[i].DeepCopy()
@@ -535,12 +543,9 @@ func stripSplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) {
 			restoreRuleStrip(&rule)
 		}
 		if idx := experimentRefIndex(rule.BackendRefs, service, route.Namespace); idx >= 0 {
+			share := weightOf(rule.BackendRefs[idx])
 			rule.BackendRefs = slices.Delete(slices.Clone(rule.BackendRefs), idx, idx+1)
-			if rec != nil && i < len(rec.Weights) && rec.Weights[i] != nil && len(rec.Weights[i]) == len(rule.BackendRefs) {
-				for j := range rule.BackendRefs {
-					rule.BackendRefs[j].Weight = rec.Weights[i][j]
-				}
-			}
+			restorer.restore(i, &rule, share)
 		}
 		rules = append(rules, rule)
 	}
@@ -552,6 +557,135 @@ func stripSplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) {
 	if len(route.Annotations) == 0 {
 		route.Annotations = nil
 	}
+}
+
+// ruleKey identifies a rule by a hash of its matches, which weighting a rule
+// does not change.
+func ruleKey(rule *gatewayv1.HTTPRouteRule) string {
+	data, err := json.Marshal(rule.Matches)
+	if err != nil {
+		return "" // Matches hold only strings and numbers, so this is unreachable.
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:4])
+}
+
+// weightRestorer gives the rules of a weighted route the weights they had
+// before the split. rec is nil when the route has no record of it.
+type weightRestorer struct {
+	rec *splitRecord
+	// entry maps a rule's position in the route to its entry in rec, for
+	// the rules that a key identifies. taken marks the entries in it.
+	entry map[int]int
+	taken map[int]bool
+}
+
+// newWeightRestorer matches the rules of route that refer to service with the
+// entries of rec by their keys. Rules can share a key. Each then takes the
+// first free entry whose weights are those that its scaled weights came from,
+// and the first free one of all when none are, since rules mostly keep their
+// order.
+func newWeightRestorer(rec *splitRecord, route *gatewayv1.HTTPRoute, service string) *weightRestorer {
+	w := &weightRestorer{rec: rec, entry: map[int]int{}, taken: map[int]bool{}}
+	if rec == nil || len(rec.Keys) != len(rec.Weights) {
+		return w
+	}
+	for _, confirm := range []bool{true, false} {
+		for i := range route.Spec.Rules {
+			rule := &route.Spec.Rules[i]
+			idx := experimentRefIndex(rule.BackendRefs, service, route.Namespace)
+			if _, ok := w.entry[i]; ok || idx < 0 {
+				continue
+			}
+			refs := slices.Delete(slices.Clone(rule.BackendRefs), idx, idx+1)
+			unscaled := unscaledWeights(refs, weightOf(rule.BackendRefs[idx]))
+			key := ruleKey(rule)
+			for k, saved := range rec.Weights {
+				if w.taken[k] || saved == nil || rec.Keys[k] != key || (confirm && !sameWeights(saved, unscaled)) {
+					continue
+				}
+				w.entry[i], w.taken[k] = k, true
+				break
+			}
+		}
+	}
+	return w
+}
+
+// restore puts back the weights of rule, which is at position i of the route
+// and holds only its production refs. share is the weight that the experiment
+// ref had.
+//
+// A rule that a key identifies takes its recorded weights. For any other, the
+// weights in the route tell what they were, because the split only scaled them;
+// see unscaledWeights. The entry at the rule's position is used when they do
+// not, as they cannot at 100 percent, where every production weight is 0.
+func (w *weightRestorer) restore(i int, rule *gatewayv1.HTTPRouteRule, share int32) {
+	if w.rec == nil {
+		return
+	}
+	k, known := w.entry[i]
+	if !known {
+		k = i
+	}
+	var saved []*int32
+	if k < len(w.rec.Weights) && (known || !w.taken[k]) && len(w.rec.Weights[k]) == len(rule.BackendRefs) {
+		saved = w.rec.Weights[k]
+	}
+	if !known {
+		if unscaled := unscaledWeights(rule.BackendRefs, share); unscaled != nil && !sameWeights(saved, unscaled) {
+			saved = unscaled
+		}
+	}
+	if saved == nil && !slices.ContainsFunc(rule.BackendRefs, func(ref gatewayv1.HTTPBackendRef) bool {
+		return weightOf(ref) != 0
+	}) {
+		// Nothing tells the weights, and all zero would fail every
+		// request of the rule, so the backends share it equally.
+		saved = make([]*int32, len(rule.BackendRefs))
+	}
+	if saved == nil {
+		return
+	}
+	for j := range rule.BackendRefs {
+		rule.BackendRefs[j].Weight = saved[j]
+	}
+}
+
+// unscaledWeights undoes the scaling of applySplit from the route alone, or
+// returns nil when refs and share do not have its form. applySplit turns
+// weights w of total W into w*(100-p) and gives the experiment p*W, so all of
+// them add up to 100*W.
+func unscaledWeights(refs []gatewayv1.HTTPBackendRef, share int32) []*int32 {
+	sum := int64(share)
+	for _, ref := range refs {
+		sum += int64(weightOf(ref))
+	}
+	total := sum / 100
+	if total == 0 || sum%100 != 0 || int64(share)%total != 0 {
+		return nil
+	}
+	rest := 100 - int64(share)/total
+	if rest <= 0 {
+		return nil
+	}
+	weights := make([]*int32, len(refs))
+	for j, ref := range refs {
+		scaled := int64(weightOf(ref))
+		if scaled%rest != 0 {
+			return nil
+		}
+		weights[j] = new(int32(scaled / rest))
+	}
+	return weights
+}
+
+// sameWeights reports whether saved holds the weights in want, counting an
+// unset weight as the default of 1.
+func sameWeights(saved, want []*int32) bool {
+	return slices.EqualFunc(saved, want, func(a, b *int32) bool {
+		return weightOr1(a) == weightOr1(b)
+	})
 }
 
 // applySplit adds exp to a route that holds none of its changes. In each rule
@@ -571,7 +705,12 @@ func applySplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) erro
 	extras := matchExtras(exp.Spec.Match)
 	grouped := exp.Spec.ExperimentGroup != nil && *exp.Spec.ExperimentGroup != ""
 
-	rec := splitRecord{Experiment: exp.Name, Weights: make([][]*int32, len(route.Spec.Rules)), MovedStrip: grouped}
+	rec := splitRecord{
+		Experiment: exp.Name,
+		Weights:    make([][]*int32, len(route.Spec.Rules)),
+		Keys:       make([]string, len(route.Spec.Rules)),
+		MovedStrip: grouped,
+	}
 	var matchRules []gatewayv1.HTTPRouteRule
 	for i := range route.Spec.Rules {
 		rule := &route.Spec.Rules[i]
@@ -599,6 +738,7 @@ func applySplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) erro
 			rule.BackendRefs[j].Weight = new(weightOf(ref) * (100 - p))
 		}
 		rec.Weights[i] = saved
+		rec.Keys[i] = ruleKey(rule)
 		if grouped {
 			if err := moveStripToRefs(route.Name, i, rule); err != nil {
 				return err
@@ -864,11 +1004,14 @@ func stripTagRules(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) {
 }
 
 // weightOf returns a backend ref's weight; Gateway API defaults it to 1.
-func weightOf(ref gatewayv1.HTTPBackendRef) int32 {
-	if ref.Weight == nil {
+func weightOf(ref gatewayv1.HTTPBackendRef) int32 { return weightOr1(ref.Weight) }
+
+// weightOr1 returns the weight, or the Gateway API default when it is unset.
+func weightOr1(weight *int32) int32 {
+	if weight == nil {
 		return 1
 	}
-	return *ref.Weight
+	return *weight
 }
 
 // experimentBackendRef refers to the experiment Service. Group and kind are set

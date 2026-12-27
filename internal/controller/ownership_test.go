@@ -121,6 +121,7 @@ var _ = Describe("Owned resources", func() {
 				Host:         &host,
 			},
 		}
+		createProductionIngress(ctx, host)
 		Expect(k8sClient.Create(ctx, exp)).Should(Succeed())
 		markWorkloadReady(ctx, k8sClient, key)
 

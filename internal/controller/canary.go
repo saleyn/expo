@@ -16,6 +16,7 @@ specific language governing permissions and limitations under the License.
 package controller
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -53,7 +54,11 @@ type nginxRouter struct {
 func (n *nginxRouter) Name() string { return TrafficBackendNginx }
 
 // ReconcileSplit applies the canary Ingress for exp's host once a pod of the
-// experiment is ready, and deletes it while none is.
+// experiment is ready, and deletes it while none is. A host that no production
+// Ingress serves is a configuration error: ingress-nginx ignores a canary that
+// has nothing to merge with, so the experiment would read Running without ever
+// getting a request. The canary is applied all the same, for "/" and without a
+// class, so the split starts as soon as such an Ingress appears.
 func (n *nginxRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.Experiment) error {
 	log := logf.FromContext(ctx)
 
@@ -82,6 +87,10 @@ func (n *nginxRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.Ex
 	prod, err := n.productionIngress(ctx, exp.Namespace, host)
 	if err != nil {
 		return err
+	}
+	served := len(prod.paths) > 0
+	if !served {
+		prod.paths = []networkingv1.HTTPIngressPath{{Path: "/", PathType: new(networkingv1.PathTypePrefix)}}
 	}
 	annotations := canaryAnnotations(exp.Spec.Match, trafficPercent)
 	if prod.legacyClass != "" {
@@ -114,6 +123,10 @@ func (n *nginxRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.Ex
 	if err := n.r.applyOwned(ctx, exp, ingress); err != nil {
 		return fmt.Errorf("failed to apply Ingress: %w", err)
 	}
+	if !served {
+		return configErrorWithReason(reasonNoMatchingIngress,
+			"no production Ingress serves host %s, so ingress-nginx sends the experiment nothing", host)
+	}
 
 	log.Info("Canary Ingress reconciled", "ingress", ingressName, "weight", trafficPercent)
 	return nil
@@ -131,25 +144,39 @@ type ingressShape struct {
 	paths       []networkingv1.HTTPIngressPath
 }
 
-// productionIngress returns the class and paths of the Ingresses in namespace
-// that serve host. ingress-nginx weights only the paths that the canary and a
-// production Ingress of the same class both list, so the canary copies them.
-// Several Ingresses can share the host; the class is that of the first by name,
-// and the paths are those of every one with that class. Without a production
-// Ingress the canary covers "/" and leaves the class to the cluster's default.
-// The list goes to the API server, because the cache holds only Expo's own
-// Ingresses.
+// productionIngress returns the shape of the production Ingresses that serve
+// host: those in namespace, else those in any namespace, since ingress-nginx
+// merges a canary by host and not by namespace. The shape has no paths when no
+// production Ingress serves the host. The lists go to the API server, because
+// the cache holds only Expo's own Ingresses.
 func (n *nginxRouter) productionIngress(ctx context.Context, namespace, host string) (ingressShape, error) {
-	list := &networkingv1.IngressList{}
-	if err := n.r.reader().List(ctx, list, client.InNamespace(namespace)); err != nil {
-		return ingressShape{}, fmt.Errorf("failed to list Ingresses for host %s: %w", host, err)
+	var shape ingressShape
+	for _, scope := range []string{namespace, metav1.NamespaceAll} {
+		list := &networkingv1.IngressList{}
+		if err := n.r.reader().List(ctx, list, client.InNamespace(scope)); err != nil {
+			return ingressShape{}, fmt.Errorf("failed to list Ingresses for host %s: %w", host, err)
+		}
+		if shape = shapeForHost(list.Items, host); len(shape.paths) > 0 {
+			break
+		}
 	}
-	slices.SortFunc(list.Items, func(a, b networkingv1.Ingress) int { return strings.Compare(a.Name, b.Name) })
+	return shape, nil
+}
+
+// shapeForHost returns the class and paths of the Ingresses that serve host.
+// ingress-nginx weights only the paths that the canary and a production Ingress
+// of the same class both list, so the canary copies them. Several Ingresses can
+// share the host; the class is that of the first by name, and the paths are
+// those of every one with that class.
+func shapeForHost(ingresses []networkingv1.Ingress, host string) ingressShape {
+	slices.SortFunc(ingresses, func(a, b networkingv1.Ingress) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Namespace, b.Namespace))
+	})
 
 	var shape ingressShape
 	seen := map[string]bool{}
-	for i := range list.Items {
-		ing := &list.Items[i]
+	for i := range ingresses {
+		ing := &ingresses[i]
 		if ing.Annotations[annotationCanary] == labelValueTrue {
 			continue
 		}
@@ -175,10 +202,7 @@ func (n *nginxRouter) productionIngress(ctx context.Context, namespace, host str
 			}
 		}
 	}
-	if len(shape.paths) == 0 {
-		shape.paths = []networkingv1.HTTPIngressPath{{Path: "/", PathType: new(networkingv1.PathTypePrefix)}}
-	}
-	return shape, nil
+	return shape
 }
 
 // CleanupSplit deletes the canary Ingress. The Ingress is owned and labelled,

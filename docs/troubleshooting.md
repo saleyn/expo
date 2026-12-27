@@ -131,7 +131,7 @@ kubectl logs -n ingress-nginx -l app.kubernetes.io/name=nginx-ingress
 
 **Solution:**
 - Ensure traffic mode is set to `split`: `kubectl get experiment <name> -o jsonpath='{.spec.traffic}'`
-- Verify host name matches: `kubectl get ingress -o yaml | grep host`
+- Verify host name matches: `kubectl get ingress -A | grep <host>`. When `TrafficRouted` has the reason `NoMatchingIngress`, no production Ingress serves the experiment's `host`. Correct the host or create the Ingress; the controller looks again every 30 seconds
 - Increase traffic percentage: `expo set-traffic <name> --percent 50`
 
 ### Split waits for a ready pod
@@ -537,6 +537,10 @@ error, the experiment's split routing is removed until the spec is fixed.
 **Root cause:** `ttl` is not a positive duration, such as `7days` or `-1h`, or
 the name is longer than 59 characters, 52 for a StatefulSet, so the experiment
 Service or the StatefulSet's pod names would exceed 63 characters.
+
+A name with other characters than lowercase letters, digits and `-` is refused by
+admission, `expo lint` and the chart. Without them, an experiment with a `.` in
+its name is stored, but its Service cannot be created.
 
 **Solution:** set `ttl` to a value such as `7d`, `48h` or `1h30m`. A name
 cannot change, so recreate the experiment under a shorter name. Admission

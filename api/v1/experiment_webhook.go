@@ -17,10 +17,11 @@ package v1
 
 import (
 	"fmt"
-	"regexp"
+	"maps"
 	"slices"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 )
 
@@ -55,34 +56,24 @@ func GetValidClusterNames() []string {
 	return names
 }
 
-// ValidateBaselineSelector checks if a selector string is well-formed
+// ValidateBaselineSelector checks that a selector holds labels that a pod can
+// carry. Keys may have a prefix, as in app.kubernetes.io/name. An empty value
+// is valid for Kubernetes but rejected here, since a selector with one is
+// almost always a value that was left out.
 func ValidateBaselineSelector(selector map[string]string) *field.Error {
-	if len(selector) == 0 {
-		return nil
-	}
-
-	// Basic validation: check that all keys and values are non-empty
-	// and follow Kubernetes label naming conventions
-	labelRegex := regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9._-]{0,61}[a-zA-Z0-9])?$`)
-
-	for key, value := range selector {
-		if key == "" || value == "" {
-			return field.Invalid(
-				field.NewPath("spec").Child("baselineSelector"),
-				selector,
-				"all label keys and values must be non-empty",
-			)
+	path := field.NewPath("spec").Child("baselineSelector")
+	for _, key := range slices.Sorted(maps.Keys(selector)) {
+		value := selector[key]
+		if msgs := validation.IsQualifiedName(key); len(msgs) > 0 {
+			return field.Invalid(path.Key(key), key, strings.Join(msgs, "; "))
 		}
-
-		if !labelRegex.MatchString(key) || !labelRegex.MatchString(value) {
-			return field.Invalid(
-				field.NewPath("spec").Child("baselineSelector"),
-				selector,
-				"label keys and values must follow Kubernetes naming conventions",
-			)
+		if value == "" {
+			return field.Invalid(path.Key(key), value, "the value must not be empty")
+		}
+		if msgs := validation.IsValidLabelValue(value); len(msgs) > 0 {
+			return field.Invalid(path.Key(key), value, strings.Join(msgs, "; "))
 		}
 	}
-
 	return nil
 }
 

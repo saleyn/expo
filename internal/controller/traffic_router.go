@@ -47,6 +47,9 @@ const (
 	reasonTrafficConfigError = "TrafficConfigError"
 	// reasonNoMatchingRoute means no HTTPRoute lists the experiment's host.
 	reasonNoMatchingRoute = "NoMatchingRoute"
+	// reasonNoMatchingIngress means no production Ingress serves the
+	// experiment's host, so ingress-nginx has nothing to split.
+	reasonNoMatchingIngress = "NoMatchingIngress"
 	// reasonParentNotAccepted means no parent Gateway accepts the route, so
 	// the experiment's weights are not on it.
 	reasonParentNotAccepted = "ParentNotAccepted"
@@ -70,6 +73,14 @@ var waitingReasons = map[string]bool{
 	reasonWorkloadNotReady:    true,
 	reasonParentNotAccepted:   true,
 	reasonParentNotProgrammed: true,
+}
+
+// nothingToUndoReasons are the reasons of a configuration error that need no
+// cleanup of earlier routing. ingress-nginx ignores the canary of a host that no
+// production Ingress serves, and routes of a kind that is gone are gone too.
+var nothingToUndoReasons = map[string]bool{
+	reasonNoMatchingIngress: true,
+	reasonCRDsMissing:       true,
 }
 
 // trafficConfigError is a split-mode error that the cluster's configuration or

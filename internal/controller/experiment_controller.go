@@ -38,6 +38,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -65,6 +66,10 @@ const (
 // by another experiment. The experiment status is already set to Failed when it
 // is returned, so Reconcile must stop without updating the status again.
 var errCanaryConflict = errors.New("canary host already in use by another experiment")
+
+// errNotTargeted reports that targetClusters does not list this cluster, unlike
+// a failure to learn the cluster's name.
+var errNotTargeted = errors.New("experiment does not target this cluster")
 
 // errNoBaselinePods reports that baselineSelector matches no pod, which is a
 // spec error, unlike a failed list.
@@ -133,11 +138,10 @@ const legacyNamePrefix = "experiment-"
 const DefaultExperimentImageRepository = "ghcr.io/saleyn/expo"
 
 // imageForBranch returns the image of an experiment that sets no spec.image:
-// the repository tagged with the branch. A Git branch can contain "/", which is
-// not valid in an image tag, so each "/" becomes "-", the same rule the Helm
-// chart uses.
+// the repository tagged with the branch, in the form that ImageTagFromBranch
+// gives it.
 func imageForBranch(repository, branch string) string {
-	return repository + ":" + strings.ReplaceAll(branch, "/", "-")
+	return repository + ":" + experimentalv1.ImageTagFromBranch(branch)
 }
 
 // experimentImage returns the image of an experiment: its spec.image, or the
@@ -476,10 +480,6 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 		}
 	}
 
-	if err := r.validateClusterTargeting(ctx, exp); err != nil {
-		return r.failSpec(ctx, exp, "ClusterTargetingError", "Cluster targeting", err)
-	}
-
 	// All validations passed, set SpecValid=true
 	setCondition(&exp.Status, experimentalv1.ConditionSpecValid, metav1.ConditionTrue, "Valid", "Experiment specification is valid")
 
@@ -488,6 +488,12 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 			// The Experiment watch reconciles this one when the
 			// holder of the host changes or goes.
 			return r.requeueIfTTLSet(ctx, exp)
+		}
+		if cfgErr, ok := errors.AsType[*trafficConfigError](err); ok && cfgErr.Reason() == reasonNoMatchingIngress {
+			// Production Ingresses are not watched, so the host is
+			// looked up again at the usual interval, not after an
+			// error backoff that grows beyond it.
+			return r.nextCheck(ctx, exp)
 		}
 		return ctrl.Result{}, err
 	}
@@ -522,6 +528,18 @@ func (r *ExperimentReconciler) nextCheck(ctx context.Context, exp *experimentalv
 		result = within(result, ingressRecheckInterval)
 	}
 	return result, err
+}
+
+// maxRetryDelay caps the delay between retries of a failing pass. The default
+// cap of controller-runtime is about 17 minutes. A failing or waiting experiment
+// is stopped at the end of its TTL by such a retry, since a pass that returns an
+// error cannot also ask for a later one, so the cap is how late that can be.
+const maxRetryDelay = time.Minute
+
+// newRetryLimiter returns the rate limiter for failing passes: exponential from
+// controller-runtime's first delay, up to maxRetryDelay.
+func newRetryLimiter() workqueue.TypedRateLimiter[reconcile.Request] {
+	return workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](5*time.Millisecond, maxRetryDelay)
 }
 
 // within returns result with a requeue no later than d.
@@ -698,8 +716,14 @@ func (r *ExperimentReconciler) handleTTLExpiration(ctx context.Context, exp *exp
 func (r *ExperimentReconciler) stop(ctx context.Context, exp *experimentalv1.Experiment) error {
 	logf.FromContext(ctx).Info("Experiment is disabled, cleaning up resources", "experiment", exp.Name)
 	message := exp.Status.Message
-	if exp.AutoDisabledInForce() {
+	switch {
+	case exp.AutoDisabledInForce():
 		message = exp.Status.AutoDisabled.Message()
+	case exp.Status.Phase != experimentalv1.PhaseDisabled:
+		// The message is about the run that ends here, such as a wait
+		// for a ready pod. One already stored with the Disabled phase
+		// says why the experiment stopped, so it stays.
+		message = ""
 	}
 	if _, err := r.recordDisabled(ctx, exp, message); err != nil {
 		return err
@@ -751,21 +775,12 @@ func validateClusterNames(exp *experimentalv1.Experiment) error {
 // cluster. A failure to read the cluster name is returned, not taken as "not
 // targeted", since the caller removes an untargeted experiment.
 func (r *ExperimentReconciler) validateTargetCluster(ctx context.Context, exp *experimentalv1.Experiment) (bool, error) {
-	log := logf.FromContext(ctx)
-
-	if len(exp.Spec.TargetClusters) == 0 {
-		return false, nil
-	}
-
-	clusterName, err := clusterNameOf(ctx, r.reader())
-	if err != nil {
-		return false, err
-	}
-	if !isTargetCluster(clusterName, exp.Spec.TargetClusters) {
-		log.V(1).Info("Skipping experiment, not targeted for this cluster", "experiment", exp.Name, "clusterName", clusterName, "targetClusters", exp.Spec.TargetClusters)
+	err := r.validateClusterTargeting(ctx, exp)
+	if errors.Is(err, errNotTargeted) {
+		logf.FromContext(ctx).V(1).Info("Skipping experiment", "experiment", exp.Name, "reason", err.Error())
 		return true, nil
 	}
-	return false, nil
+	return false, err
 }
 
 func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *experimentalv1.Experiment, baselinePods []corev1.Pod) error {
@@ -879,6 +894,19 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 				// parent, so the experiment waits instead of
 				// failing.
 				phase = experimentalv1.PhasePending
+			}
+			// The router has undone the routing of a split that waits.
+			// Any other configuration error can leave the routing of
+			// an earlier pass in place, for example when a second
+			// route starts to list the host. A Failed experiment must
+			// not keep taking traffic, so that is undone here.
+			if !waitingReasons[reason] && !nothingToUndoReasons[reason] {
+				if undoErr := r.trafficRouter().CleanupSplit(ctx, exp); undoErr != nil {
+					err = errors.Join(err, fmt.Errorf("failed to remove split routing: %w", undoErr))
+				} else {
+					stopServing(exp)
+				}
+			} else {
 				stopServing(exp)
 			}
 		}
@@ -914,6 +942,9 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 // the status.
 func (r *ExperimentReconciler) updateReconcilationStatus(ctx context.Context, exp *experimentalv1.Experiment) {
 	exp.Status.Phase = experimentalv1.PhaseRunning
+	// The message explains a phase other than Running, so one from a pass
+	// that waited or failed ends with it.
+	exp.Status.Message = ""
 	setCondition(&exp.Status, "Reconciling", metav1.ConditionFalse, "Complete", "Experiment reconciliation complete")
 
 	// Set Ready condition based on all prerequisites
@@ -998,16 +1029,6 @@ const defaultClusterName = "default-cluster"
 // clusterInfoConfigMap is the ConfigMap in expo-system whose cluster-name key
 // names the cluster.
 const clusterInfoConfigMap = "cluster-info"
-
-// getClusterName returns the name of the current cluster, or the default when
-// it cannot be read.
-func getClusterName(ctx context.Context, c client.Reader) string {
-	name, err := clusterNameOf(ctx, c)
-	if err != nil {
-		return defaultClusterName
-	}
-	return name
-}
 
 // clusterNameOf returns the name of the current cluster: the CLUSTER_NAME
 // environment variable, else the cluster-name key of the
@@ -1648,6 +1669,9 @@ func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experi
 		return err
 	}
 	stopServing(exp)
+	// The pods go below, and nothing counts them again while the experiment
+	// is stopped, so a count kept here would report pods that are gone.
+	exp.Status.PodsReady = ""
 
 	// Both workload kinds are deleted, since workloadType can change in the
 	// same update that disables the experiment.
@@ -1841,24 +1865,21 @@ func (r *ExperimentReconciler) validateBaselineSelector(ctx context.Context, exp
 	return pods, nil
 }
 
-// validateClusterTargeting re-validates that the experiment targets this
-// cluster
+// validateClusterTargeting returns errNotTargeted when targetClusters does not
+// list this cluster. Any other error means that the cluster's name could not be
+// read, which says nothing about the experiment.
 func (r *ExperimentReconciler) validateClusterTargeting(ctx context.Context, exp *experimentalv1.Experiment) error {
-	log := logf.FromContext(ctx)
-
-	// If no targetClusters specified, it applies to all clusters (validation
-	// passes)
 	if len(exp.Spec.TargetClusters) == 0 {
 		return nil
 	}
 
-	clusterName := getClusterName(ctx, r.reader())
-	if !isTargetCluster(clusterName, exp.Spec.TargetClusters) {
-		log.Info("Cluster targeting validation failed", "experiment", exp.Name, "clusterName", clusterName, "targetClusters", exp.Spec.TargetClusters)
-		return fmt.Errorf("experiment does not target this cluster '%s'; targeted clusters: %v", clusterName, exp.Spec.TargetClusters)
+	clusterName, err := clusterNameOf(ctx, r.reader())
+	if err != nil {
+		return err
 	}
-
-	log.V(1).Info("Cluster targeting validation passed", "experiment", exp.Name, "clusterName", clusterName)
+	if !isTargetCluster(clusterName, exp.Spec.TargetClusters) {
+		return fmt.Errorf("%w '%s'; targeted clusters: %v", errNotTargeted, clusterName, exp.Spec.TargetClusters)
+	}
 	return nil
 }
 
@@ -1900,7 +1921,7 @@ func (r *ExperimentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return !e.ObjectNew.GetDeletionTimestamp().IsZero()
 	}}
 	b := ctrl.NewControllerManagedBy(mgr).
-		WithOptions(controller.Options{MaxConcurrentReconciles: 1}).
+		WithOptions(controller.Options{MaxConcurrentReconciles: 1, RateLimiter: newRetryLimiter()}).
 		For(&experimentalv1.Experiment{}, builder.WithPredicates(
 			predicate.Or[client.Object](predicate.GenerationChangedPredicate{}, deleting, stopChanged))).
 		Watches(&experimentalv1.Experiment{}, handler.EnqueueRequestsFromMapFunc(r.experimentsForHost),

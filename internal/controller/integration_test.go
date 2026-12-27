@@ -420,6 +420,8 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 				},
 			}
 
+			createProductionIngress(ctx, host)
+
 			By("Creating first canary experiment")
 			Expect(k8sClient.Create(ctx, exp1)).Should(Succeed())
 			markWorkloadReady(ctx, k8sClient, types.NamespacedName{Name: exp1.Name, Namespace: namespace})
@@ -516,6 +518,8 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 					Replicas:       new(int32(2)),
 				},
 			}
+
+			createProductionIngress(ctx, host)
 
 			By("Creating Experiment with traffic: split")
 			Expect(k8sClient.Create(ctx, exp)).Should(Succeed())

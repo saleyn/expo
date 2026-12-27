@@ -175,8 +175,13 @@ Design choices in the loop:
   list the baseline pods is not a spec error: it is returned and retried, and
   nothing is withdrawn. A host conflict sets `Failed` and waits. An error while
   applying objects or routing, including a configuration error such as
-  `NoMatchingRoute`, is returned and retried with backoff; on the gateway
-  backend, a change to a route for the host also triggers a pass. A split that
+  `NoMatchingRoute`, is returned and retried with a delay that grows to one
+  minute, which is also how late the end of the `ttl` of a failing or waiting
+  experiment can be noticed. A configuration error also takes the split off the
+  production route, so a `Failed` experiment does not keep its share. On the gateway
+  backend, a change to a route for the host also triggers a pass. A host that no
+  production Ingress serves (`NoMatchingIngress`, nginx backend) is looked up
+  again every 30 seconds. A split that
   cannot carry traffic yet is not a failure of the experiment: it is `Pending`
   with reason `WorkloadNotReady` (no pod is ready), `ParentNotAccepted` or
   `ParentNotProgrammed`, and the workload, route and Gateway watches reconcile
@@ -320,8 +325,11 @@ flowchart LR
 Service. ingress-nginx merges it with the production Ingress for the same host
 and applies the weight and the header and cookie rules. It merges path by path
 and within one ingress class, so the canary copies the class and the paths of
-the production Ingresses for the host in its namespace. Without one it covers
-`/` and has no class. Production Ingresses are not watched, because the
+the production Ingresses for the host in its namespace, or, when its namespace
+has none, of those in any namespace. When no production Ingress serves the host,
+ingress-nginx ignores the canary, so the experiment is `Failed` with reason
+`NoMatchingIngress`; the canary still exists, for `/` and without a class, and
+the split starts once such an Ingress appears. Production Ingresses are not watched, because the
 manager's cache holds only Expo's own objects. Instead, a split experiment on
 this backend is reconciled at least every 30 seconds, so the canary follows a
 change to a production Ingress within that time.
@@ -351,8 +359,11 @@ flowchart LR
   rule's matches and adds the header (or a `Cookie` regular expression), so
   Gateway API prefers it for matching requests.
 - The original weights go into the route's `expo.aleynikov.org/split`
-  annotation. `CleanupSplit` removes the experiment's backends and rules and
-  restores those weights, except in a rule someone else rewrote meanwhile.
+  annotation, with a hash of each rule's matches. `CleanupSplit` removes the
+  experiment's backends and rules and restores those weights. It finds each rule
+  by its hash, so rules that someone adds, removes or reorders meanwhile do not
+  shift the weights onto another rule. For a rule whose matches changed, it
+  computes the original weights back from the scaled ones.
 - Every pass undoes the experiment's change and applies the current spec, so a
   new weight replaces the old one and an unchanged spec writes nothing. Writes
   use the route's resourceVersion and retry on conflict. While the split cannot
@@ -464,12 +475,16 @@ does.
 **The git webhook server.** It listens on `--git-webhook-addr` with one path per
 provider (`/webhook/github`, `/webhook/gitlab`, `/webhook/gitea`). Each request
 is authenticated with the provider's signature or token, using a secret from an
-environment variable that comes from a Kubernetes Secret. The body is capped at
-25 MiB, since it is read before it is authenticated. Each provider's own payload
+environment variable that comes from a Kubernetes Secret. A signature covers the
+body, so the body is read before it is authenticated. One body is capped at
+25 MiB and all of them together at 96 MiB, and a request must arrive within 30
+seconds, so clients without the secret cannot exhaust the manager's memory.
+Above the total, a request gets 503. Each provider's own payload
 is decoded into one push or pull request event. An event reaches the experiments
 of its branch, narrowed to one repository by `repository` and to one provider by
 `gitProvider` when those are set, so a branch of the same name in another
-repository does not disable them. It only ever disables experiments; it never
+repository does not disable them. For the same reason the merge of a pull request
+from a fork disables nothing: its branch is the fork's. It only ever disables experiments; it never
 creates one.
 
 ## Multi-cluster targeting
@@ -711,6 +726,10 @@ other registries need no code change.
   whose name does not start with `experiment-dyn-`, so that existing ones keep
   working. Its objects can then have the same names as other objects in the
   namespace. Expo leaves those alone, and the experiment reports an error.
+- **A git event that never arrives is lost.** Expo learns of a merge or a deleted
+  branch only from the webhook. It does not ask the Git provider afterwards, so
+  an event sent while no manager replica runs, or before the experiment exists,
+  never stops the experiment. Set a `ttl` on every experiment as the backstop.
 - **A failed webhook disable is not queued.** The git webhook server retries a
   disable for a few seconds, then answers the delivery with 500. Someone may
   have to send it again from the Git provider. Set a `ttl`, so the experiment

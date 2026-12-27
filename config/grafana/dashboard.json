@@ -90,6 +90,7 @@
       "id": 2,
       "type": "stat",
       "title": "Split (Canary)",
+      "description": "Active canary experiments: traffic mode split and not Disabled. A disabled split experiment still exists as a CR and keeps its split mode, so it is excluded here; it still appears in the fleet table and the phase bar.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
       "gridPos": {"h": 4, "w": 3, "x": 3, "y": 0},
       "options": {
@@ -114,7 +115,7 @@
       },
       "targets": [{
         "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
-        "expr": "count(expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", traffic=\"split\"}) OR vector(0)",
+        "expr": "count(expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", traffic=\"split\", phase!=\"Disabled\"}) OR vector(0)",
         "instant": true,
         "legendFormat": "",
         "refId": "A"
@@ -1134,5 +1135,5 @@
   "timezone": "browser",
   "title": "Expo Controller",
   "uid": "expo-controller-v1",
-  "version": 3
+  "version": 4
 }

@@ -6,13 +6,13 @@ experiment-dyn-<name>.
 {{- $globals := .Values.globals | default dict -}}
 {{- range fromJsonArray (include "expo.entries" .) -}}
 {{- /* Entry keys win over globals; the chart-only keys are dropped. */ -}}
-{{- $e := merge (deepCopy .) (omit $globals "name" "branch" "registry" "defaultReplicas" "containerPort") -}}
+{{- $e := merge (deepCopy .) (omit $globals "name" "branch" "registry" "defaultReplicas" "containerPort" "ingressClassName" "ingressPaths") -}}
 {{- $mode := include "expo.mode" (dict "entry" $e "globals" $globals) -}}
 {{- if eq $mode "dynamic" -}}
 {{- if not $e.branch -}}{{- fail "every experiment needs a branch" -}}{{- end -}}
 {{- $short := include "expo.shortName" $e -}}
 {{- $ns := $e.namespace | default $globals.namespace | default $.Release.Namespace -}}
-{{- $replicas := $e.replicas | default $globals.defaultReplicas | default 1 -}}
+{{- $replicas := include "expo.replicas" (dict "entry" $e "globals" $globals) | int -}}
 {{- $traffic := $e.traffic | default "none" -}}
 {{- if and (eq $traffic "split") (not $e.host) -}}
 {{- fail (printf "experiment %q: traffic split needs a host" $short) -}}

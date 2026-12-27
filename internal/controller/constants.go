@@ -21,5 +21,4 @@ const (
 	labelValueExpo       = "expo"
 	labelValueTrue       = "true"
 	labelValueExperiment = "experiment"
-	configVolumeName     = "config"
 )

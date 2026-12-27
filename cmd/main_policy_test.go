@@ -16,6 +16,7 @@ specific language governing permissions and limitations under the License.
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"os"
@@ -71,5 +72,19 @@ func TestMainExitsOnInvalidFlags(t *testing.T) {
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
 		t.Fatalf("child exit = %v, want exit status 2", err)
+	}
+}
+
+// TestGitWebhookServerRunsOnEveryReplica checks that the git webhook server
+// does not wait for the leader lease, since its Service routes deliveries to
+// every replica.
+func TestGitWebhookServerRunsOnEveryReplica(t *testing.T) {
+	ran := false
+	r := everyReplica(func(context.Context) error { ran = true; return nil })
+	if r.NeedLeaderElection() {
+		t.Error("the git webhook server waits for the leader lease")
+	}
+	if err := r.Start(context.Background()); err != nil || !ran {
+		t.Errorf("Start = %v, ran %v", err, ran)
 	}
 }

@@ -20,7 +20,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -53,10 +52,12 @@ type Handler interface {
 	HandlePullRequest(event *PullRequestEvent) error
 }
 
-// PushEvent represents a git push webhook event
+// PushEvent represents a git push webhook event. Deleted is set for a push
+// that deletes its ref, whichever way the provider reports that.
 type PushEvent struct {
 	Repository Repository `json:"repository"`
 	Ref        string     `json:"ref"`
+	After      string     `json:"after"`
 	Deleted    bool       `json:"deleted"`
 	Created    bool       `json:"created"`
 }
@@ -75,10 +76,12 @@ type Repository struct {
 	HTMLURL  string `json:"html_url"`
 }
 
-// PullRequest represents PR info in webhook
+// PullRequest represents PR info in webhook. Merged tells a merged pull
+// request from one closed without merging; both have action closed.
 type PullRequest struct {
-	Head  Branch `json:"head"`
-	State string `json:"state"`
+	Head   Branch `json:"head"`
+	State  string `json:"state"`
+	Merged bool   `json:"merged"`
 }
 
 // Branch represents branch info
@@ -184,207 +187,141 @@ func recordEvent(provider, result string) {
 	expometrics.GitWebhookEvents.WithLabelValues(provider, result).Inc()
 }
 
+// maxBodyBytes caps a webhook request body. It is read before the request is
+// authenticated, so without a cap anyone who reaches the endpoint could make
+// the controller hold any amount of data. GitHub caps its payloads at 25 MiB.
+const maxBodyBytes = 25 << 20
+
+// decoders turn the body of one event type into the event the handler takes.
+// At most one is set; neither means the event type is ignored.
+type decoders struct {
+	push func([]byte) (*PushEvent, error)
+	pr   func([]byte) (*PullRequestEvent, error)
+}
+
+func githubDecoders(eventType string) decoders {
+	switch eventType {
+	case "push":
+		return decoders{push: decodeGitHubPush}
+	case "pull_request":
+		return decoders{pr: decodeGitHubPullRequest}
+	}
+	return decoders{}
+}
+
+func gitlabDecoders(eventType string) decoders {
+	switch eventType {
+	case "Push Hook":
+		return decoders{push: decodeGitLabPush}
+	case "Merge Request Hook":
+		return decoders{pr: decodeGitLabMergeRequest}
+	}
+	return decoders{}
+}
+
+// giteaDecoders reads Gitea's events, which follow GitHub's payloads. Gitea
+// reports a deleted branch with a separate delete event.
+func giteaDecoders(eventType string) decoders {
+	switch eventType {
+	case "push":
+		return decoders{push: decodeGitHubPush}
+	case giteaEventDelete:
+		return decoders{push: decodeGiteaDelete}
+	case "pull_request":
+		return decoders{pr: decodeGitHubPullRequest}
+	}
+	return decoders{}
+}
+
 // handleGitHub processes GitHub webhook events
 func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
-	logger := log.Log.WithValues("provider", providerGitHub)
+	s.handleProvider(w, r, providerGitHub, "X-GitHub-Event", githubDecoders)
+}
+
+// handleGitLab processes GitLab webhook events
+func (s *Server) handleGitLab(w http.ResponseWriter, r *http.Request) {
+	s.handleProvider(w, r, providerGitLab, "X-GitLab-Event", gitlabDecoders)
+}
+
+// handleGitea processes Gitea webhook events
+func (s *Server) handleGitea(w http.ResponseWriter, r *http.Request) {
+	s.handleProvider(w, r, providerGitea, "X-Gitea-Event", giteaDecoders)
+}
+
+// handleProvider authenticates a provider's request, decodes its event with
+// the decoders for the event type in header, and passes it to the provider's
+// handler.
+func (s *Server) handleProvider(w http.ResponseWriter, r *http.Request, provider, header string,
+	pick func(string) decoders) {
+	logger := log.Log.WithValues("provider", provider)
 
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	defer func() { _ = r.Body.Close() }()
 	if err != nil {
+		recordEvent(provider, expometrics.ResultError)
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			logger.Info("Webhook request body too large", "limit", maxBodyBytes)
+			http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		logger.Error(err, "Failed to read request body")
-		recordEvent(providerGitHub, expometrics.ResultError)
 		http.Error(w, "Failed to read body", http.StatusBadRequest)
 		return
 	}
-	defer func() { _ = r.Body.Close() }()
 
-	if !s.authorize(w, providerGitHub, r, body) {
+	if !s.authorize(w, provider, r, body) {
 		return
 	}
 
 	// result is the outcome of this request. It is counted once, on return.
 	result := expometrics.ResultIgnored
-	defer func() { recordEvent(providerGitHub, result) }()
+	defer func() { recordEvent(provider, result) }()
 
-	// Get event type
-	eventType := r.Header.Get("X-GitHub-Event")
+	eventType := r.Header.Get(header)
 	logger = logger.WithValues("eventType", eventType)
-
 	logger.Info("Received webhook event")
 
-	handler, exists := s.handlers[providerGitHub]
+	handler, exists := s.handlers[provider]
 	if !exists {
-		logger.Info("No handler registered for GitHub")
+		logger.Info("No handler registered for provider")
 		w.WriteHeader(http.StatusOK)
 		return
 	}
 
-	// Process based on event type
-	switch eventType {
-	case "push":
-		var event PushEvent
-		if err := json.Unmarshal(body, &event); err != nil {
+	d := pick(eventType)
+	switch {
+	case d.push != nil:
+		event, err := d.push(body)
+		if err != nil {
 			logger.Error(err, "Failed to parse push event")
 			result = expometrics.ResultRejectedParse
 			http.Error(w, "Invalid push event", http.StatusBadRequest)
 			return
 		}
-		if err := handler.HandlePush(&event); err != nil {
-			logger.Error(err, "Failed to handle push event")
-			result = expometrics.ResultError
-			http.Error(w, "Handler error", http.StatusInternalServerError)
-			return
+		if event != nil {
+			if err := handler.HandlePush(event); err != nil {
+				logger.Error(err, "Failed to handle push event")
+				result = expometrics.ResultError
+				http.Error(w, "Handler error", http.StatusInternalServerError)
+				return
+			}
+			result = expometrics.ResultAccepted
 		}
-		result = expometrics.ResultAccepted
-
-	case "pull_request":
-		var event PullRequestEvent
-		if err := json.Unmarshal(body, &event); err != nil {
-			logger.Error(err, "Failed to parse PR event")
+	case d.pr != nil:
+		event, err := d.pr(body)
+		if err != nil {
+			logger.Error(err, "Failed to parse pull request event")
 			result = expometrics.ResultRejectedParse
-			http.Error(w, "Invalid PR event", http.StatusBadRequest)
+			http.Error(w, "Invalid pull request event", http.StatusBadRequest)
 			return
 		}
-		if err := handler.HandlePullRequest(&event); err != nil {
-			logger.Error(err, "Failed to handle PR event")
-			result = expometrics.ResultError
-			http.Error(w, "Handler error", http.StatusInternalServerError)
-			return
-		}
-		result = expometrics.ResultAccepted
-	}
-
-	w.WriteHeader(http.StatusOK)
-	_, _ = fmt.Fprint(w, "OK")
-}
-
-// handleGitLab processes GitLab webhook events
-func (s *Server) handleGitLab(w http.ResponseWriter, r *http.Request) {
-	logger := log.Log.WithValues("provider", providerGitLab)
-
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		logger.Error(err, "Failed to read request body")
-		recordEvent(providerGitLab, expometrics.ResultError)
-		http.Error(w, "Failed to read body", http.StatusBadRequest)
-		return
-	}
-	defer func() { _ = r.Body.Close() }()
-
-	if !s.authorize(w, providerGitLab, r, body) {
-		return
-	}
-
-	result := expometrics.ResultIgnored
-	defer func() { recordEvent(providerGitLab, result) }()
-
-	eventType := r.Header.Get("X-GitLab-Event")
-	logger = logger.WithValues("eventType", eventType)
-	logger.Info("Received webhook event")
-
-	handler, exists := s.handlers[providerGitLab]
-	if !exists {
-		logger.Info("No handler registered for GitLab")
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-
-	// GitLab push event
-	if eventType == "Push Hook" {
-		var event PushEvent
-		if err := json.Unmarshal(body, &event); err != nil {
-			logger.Error(err, "Failed to parse push event")
-			result = expometrics.ResultRejectedParse
-			http.Error(w, "Invalid push event", http.StatusBadRequest)
-			return
-		}
-		if err := handler.HandlePush(&event); err != nil {
-			logger.Error(err, "Failed to handle push event")
-			result = expometrics.ResultError
-			http.Error(w, "Handler error", http.StatusInternalServerError)
-			return
-		}
-		result = expometrics.ResultAccepted
-	}
-
-	// GitLab merge request event
-	if eventType == "Merge Request Hook" {
-		var event PullRequestEvent
-		if err := json.Unmarshal(body, &event); err != nil {
-			logger.Error(err, "Failed to parse merge request event")
-			result = expometrics.ResultRejectedParse
-			http.Error(w, "Invalid merge request event", http.StatusBadRequest)
-			return
-		}
-		if err := handler.HandlePullRequest(&event); err != nil {
-			logger.Error(err, "Failed to handle merge request event")
-			result = expometrics.ResultError
-			http.Error(w, "Handler error", http.StatusInternalServerError)
-			return
-		}
-		result = expometrics.ResultAccepted
-	}
-
-	w.WriteHeader(http.StatusOK)
-	_, _ = fmt.Fprint(w, "OK")
-}
-
-// handleGitea processes Gitea webhook events
-func (s *Server) handleGitea(w http.ResponseWriter, r *http.Request) {
-	logger := log.Log.WithValues("provider", providerGitea)
-
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		logger.Error(err, "Failed to read request body")
-		recordEvent(providerGitea, expometrics.ResultError)
-		http.Error(w, "Failed to read body", http.StatusBadRequest)
-		return
-	}
-	defer func() { _ = r.Body.Close() }()
-
-	if !s.authorize(w, providerGitea, r, body) {
-		return
-	}
-
-	result := expometrics.ResultIgnored
-	defer func() { recordEvent(providerGitea, result) }()
-
-	eventType := r.Header.Get("X-Gitea-Event")
-	logger = logger.WithValues("eventType", eventType)
-	logger.Info("Received webhook event")
-
-	handler, exists := s.handlers[providerGitea]
-	if !exists {
-		logger.Info("No handler registered for Gitea")
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-
-	// Gitea push event
-	if eventType == "push" {
-		var event PushEvent
-		if err := json.Unmarshal(body, &event); err != nil {
-			logger.Error(err, "Failed to parse push event")
-			result = expometrics.ResultRejectedParse
-			http.Error(w, "Invalid push event", http.StatusBadRequest)
-			return
-		}
-		if err := handler.HandlePush(&event); err != nil {
-			logger.Error(err, "Failed to handle push event")
+		if err := handler.HandlePullRequest(event); err != nil {
+			logger.Error(err, "Failed to handle pull request event")
 			result = expometrics.ResultError
 			http.Error(w, "Handler error", http.StatusInternalServerError)
 			return

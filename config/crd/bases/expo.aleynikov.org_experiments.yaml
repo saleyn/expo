@@ -80,8 +80,10 @@ spec:
                 pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                 type: string
               gitProvider:
-                description: GitProvider is the git provider type (github, gitlab,
-                  gitea)
+                description: |-
+                  GitProvider is the git provider type (github, gitlab, gitea). When set,
+                  the git webhook server applies only events that arrive from that
+                  provider.
                 type: string
               gitWebhookSecret:
                 description: GitWebhookSecret is the secret for validating git webhook
@@ -135,6 +137,14 @@ spec:
                 format: int32
                 minimum: 0
                 type: integer
+              repository:
+                description: |-
+                  Repository limits the git webhook server to events from this
+                  repository, given as owner/name. A URL such as
+                  https://github.com/owner/name works too. Unset, an event for the branch
+                  from any repository applies.
+                maxLength: 512
+                type: string
               targetClusters:
                 description: TargetClusters specifies which clusters run this experiment
                 items:

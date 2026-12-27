@@ -51,6 +51,7 @@ const (
 	AdmissionReasonWork   = "workload_type"
 	AdmissionReasonClust  = "cluster"
 	AdmissionReasonPolicy = "policy"
+	AdmissionReasonTTL    = "ttl"
 )
 
 var (

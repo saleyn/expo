@@ -465,13 +465,23 @@ func setupGitWebhookServer(mgr webhookHost, addr string) {
 		server.RegisterHandler(provider, handler.ForProvider(provider))
 	}
 
-	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+	if err := mgr.Add(everyReplica(func(ctx context.Context) error {
 		return server.Serve(ctx, addr)
 	})); err != nil {
 		setupLog.Error(err, "Unable to add git webhook server to manager")
 		os.Exit(1)
 	}
 }
+
+// everyReplica is a runnable that runs on every replica, not only the leader.
+// The git webhook Service sends deliveries to any replica, and the handler's
+// writes retry on conflict, so each replica serves them.
+type everyReplica func(context.Context) error
+
+func (f everyReplica) Start(ctx context.Context) error { return f(ctx) }
+
+// NeedLeaderElection reports that the runnable does not wait for the lease.
+func (everyReplica) NeedLeaderElection() bool { return false }
 
 // webhookCertsPresent reports whether the webhook server finds its serving
 // certificate and key. An empty dir means the controller-runtime default, the

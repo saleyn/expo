@@ -176,8 +176,8 @@ With kustomize, set `spec.replicas` in `config/manager/manager.yaml`.
   leader stops.
 - Only the leader exports the `expo_experiment_*` gauges and counts
   auto-disables. Git webhook and admission requests reach whichever replica
-  the Service picks. Scrape every replica and sum counters across pods; see
-  [Metrics](#metrics).
+  the Service picks, and every replica serves them, standby ones included.
+  Scrape every replica and sum counters across pods; see [Metrics](#metrics).
 
 Each replica holds its own watches on the API server, so a replica costs one
 more set of watches and its memory, even while it is standby. Two replicas are

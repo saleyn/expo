@@ -77,8 +77,9 @@ flowchart LR
 
 The controller is one Go binary (`cmd/main.go`) built on controller-runtime. It
 runs the reconciler and, when `--git-webhook-addr` is set, the git webhook
-server, in the same process. Leader election keeps one active replica, and the
-reconciler runs one worker.
+server, in the same process. Leader election keeps one active reconciler, which
+runs one worker. The git webhook server and the admission webhook run on every
+replica, since their Services send requests to any of them.
 
 ## Two ways to run an experiment
 
@@ -416,16 +417,21 @@ same cleanup:
 |---|---|
 | `enabled: false` | `expo disable`, a patch, or GitOps |
 | TTL expiry | The reconciler, which requeues itself for the expiry time |
-| Branch deleted | The git webhook server, on a push event that deletes the branch |
-| Pull request merged | The git webhook server, when `disableOnMerge` is set |
+| Branch deleted | The git webhook server, on a push or delete event that deletes the branch |
+| Pull request merged | The git webhook server, when `disableOnMerge` is set; a pull request closed without merging does not count |
 | Experiment deleted | A split experiment's finalizer holds the deletion until the reconciler has undone its routing, including any change to a production `HTTPRoute`, which the experiment does not own; Kubernetes then deletes the owned objects through owner references |
 | Cluster dropped from `targetClusters` | The controller of that cluster removes the workload, routing, Service and ConfigMap there; the Experiment stays |
 
 **The git webhook server.** It listens on `--git-webhook-addr` with one path per
 provider (`/webhook/github`, `/webhook/gitlab`, `/webhook/gitea`). Each request
 is authenticated with the provider's signature or token, using a secret from an
-environment variable that comes from a Kubernetes Secret. It only ever disables
-experiments; it never creates one.
+environment variable that comes from a Kubernetes Secret. The body is capped at
+25 MiB, since it is read before it is authenticated. Each provider's own payload
+is decoded into one push or pull request event. An event reaches the
+experiments of its branch, narrowed to one repository by `repository` and to
+one provider by `gitProvider` when those are set, so a branch of the same name
+in another repository does not disable them. It only ever disables experiments;
+it never creates one.
 
 ## Multi-cluster targeting
 
@@ -444,12 +450,12 @@ Each layer catches what it can see, as early as possible.
 
 | Layer | Runs | Catches |
 |---|---|---|
-| `expo lint` | Before commit or in CI | Unknown keys, name prefixes, mode, required fields, durations, split without host, all without baselineSelector; warnings for settings that have no effect |
+| `expo lint` | Before commit or in CI | Unknown keys, name prefixes and length, mode, required fields, positive durations, split without host, all without baselineSelector; warnings for settings that have no effect |
 | `expo apply` | Before the write | Unknown keys, `apiVersion` or `kind` in the file, missing branch, name prefixes, mode, `clusters` with `targetClusters`; refuses synced entries |
 | Chart render | `helm template`, GitOps sync | Name prefixes, mode, split without host, all without baselineSelector |
 | CRD schema | API server | Types, enums, ranges |
-| Admission | API server, when installed | The spec checks, plus the cluster's image registries and traffic cap |
-| Reconciler | Every pass | Cluster names and targeting, image registries, traffic cap, baseline pods present, host conflicts, fields the backend cannot honor, routing limits |
+| Admission | API server, when installed | The spec checks, name length and TTL, plus the cluster's image registries and traffic cap |
+| Reconciler | Every pass | Name length, TTL, cluster names and targeting, image registries, traffic cap, baseline pods present, host conflicts, fields the backend cannot honor, routing limits |
 
 The admission validator (`internal/webhook/admission.go`) runs the same spec
 checks at admission time. The manager serves it at `/validate-experiment` on the
@@ -457,6 +463,16 @@ webhook port, but only when a serving certificate is mounted. The
 `ValidatingWebhookConfiguration` is opt-in: `kubectl apply -k config/webhook`
 installs it with cert-manager. It is not part of `config/default`. Until it is
 applied, the reconciler's checks are the only cluster-side defense.
+
+Admission checks a create in full, and an update only when it could make a
+valid experiment invalid. An update passes unchecked when the experiment is
+being deleted, when its spec is unchanged, as with a finalizer or label
+change, or when the only change disables it. The policy comes from manager
+flags, which can tighten after an experiment is stored. Checking every update
+in full would then refuse the controller's removal of its finalizer, so the
+experiment could never be deleted, and refuse the TTL, git webhook and
+`expo disable` writes that turn it off. The reconciler reports such an
+experiment as a spec error and takes it out of traffic.
 
 ## Observability
 

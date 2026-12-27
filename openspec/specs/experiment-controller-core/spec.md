@@ -409,3 +409,65 @@ The controller's admission webhook MUST validate Experiment specs at admission t
 #### Scenario: Admission webhook accepts valid experiment
 - **WHEN** a user applies a valid Experiment with correct naming, traffic mode, and all required fields
 - **THEN** kubectl accepts and stores the resource
+
+### Requirement: Admission allows updates that cannot make an experiment invalid
+
+The admission webhook MUST check a create in full. On an update it MUST allow, without checking the spec, an experiment that is being deleted, an update that leaves the spec unchanged, and an update whose only change sets `enabled: false`. The cluster policy comes from manager flags that can tighten after an experiment is stored, and the controller's finalizer removal and the TTL, git webhook and `expo disable` writes must still succeed for such an experiment.
+
+#### Scenario: Finalizer removal on an experiment beyond a tightened policy
+- **WHEN** an experiment with `trafficPercent: 50` is stored, the manager restarts with `--max-traffic-percent=20`, and the experiment is deleted
+- **THEN** the controller's update that removes its finalizer is admitted
+- **AND** the experiment is deleted
+
+#### Scenario: Disabling an experiment beyond the policy
+- **WHEN** the only change in an update of that experiment is `enabled: false`
+- **THEN** the update is admitted
+
+#### Scenario: Other changes are checked
+- **WHEN** an update of that experiment changes `trafficPercent` to 60
+- **THEN** the update is refused with the traffic limit message
+
+### Requirement: Experiment names and TTLs are checked
+
+An experiment's name MUST be at most 59 characters, or 52 for a StatefulSet, so that the experiment Service `<name>-svc` and the StatefulSet's pod and revision names fit in 63 characters. A `ttl` MUST be a positive duration. `expo lint` and the admission webhook MUST refuse a name or TTL outside these limits, admission checking the name only on create, and the reconciler MUST report a stored one as the spec error `NameError` or `TTLError` and withdraw the experiment from traffic.
+
+#### Scenario: Misspelled TTL
+- **WHEN** an experiment is stored with `ttl: 7days`
+- **THEN** `SpecValid` is False with reason `TTLError`
+- **AND** the experiment does not run without expiry
+
+#### Scenario: Name too long
+- **WHEN** an experiment named with 60 characters is created with admission installed
+- **THEN** admission refuses it with a message naming the limit of 59
+
+### Requirement: Git webhook server reads each provider's payloads
+
+The git webhook server MUST decode GitHub push and pull request events, GitLab Push Hook and Merge Request Hook events, and Gitea push, delete and pull request events, each in the provider's own format. A deleting push MUST be recognized by GitHub's `deleted` flag or an all-zero `after` commit. The server MUST refuse a body over 25 MiB before reading more of it, and MUST run on every replica.
+
+#### Scenario: Delivery to a standby replica
+- **WHEN** the manager runs two replicas and a delivery reaches the replica that is not the leader
+- **THEN** that replica handles the delivery
+
+### Requirement: Git webhook events reach only the experiments they concern
+
+A merge request or pull request MUST disable experiments with `disableOnMerge` only when it was merged. An event MUST reach only experiments whose `branch` is its branch and whose `repository` and `gitProvider`, when set, match the event.
+
+#### Scenario: GitLab branch deletion
+- **WHEN** GitLab sends a Push Hook for `refs/heads/feature/x` with an all-zero `after` commit
+- **THEN** experiments of branch `feature/x` are disabled
+
+#### Scenario: Pull request closed without merging
+- **WHEN** GitHub sends a `pull_request` event with action `closed` and `merged: false`
+- **THEN** no experiment is disabled
+
+#### Scenario: Branch of the same name in another repository
+- **WHEN** an experiment sets `repository: team/shop` and branch `feature/x` is deleted in `team/billing`
+- **THEN** the experiment stays enabled
+
+### Requirement: All-mode experiments are rechecked periodically
+
+The controller does not watch baseline pods, so it MUST reconcile an experiment in `all` mode at least every 30 seconds, to withdraw it when its baseline pods are gone.
+
+#### Scenario: Baseline scaled to zero
+- **WHEN** the production pods of a running `all`-mode experiment are scaled to zero
+- **THEN** within 30 seconds `SpecValid` is False with reason `BaselineSelectorError` and the experiment's workload is deleted

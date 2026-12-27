@@ -129,9 +129,19 @@ type ExperimentSpec struct {
 	// +optional
 	GitWebhookSecret *string `json:"gitWebhookSecret,omitempty"`
 
-	// GitProvider is the git provider type (github, gitlab, gitea)
+	// GitProvider is the git provider type (github, gitlab, gitea). When set,
+	// the git webhook server applies only events that arrive from that
+	// provider.
 	// +optional
 	GitProvider *string `json:"gitProvider,omitempty"`
+
+	// Repository limits the git webhook server to events from this
+	// repository, given as owner/name. A URL such as
+	// https://github.com/owner/name works too. Unset, an event for the branch
+	// from any repository applies.
+	// +kubebuilder:validation:MaxLength=512
+	// +optional
+	Repository *string `json:"repository,omitempty"`
 
 	// DisableOnMerge controls whether experiment auto-disables when branch is
 	// merged

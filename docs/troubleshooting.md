@@ -327,6 +327,14 @@ kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager \
 # see Logging in the deployment guide
 ```
 
+**Check 4: The event reaches the experiment**
+
+An event that arrives and is accepted still disables only experiments whose
+`branch` is the event's branch and whose `repository` and `gitProvider`, when
+set, match the event. A pull request closed without merging disables nothing,
+and Gitea reports a deleted branch only when delete events are enabled on the
+webhook. See [Webhook Setup](webhook-setup.md#which-experiments-an-event-reaches).
+
 **Solution:**
 - Verify webhook URL in git provider matches service endpoint
 - Check firewall/network policies allow external access
@@ -506,6 +514,18 @@ above it. The message names the allowed registries or the limit.
 **Solution:** use an image from an allowed registry, or lower
 `trafficPercent`. Admission refuses both when it is enabled. As for every spec
 error, the experiment's split routing is removed until the spec is fixed.
+
+#### TTL or Name Error
+
+**Symptom:** `SpecValid=false` with reason `TTLError` or `NameError`.
+
+**Root cause:** `ttl` is not a positive duration, such as `7days` or `-1h`, or
+the name is longer than 59 characters, 52 for a StatefulSet, so the experiment
+Service or the StatefulSet's pod names would exceed 63 characters.
+
+**Solution:** set `ttl` to a value such as `7d`, `48h` or `1h30m`. A name
+cannot change, so recreate the experiment under a shorter name. Admission
+refuses both when it is enabled, and `expo lint` reports them.
 
 #### Baseline Selector Error
 

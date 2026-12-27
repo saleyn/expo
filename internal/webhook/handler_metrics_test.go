@@ -54,7 +54,7 @@ func TestMergeCountsOneDisable(t *testing.T) {
 
 	merged := &PullRequestEvent{
 		Action:      actionClosed,
-		PullRequest: PullRequest{Head: Branch{Ref: checkoutBranch}},
+		PullRequest: PullRequest{Head: Branch{Ref: checkoutBranch}, Merged: true},
 	}
 	if err := h.HandlePullRequest(merged); err != nil {
 		t.Fatalf("HandlePullRequest: %v", err)

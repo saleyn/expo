@@ -402,6 +402,11 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 	// reconciling
 	setCondition(&exp.Status, experimentalv1.ConditionControllerActive, metav1.ConditionTrue, "Reconciling", "Controller is actively reconciling this experiment")
 
+	// A TTL that does not parse would never expire, so it is a spec error
+	// rather than an experiment that runs forever.
+	if msg := experimentalv1.TTLInvalid(&exp.Spec); msg != "" {
+		return r.failSpec(ctx, exp, "TTLError", "TTL", errors.New(msg))
+	}
 	if handled, err := r.handleTTLExpiration(ctx, exp); handled {
 		return ctrl.Result{}, err
 	}
@@ -420,6 +425,10 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 		// An experiment that no longer targets this cluster stops
 		// running here. Nothing is left to remove when it never did.
 		return ctrl.Result{}, r.cleanupResources(ctx, exp)
+	}
+
+	if msg := experimentalv1.NameTooLong(exp.Name, exp.Spec.WorkloadType); msg != "" {
+		return r.failSpec(ctx, exp, "NameError", "Name", errors.New(msg))
 	}
 
 	if exp.Spec.Traffic == experimentalv1.TrafficModeAll && len(exp.Spec.BaselineSelector) == 0 {
@@ -463,7 +472,26 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 
 	log.Info("Reconciliation complete", "experiment", exp.Name)
 
-	return r.requeueIfTTLSet(ctx, exp)
+	return r.nextCheck(ctx, exp)
+}
+
+// baselineRecheckInterval is how often an all-mode experiment is reconciled
+// while nothing else changes. Its pods join the production pool, and the
+// controller does not watch the baseline pods, so this is how it learns that
+// the baseline is gone and withdraws the experiment.
+const baselineRecheckInterval = 30 * time.Second
+
+// nextCheck schedules the next pass: at TTL expiry, and for an all-mode
+// experiment no later than baselineRecheckInterval.
+func (r *ExperimentReconciler) nextCheck(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
+	if exp.Spec.Traffic != experimentalv1.TrafficModeAll {
+		return r.requeueIfTTLSet(ctx, exp)
+	}
+	result, err := r.requeueIfTTLSet(ctx, exp)
+	if result.RequeueAfter == 0 || result.RequeueAfter > baselineRecheckInterval {
+		result.RequeueAfter = baselineRecheckInterval
+	}
+	return result, err
 }
 
 // failSpec records a spec error and takes the experiment out of production
@@ -1126,10 +1154,15 @@ func (r *ExperimentReconciler) reconcileWorkload(ctx context.Context, exp *exper
 	}
 }
 
+// baselineCandidates is how many baseline pods listBaselinePods reads to find
+// one that is serving.
+const baselineCandidates = 20
+
 // listBaselinePods returns a baseline pod from the experiment's namespace that
 // matches its baselineSelector. It returns nil when no selector is set.
 // The reconcile needs only one pod (to validate the selector and to copy its
-// template), so the list is limited to one item instead of the whole baseline.
+// template), so the list reads a few candidates instead of the whole
+// baseline, and pickBaselinePod chooses among them.
 func (r *ExperimentReconciler) listBaselinePods(ctx context.Context, exp *experimentalv1.Experiment) ([]corev1.Pod, error) {
 	if len(exp.Spec.BaselineSelector) == 0 {
 		return nil, nil
@@ -1140,10 +1173,47 @@ func (r *ExperimentReconciler) listBaselinePods(ctx context.Context, exp *experi
 		return nil, err
 	}
 	podList := &corev1.PodList{}
-	if err := r.reader().List(ctx, podList, client.InNamespace(exp.Namespace), client.MatchingLabelsSelector{Selector: selector}, client.Limit(1)); err != nil {
+	if err := r.reader().List(ctx, podList, client.InNamespace(exp.Namespace), client.MatchingLabelsSelector{Selector: selector}, client.Limit(baselineCandidates)); err != nil {
 		return nil, fmt.Errorf("failed to query baseline pods: %w", err)
 	}
-	return podList.Items, nil
+	return pickBaselinePod(podList.Items), nil
+}
+
+// pickBaselinePod returns the pod whose template the experiment copies, as a
+// one-item slice, or nil when there is none. During a rollout the baseline
+// holds terminating pods and pods of the old version, so a running, ready pod
+// that is not being deleted comes first, then any pod not being deleted.
+func pickBaselinePod(pods []corev1.Pod) []corev1.Pod {
+	if len(pods) == 0 {
+		return nil
+	}
+	best := -1
+	for i := range pods {
+		p := &pods[i]
+		if p.DeletionTimestamp != nil {
+			continue
+		}
+		if p.Status.Phase == corev1.PodRunning && podReady(p) {
+			return pods[i : i+1]
+		}
+		if best < 0 {
+			best = i
+		}
+	}
+	if best < 0 {
+		best = 0
+	}
+	return pods[best : best+1]
+}
+
+// podReady reports whether the pod's Ready condition is True.
+func podReady(p *corev1.Pod) bool {
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.PodReady {
+			return c.Status == corev1.ConditionTrue
+		}
+	}
+	return false
 }
 
 // getPodTemplateFromBaseline returns the pod template of the first baseline pod

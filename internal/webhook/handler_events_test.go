@@ -130,7 +130,7 @@ func TestHandlePullRequestClosedDisablesOnMergeExperiments(t *testing.T) {
 
 	err := h.HandlePullRequest(&PullRequestEvent{
 		Action:      actionClosed,
-		PullRequest: PullRequest{Head: Branch{Ref: checkoutBranch}},
+		PullRequest: PullRequest{Head: Branch{Ref: checkoutBranch}, Merged: true},
 	})
 	if err != nil {
 		t.Fatalf("HandlePullRequest: %v", err)
@@ -174,7 +174,7 @@ func TestListFailureIsReturned(t *testing.T) {
 	if err := h.HandlePush(&PushEvent{Ref: "refs/heads/" + checkoutBranch, Deleted: true}); err == nil {
 		t.Error("HandlePush should return the list error")
 	}
-	if err := h.HandlePullRequest(&PullRequestEvent{Action: actionClosed, PullRequest: PullRequest{Head: Branch{Ref: checkoutBranch}}}); err == nil {
+	if err := h.HandlePullRequest(&PullRequestEvent{Action: actionClosed, PullRequest: PullRequest{Head: Branch{Ref: checkoutBranch}, Merged: true}}); err == nil {
 		t.Error("HandlePullRequest should return the list error")
 	}
 }

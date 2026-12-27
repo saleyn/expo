@@ -68,8 +68,8 @@ label is `unknown` when the handler does not know the sender.
 | `accepted` | Authenticated and handled. |
 | `rejected_signature` | Failed authentication. This includes a provider whose secret is not set, which rejects every request. |
 | `rejected_parse` | The body is not the JSON the event type needs. |
-| `ignored` | Authenticated, but with no handler or an event type the controller does not act on. |
-| `error` | The body could not be read, or the handler failed. |
+| `ignored` | Authenticated, but with no handler, an event type the controller does not act on, or a Gitea delete event for a tag. |
+| `error` | The body could not be read or was over 25 MiB, or the handler failed. |
 
 Requests with a method other than `POST` are not counted. They are not webhook
 deliveries.
@@ -78,12 +78,13 @@ deliveries.
 
 | `result` | `reason` | Meaning |
 |---|---|---|
-| `allowed` | `none` | The Experiment passed every check. |
-| `denied` | `name` | The name does not start with `experiment-dyn-`. |
+| `allowed` | `none` | The Experiment passed every check, or the update needs none: the experiment is being deleted, its spec is unchanged, or the update only disables it. |
+| `denied` | `name` | The name does not start with `experiment-dyn-`, or, on create, is longer than 59 characters (52 for a StatefulSet). |
 | `denied` | `traffic_mode` | The traffic mode is not `none`, `split` or `all`. |
 | `denied` | `traffic_prereq` | A `split` Experiment has no `host`, or an `all` Experiment has no `baselineSelector`. |
 | `denied` | `unsupported_field` | A split field is not supported by the active traffic backend. |
 | `denied` | `policy` | `spec.image` is outside `--allowed-image-registries`, or `trafficPercent` is above `--max-traffic-percent`. |
+| `denied` | `ttl` | `spec.ttl` is not a positive duration. |
 | `denied` | `workload_type` | The workload type is not `Deployment` or `StatefulSet`. |
 | `denied` | `cluster` | A `targetClusters` entry is not a configured cluster name. |
 | `denied` | `unmarshal` | The object could not be decoded. |

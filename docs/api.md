@@ -78,16 +78,34 @@ routing and automatic cleanup.
 #### Lifecycle Management
 - **enabled** (boolean, default: true): Whether experiment is active. Set to
   false to disable and cleanup
-- **ttl** (string): Time-to-live (e.g., `7d`, `48h`). After TTL expires,
-  experiment auto-disables
+- **ttl** (string): Time-to-live (e.g., `7d`, `48h`, `1h30m`), counted from
+  the experiment's creation. After TTL expires, experiment auto-disables. The
+  value must be a positive duration in one of two forms:
+  - **One number and one unit:** a number, decimals allowed, followed by `d`
+    (24 hours), `h`, `m` or `s`. Examples: `7d`, `1.5d`, `48h`, `30m`, `90s`.
+  - **A Go duration:** one or more number-unit pairs with the units `h`, `m`,
+    `s`, `ms`, `us` (or `µs`) and `ns`, as Go's `time.ParseDuration` reads
+    them. Examples: `1h30m`, `2h45m30s`, `1.5h`. `d` is not a unit in this
+    form, so `2d12h` is refused; write `60h` instead.
+
+  Values that are zero or negative (`0s`, `-1h`), carry spaces or other units
+  (`7 days`, `1w`), or exceed about 290 years are refused. Admission refuses
+  them, `expo lint` reports them, and the controller reports a stored one as
+  the spec error `TTLError` rather than letting the experiment run without
+  expiry
 
 #### Git Webhook Integration
 - **disableOnMerge** (boolean): Disable the experiment when a merge event for
-  its branch reaches the git webhook server. A branch-delete event disables
-  every experiment of the branch, whatever this field says. See
-  [Webhook Setup](webhook-setup.md).
+  its branch reaches the git webhook server. A pull request closed without
+  merging disables nothing. A branch-delete event disables every experiment of
+  the branch, whatever this field says. See [Webhook Setup](webhook-setup.md).
 - **gitProvider** (string): Git provider type (`github`, `gitlab`, `gitea`).
-  Informational: lint checks the value, and the controller does not read it.
+  When set, the git webhook server applies only events that arrive on that
+  provider's endpoint.
+- **repository** (string): The repository whose events apply, as `owner/name`
+  (a URL such as `https://github.com/owner/name` works too; case is ignored).
+  When unset, an event for the branch from any repository applies, so set it
+  when one webhook secret serves several repositories.
 - **gitWebhookSecret** (string): Informational reference to a webhook secret.
   The controller does not read it; the git webhook server checks signatures
   with one secret per provider, set on the manager.
@@ -149,14 +167,16 @@ validation rules.
 |-------|-------|
 | **True** | Experiment name, cluster targeting, baseline selector, and traffic configuration are all valid |
 | **False** | One or more validation checks failed |
-| **Reason** | One of: `Valid`, `NamingConventionError`, `ClusterTargetingError`, `BaselineSelectorError`, `TrafficModeError`, `ImagePolicyError`, `TrafficLimitError` |
-| **Watch For** | SpecValid=false with reason `BaselineSelectorError` means no pods match the selector; `ClusterTargetingError` means experiment targets different cluster; `ImagePolicyError` means `image` is outside `--allowed-image-registries`; `TrafficLimitError` means `trafficPercent` is above `--max-traffic-percent` |
+| **Reason** | One of: `Valid`, `NamingConventionError`, `NameError`, `TTLError`, `ClusterTargetingError`, `BaselineSelectorError`, `TrafficModeError`, `ImagePolicyError`, `TrafficLimitError` |
+| **Watch For** | SpecValid=false with reason `BaselineSelectorError` means no pods match the selector; `ClusterTargetingError` means experiment targets different cluster; `ImagePolicyError` means `image` is outside `--allowed-image-registries`; `TrafficLimitError` means `trafficPercent` is above `--max-traffic-percent`; `TTLError` means `ttl` is not a positive duration; `NameError` means the name is longer than 59 characters (52 for a StatefulSet), so the experiment Service or the StatefulSet's pod names would exceed 63 |
 
 A spec error takes the experiment out of production traffic: its split routing
 is removed, and in `all` mode its workload is deleted, because its pods are in
 the production pool. Other workloads keep running without traffic. A failure to
 list the baseline pods is not a spec error; the pass is retried and the
-experiment keeps running.
+experiment keeps running. The controller does not watch the baseline pods, so
+it reconciles an `all`-mode experiment at least every 30 seconds to notice
+when the baseline is gone.
 
 ### ResourcesCreated
 

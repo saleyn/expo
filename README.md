@@ -262,7 +262,10 @@ expo disable experiment-dyn-checkout-v2 -n production
 
 The controller removes the experiment's pods and routing and keeps the
 `Experiment`, so its status stays readable. Setting `enabled: false` in the file
-and applying it does the same.
+and applying it does the same. `expo enable` starts it again.
+
+The end of the TTL and a merge or deletion of the branch stop the experiment too,
+without changing its spec, so a GitOps sync does not restart it.
 
 ### Run on Several Clusters
 

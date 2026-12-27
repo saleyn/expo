@@ -39,6 +39,7 @@ func TestRootCmd(t *testing.T) {
 		"get":         false,
 		"set-traffic": false,
 		"disable":     false,
+		"enable":      false,
 	}
 
 	for _, c := range cmd.Commands() {

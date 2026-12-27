@@ -100,7 +100,7 @@ experiments first and enable each one again after the switch:
 
 ```bash
 kubectl get experiments -A \
-  -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,TRAFFIC:.spec.traffic,ENABLED:.spec.enabled \
+  -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,TRAFFIC:.spec.traffic,PHASE:.status.phase \
   | awk 'NR==1 || ($3=="split" && $4=="true")'
 expo disable <name> -n <namespace>
 ```

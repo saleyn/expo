@@ -49,7 +49,7 @@ func TestDisableRetriesStatusConflict(t *testing.T) {
 	c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, nil))
 	h := NewExperimentHandler(c)
 
-	wasEnabled, err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: testExpA}, "msg")
+	wasEnabled, err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: testExpA}, mergeEvent, "msg")
 	if err != nil {
 		t.Fatalf("disableExperiment should retry a status conflict: %v", err)
 	}
@@ -70,21 +70,21 @@ func TestDisableReturnsNonConflictStatusError(t *testing.T) {
 	c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, nil))
 	h := NewExperimentHandler(c)
 
-	if _, err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: testExpA}, "msg"); err == nil {
+	if _, err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: testExpA}, mergeEvent, "msg"); err == nil {
 		t.Fatal("disableExperiment should return a non-conflict status error")
 	}
 }
 
 func TestDisableGivesUpAfterRepeatedConflicts(t *testing.T) {
 	funcs := &interceptor.Funcs{
-		Update: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.UpdateOption) error {
+		SubResourceUpdate: func(_ context.Context, _ client.Client, _ string, obj client.Object, _ ...client.SubResourceUpdateOption) error {
 			return conflictError(obj.GetName())
 		},
 	}
 	c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, nil))
 	h := NewExperimentHandler(c)
 
-	_, err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: testExpA}, "msg")
+	_, err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: testExpA}, mergeEvent, "msg")
 	if !apierrors.IsConflict(err) {
 		t.Fatalf("disableExperiment error = %v, want the last conflict", err)
 	}
@@ -93,7 +93,7 @@ func TestDisableGivesUpAfterRepeatedConflicts(t *testing.T) {
 func TestDisableReportsMissingExperiment(t *testing.T) {
 	c := newFakeClient(t, nil)
 	h := NewExperimentHandler(c)
-	if _, err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: "absent"}, "msg"); !apierrors.IsNotFound(err) {
+	if _, err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: "absent"}, mergeEvent, "msg"); !apierrors.IsNotFound(err) {
 		t.Fatalf("disableExperiment error = %v, want not found", err)
 	}
 }

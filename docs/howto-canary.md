@@ -162,7 +162,8 @@ kubectl delete experiment experiment-dyn-checkout-v2 -n production   # optional
 
 To have the merge do this for you, set `disableOnMerge: true` in the file and
 set up the git webhook; see [Webhook Setup](webhook-setup.md). Deleting the
-branch disables the experiment too.
+branch disables the experiment too. Applying the file again does not restart it;
+`expo enable <name>` does.
 
 ## Variations
 

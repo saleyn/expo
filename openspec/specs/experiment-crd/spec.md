@@ -83,6 +83,8 @@ fields:
     - `parentRef` (string): The parent Gateway examined, as `namespace/name`.
 - `observedGeneration` (integer): Matches the resource's metadata.generation
   when status is current.
+- `autoDisabled` (object, optional): The merge or branch deletion that stopped the
+  experiment, with `reason`, `branch` and `time`.
 - `message` (string, optional): Human-readable status message.
 
 #### Scenario: Experiment status updates as pods reconcile

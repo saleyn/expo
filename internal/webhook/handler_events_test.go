@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -68,8 +69,13 @@ func getExperiment(t *testing.T, c client.Client, name string) *experimentalv1.E
 	return exp
 }
 
+// mergeEvent is a merge of checkoutBranch.
+var mergeEvent = experimentalv1.AutoDisabled{Reason: experimentalv1.StopMerge, Branch: checkoutBranch}
+
+// isDisabled reports whether something stops exp. A git event leaves
+// spec.enabled alone, so a tool that applies the spec cannot undo the stop.
 func isDisabled(exp *experimentalv1.Experiment) bool {
-	return exp.Spec.Enabled != nil && !*exp.Spec.Enabled
+	return exp.StopCause(time.Now()) != ""
 }
 
 func TestHandlePushDeletedBranchDisablesMatchingExperiments(t *testing.T) {
@@ -182,18 +188,18 @@ func TestListFailureIsReturned(t *testing.T) {
 func TestDisableRetriesOnConflict(t *testing.T) {
 	conflicts := 1
 	funcs := &interceptor.Funcs{
-		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+		SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
 			if conflicts > 0 {
 				conflicts--
 				return apierrors.NewConflict(schema.GroupResource{Group: "expo.aleynikov.org", Resource: "experiments"}, obj.GetName(), errors.New("stale"))
 			}
-			return c.Update(ctx, obj, opts...)
+			return c.SubResource(sub).Update(ctx, obj, opts...)
 		},
 	}
 	c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, nil))
 	h := NewExperimentHandler(c)
 
-	if _, err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: testExpA}, "msg"); err != nil {
+	if _, err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: testExpA}, mergeEvent, "msg"); err != nil {
 		t.Fatalf("disableExperiment should retry after conflict: %v", err)
 	}
 	exp := getExperiment(t, c, testExpA)
@@ -204,14 +210,14 @@ func TestDisableRetriesOnConflict(t *testing.T) {
 
 func TestDisableReturnsNonConflictError(t *testing.T) {
 	funcs := &interceptor.Funcs{
-		Update: func(_ context.Context, _ client.WithWatch, _ client.Object, _ ...client.UpdateOption) error {
+		SubResourceUpdate: func(context.Context, client.Client, string, client.Object, ...client.SubResourceUpdateOption) error {
 			return errors.New("forbidden")
 		},
 	}
 	c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, nil))
 	h := NewExperimentHandler(c)
 
-	_, err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: testExpA}, "msg")
+	_, err := h.disableExperiment(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: testExpA}, mergeEvent, "msg")
 	if err == nil {
 		t.Fatal("disableExperiment should return a non-conflict error")
 	}
@@ -235,11 +241,11 @@ func TestFailedDisableFailsTheDelivery(t *testing.T) {
 			// failure is what the update of the first experiment returns.
 			failure := errForbidden
 			funcs := &interceptor.Funcs{
-				Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
 					if obj.GetName() == testExpA {
 						return failure
 					}
-					return c.Update(ctx, obj, opts...)
+					return c.SubResource(sub).Update(ctx, obj, opts...)
 				},
 			}
 			c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, new(true)),
@@ -266,7 +272,7 @@ func TestFailedDisableFailsTheDelivery(t *testing.T) {
 // unavailable does not leave the experiment of a deleted branch running.
 func TestDisableRetriesTransientErrors(t *testing.T) {
 	unavailable := apierrors.NewServiceUnavailable("restarting")
-	getFails, updateFails, statusFails := 1, 1, 1
+	getFails, statusFails := 1, 2
 	fail := func(left *int) error {
 		if *left > 0 {
 			*left--
@@ -280,12 +286,6 @@ func TestDisableRetriesTransientErrors(t *testing.T) {
 				return err
 			}
 			return c.Get(ctx, key, obj, opts...)
-		},
-		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
-			if err := fail(&updateFails); err != nil {
-				return err
-			}
-			return c.Update(ctx, obj, opts...)
 		},
 		SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
 			if err := fail(&statusFails); err != nil {
@@ -305,14 +305,14 @@ func TestDisableRetriesTransientErrors(t *testing.T) {
 
 func TestDisableStopsRetryingWhenTheRequestEnds(t *testing.T) {
 	funcs := &interceptor.Funcs{
-		Update: func(context.Context, client.WithWatch, client.Object, ...client.UpdateOption) error {
+		SubResourceUpdate: func(context.Context, client.Client, string, client.Object, ...client.SubResourceUpdateOption) error {
 			return apierrors.NewServiceUnavailable("down")
 		},
 	}
 	c := newFakeClient(t, funcs, newExperiment(testExpA, checkoutBranch, nil))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := NewExperimentHandler(c).disableExperiment(ctx, client.ObjectKey{Namespace: testNamespace, Name: testExpA}, "msg")
+	_, err := NewExperimentHandler(c).disableExperiment(ctx, client.ObjectKey{Namespace: testNamespace, Name: testExpA}, mergeEvent, "msg")
 	if !apierrors.IsServiceUnavailable(err) {
 		t.Errorf("disableExperiment = %v, want the last API error", err)
 	}

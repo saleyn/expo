@@ -180,7 +180,10 @@ func TestTTLDisableIsRetriedWhenUpdateFails(t *testing.T) {
 	exp.CreationTimestamp = metav1.NewTime(time.Now().Add(-2 * time.Hour))
 	exp.Spec.TTL = new("1h")
 	c := failureClient(t, interceptor.Funcs{
-		Update: func(context.Context, client.WithWatch, client.Object, ...client.UpdateOption) error { return errAPI },
+		SubResourcePatch: func(context.Context, client.Client, string, client.Object, client.Patch,
+			...client.SubResourcePatchOption) error {
+			return errAPI
+		},
 	}, exp)
 	r := &ExperimentReconciler{Client: c, Scheme: c.Scheme()}
 

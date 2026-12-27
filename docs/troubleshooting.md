@@ -249,16 +249,31 @@ kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager | 
 
 **Check 3: Experiment enabled status**
 ```bash
-# TTL auto-disable sets enabled=false
-kubectl get experiment <name> -o jsonpath='{.spec.enabled}'
-
-# If false but status.phase != Disabled, controller may be stuck
+# The end of the TTL sets the phase to Disabled. spec.enabled stays as applied.
+kubectl get experiment <name> -o jsonpath='{.status.phase}: {.status.message}'
 ```
 
 **Solution:**
 - Restart controller: `kubectl rollout restart deployment/expo-controller-manager -n expo-system`
 - Manually disable: `expo disable <name> --force`
 - Check controller logs for errors
+
+### Experiment stays Disabled although enabled is true
+
+Expo stopped it: its TTL ended, or its branch was merged or deleted. The message
+says which, and `expo list` shows `no` under `ENABLED`:
+
+```bash
+kubectl get experiment <name> -o jsonpath='{.status.message}'
+```
+
+- **TTL ended:** raise `ttl`, which counts from the creation, or delete the
+  experiment and apply it again.
+- **Branch merged or deleted:** run `expo enable <name>`. From Git, apply
+  `enabled: false`, wait for the sync, then apply `enabled: true`.
+
+An experiment that an earlier release stopped has `enabled: false` in its spec.
+Set it to `true`, or run `expo enable <name>`, to start it.
 
 ### Resources not being deleted on disable
 

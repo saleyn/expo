@@ -122,14 +122,23 @@ reconcile the refused experiment when the host becomes free.
 If an `Experiment` specifies a `ttl`, the controller MUST track the creation
 timestamp and automatically disable the experiment when the TTL expires.
 Disabling an experiment (by setting `enabled: false`) triggers reconciliation to
-remove its resources.
+remove its resources. An automatic disable MUST NOT change the spec, because
+GitOps tools, Helm and `expo apply` would set `enabled` back to `true`.
 
 #### Scenario: Experiment is auto-disabled after TTL
 - **WHEN** an Experiment with `ttl: 24h` is created
-- **THEN** after 24 hours, the controller automatically sets `enabled: false`
-  (or deletes it, depending on implementation)
+- **THEN** after 24 hours, the controller sets `status.phase: Disabled` and leaves
+  `spec.enabled` unchanged
 - **AND** all associated resources (workload, ConfigMap, Service, Ingress) are
   removed
+
+#### Scenario: The spec of an expired experiment is applied again
+- **WHEN** a tool applies `enabled: true` to an Experiment whose TTL has expired
+- **THEN** the experiment stays disabled
+
+#### Scenario: The TTL is raised
+- **WHEN** the `ttl` of an expired Experiment is raised beyond its age
+- **THEN** the experiment runs again
 
 #### Scenario: TTL does not trigger for experiment without ttl specified
 - **WHEN** an Experiment omits the `ttl` field
@@ -547,8 +556,8 @@ The admission webhook MUST check a create in full. On an update it MUST allow,
 without checking the spec, an experiment that is being deleted, an update that
 leaves the spec unchanged, and an update whose only change sets `enabled:
 false`. The cluster policy comes from manager flags that can tighten after an
-experiment is stored, and the controller's finalizer removal and the TTL, git
-webhook and `expo disable` writes must still succeed for such an experiment.
+experiment is stored, and the controller's finalizer removal and the `expo
+disable` write must still succeed for such an experiment.
 
 #### Scenario: Finalizer removal on an experiment beyond a tightened policy
 - **WHEN** an experiment with `trafficPercent: 50` is stored, the manager
@@ -622,6 +631,20 @@ its branch and whose `repository` and `gitProvider`, when set, match the event.
 - **WHEN** an experiment sets `repository: team/shop` and branch `feature/x` is
   deleted in `team/billing`
 - **THEN** the experiment stays enabled
+
+### Requirement: A git event stops an experiment until it is restarted
+
+The git webhook server MUST record the event in `status.autoDisabled` and MUST NOT
+change the spec. The record MUST stop the experiment until a user restarts it with
+`expo enable`, sets `enabled: false`, or changes `branch`.
+
+#### Scenario: The spec is applied again after a merge
+- **WHEN** a merge stopped an experiment and a tool applies `enabled: true`
+- **THEN** the experiment stays disabled
+
+#### Scenario: Restart after a merge
+- **WHEN** a user runs `expo enable` for that experiment
+- **THEN** its workload is created again and `status.autoDisabled` is removed
 
 ### Requirement: The nginx canary follows the production Ingress
 

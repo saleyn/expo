@@ -41,6 +41,7 @@ with controlled traffic exposure.`,
 	cmd.AddCommand(NewGetCmd())
 	cmd.AddCommand(NewSetTrafficCmd())
 	cmd.AddCommand(NewDisableCmd())
+	cmd.AddCommand(NewEnableCmd())
 	cmd.AddCommand(NewLintCmd())
 
 	return cmd

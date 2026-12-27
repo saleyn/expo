@@ -139,8 +139,8 @@ func (h *ExperimentHandler) disableExperimentsForBranch(ctx context.Context, bra
 		if h.applies(&experiments.Items[i], branch, repository) {
 			logger.Info("Disabling experiment", "experiment", exp.Name, "namespace", exp.Namespace)
 
-			message := fmt.Sprintf("Auto-disabled: branch '%s' was deleted", branch)
-			transitioned, err := h.disableExperiment(ctx, client.ObjectKeyFromObject(&experiments.Items[i]), message)
+			event := experimentalv1.AutoDisabled{Reason: experimentalv1.StopBranchDelete, Branch: branch}
+			transitioned, err := h.disableExperiment(ctx, client.ObjectKeyFromObject(&experiments.Items[i]), event, event.Message())
 			if apierrors.IsNotFound(err) {
 				continue // Deleted since the list.
 			}
@@ -176,19 +176,26 @@ func transientError(err error) bool {
 		utilnet.IsConnectionRefused(err) || utilnet.IsConnectionReset(err)
 }
 
-// disableExperiment sets spec.enabled=false and records the Disabled phase with
-// message. It reports whether the experiment was enabled before, so the caller
-// counts only the disable that changes it. The controller updates the same
-// object concurrently, so each write re-reads the latest object and retries on
-// conflict. It retries a transient failure too, after a wait, because Git
-// providers do not send the delivery again by themselves.
-func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.ObjectKey, message string) (bool, error) {
+// disableExperiment records in the status that a git event stopped the
+// experiment, with the Disabled phase and message. The controller then removes
+// its resources. spec.enabled is not written, because the next expo apply, Helm
+// upgrade or GitOps sync would set it back to true and restart the experiment
+// of a branch that is merged or gone.
+//
+// It reports whether the experiment ran before, so the caller counts only the
+// disable that changes it. The controller updates the same object concurrently,
+// so each write re-reads the latest object and retries on conflict. It retries
+// a transient failure too, after a wait, because Git providers do not send the
+// delivery again by themselves.
+func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.ObjectKey,
+	event experimentalv1.AutoDisabled, message string) (bool, error) {
 	const attempts = 5
 	var err error
-	// wasEnabled is read before the spec write that disables the experiment.
-	// Once that write has landed, a retry only rewrites the status, and it must
-	// keep reporting the transition, or the disable would go uncounted.
-	var wasEnabled, specDisabled bool
+	// ran is read once, before the first write. A write can land although
+	// its answer is an error, and the retry then finds the experiment
+	// stopped. It must keep reporting the transition, or the disable would
+	// go uncounted.
+	var ran, read bool
 	delay := disableRetryDelay
 	// retry reports whether to try again after err, and waits first when the
 	// failure needs time to pass.
@@ -216,19 +223,23 @@ func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.Ob
 			return false, err
 		}
 
-		if !specDisabled {
-			wasEnabled = exp.Spec.Enabled == nil || *exp.Spec.Enabled
-			enabled := false
-			exp.Spec.Enabled = &enabled
-			if err = h.client.Update(ctx, exp); err != nil {
-				if retry(err) {
-					continue
-				}
-				return false, err
-			}
-			specDisabled = true
+		// Moved to another branch since the list, so the event is not
+		// about it any more.
+		if exp.Spec.Branch != event.Branch {
+			return ran, nil
 		}
-
+		cause := exp.StopCause(time.Now())
+		if !read {
+			ran, read = cause == "", true
+		}
+		// A user's own disable needs no record: setting enabled back to
+		// true is then a decision to run the experiment. A record that
+		// is in force stays, so its time remains that of the first
+		// event.
+		if cause == experimentalv1.StopDisabled || exp.AutoDisabledInForce() {
+			return ran, nil
+		}
+		exp.RecordAutoDisabled(event.Reason, time.Now())
 		exp.Status.Phase = experimentalv1.PhaseDisabled
 		exp.Status.Message = message
 		if err = h.client.Status().Update(ctx, exp); err != nil {
@@ -237,7 +248,7 @@ func (h *ExperimentHandler) disableExperiment(ctx context.Context, key client.Ob
 			}
 			return false, err
 		}
-		return wasEnabled, nil
+		return ran, nil
 	}
 	return false, err
 }
@@ -260,8 +271,8 @@ func (h *ExperimentHandler) disableExperimentsOnMerge(ctx context.Context, branc
 			exp.Spec.DisableOnMerge != nil && *exp.Spec.DisableOnMerge {
 			logger.Info("Disabling experiment on merge", "experiment", exp.Name, "namespace", exp.Namespace)
 
-			message := fmt.Sprintf("Auto-disabled: branch '%s' was merged", branch)
-			transitioned, err := h.disableExperiment(ctx, client.ObjectKeyFromObject(&experiments.Items[i]), message)
+			event := experimentalv1.AutoDisabled{Reason: experimentalv1.StopMerge, Branch: branch}
+			transitioned, err := h.disableExperiment(ctx, client.ObjectKeyFromObject(&experiments.Items[i]), event, event.Message())
 			if apierrors.IsNotFound(err) {
 				continue // Deleted since the list.
 			}

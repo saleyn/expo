@@ -18,6 +18,7 @@ specific language governing permissions and limitations under the License.
 package e2e
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -156,6 +157,32 @@ spec:
 		}
 	}
 
+	// loadedCanaryWeights returns the canary weights that the running
+	// ingress-nginx uses, which follow the Ingresses after a few seconds.
+	loadedCanaryWeights := func() ([]int, error) {
+		out, err := exec.Command("kubectl", "-n", "ingress-nginx", "exec", "deploy/ingress-nginx-controller",
+			"--", "/dbg", "backends", "all").Output()
+		if err != nil {
+			return nil, err
+		}
+		var backends []struct {
+			NoServer bool `json:"noServer"`
+			Policy   struct {
+				Weight int `json:"weight"`
+			} `json:"trafficShapingPolicy"`
+		}
+		if err := json.Unmarshal(out, &backends); err != nil {
+			return nil, err
+		}
+		var weights []int
+		for _, b := range backends {
+			if b.NoServer {
+				weights = append(weights, b.Policy.Weight)
+			}
+		}
+		return weights, nil
+	}
+
 	BeforeAll(func() {
 		installIngressNginx()
 
@@ -230,6 +257,9 @@ spec:
 		By("raising the budget on the production Ingress")
 		kubectl("annotate", "ingress", sharedProd, "expo.aleynikov.org/max-traffic-percent=25")
 		Eventually(routedReason(sharedThird), 120*time.Second, 2*time.Second).Should(Equal("TrafficReady"))
+		// The splitter knows the third experiment before the weight rises, so
+		// an answer from it does not show that ingress-nginx has the new weight.
+		Eventually(loadedCanaryWeights, 60*time.Second, time.Second).Should(Equal([]int{25}))
 		measure(map[string][2]float64{sharedFive: {3, 7}, sharedTen: {7, 13}, sharedThird: {7, 13}})
 	})
 

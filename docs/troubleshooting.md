@@ -641,17 +641,18 @@ kubectl describe pod -l experiment-name=<name> -n <namespace>
 
 ### TrafficRouted Condition Issues
 
-**Symptom:** `TrafficRouted=false` with reason `CanaryConflict`
+**Symptom:** `TrafficRouted=false` with reason `HostBudgetExceeded`
 
 **Error message example:**
 ```
-Host api.example.com already in use by experiment experiment-dyn-other-feature
+Host api.example.com has 15% of its 20% traffic budget in use; this experiment needs 10%
 ```
 
-**Root cause:** An older split-mode experiment is using the same hostname. It
-keeps the host, and this one gets no traffic. When the older one is disabled,
-deleted, moved to another host or fails with a spec error, this one starts by
-itself. An experiment that targets only other clusters never holds a host here.
+**Root cause:** The split experiments on the same hostname already take their
+share of the 20% budget, and this experiment's `trafficPercent` would take the
+total over 20%. It gets no traffic. When one of the others is disabled, deleted,
+moved to another host or fails with a spec error, this one starts by itself. An
+experiment that targets only other clusters adds nothing to the budget here.
 
 **Solution:**
 ```bash
@@ -683,20 +684,21 @@ did not create.
 **Solution:** rename or remove that object, or recreate the experiment under
 another name.
 
-### "Canary conflict: host already in use"
+### "Host ... has N% of its 20% traffic budget in use"
 
-**Cause:** Another experiment is using the same hostname
+**Cause:** The split experiments on this hostname, with this experiment's
+`trafficPercent`, would take the host over 20% of its traffic.
 
 **Solution:**
 ```bash
-# Find conflicting experiment
+# Find the other split experiments on the host
 kubectl get experiments --all-namespaces -o yaml | \
-  grep -B5 "host: <your-host>"
+  grep -B10 "host: <your-host>"
 
 # Either:
-# 1. Use different hostname
-# 2. Disable existing experiment first
-# 3. Wait for existing experiment to complete
+# 1. Lower this experiment's trafficPercent so the total is 20 or less
+# 2. Use a different hostname
+# 3. Disable or wait for an existing experiment to finish
 ```
 
 ### "Failed to reconcile ConfigMap"

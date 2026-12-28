@@ -1,0 +1,88 @@
+# Design
+
+## Context
+
+See proposal.md - Why. Today `checkCanaryConflict` in
+`internal/controller/experiment_controller.go` lists the same-namespace split
+peers on a host (`hostPeers`) and rejects a second one; the older Experiment
+holds the host. ingress-nginx merges several canary Ingresses for one host into
+`alternative_backends`, but its balancer (`rootfs/etc/nginx/lua/balancer.lua`)
+routes canary traffic only through `alternative_backends[1]` (a TODO notes that
+traffic shaping for more than one backend is unsupported). The gateway backend
+already rewrites one `HTTPRoute` per host, so it can hold several weighted
+backends.
+
+## Goals / Non-Goals
+
+**Goals:**
+- Several split Experiments on one host, each with its own share, under one
+  shared 20% budget per host.
+- The budget is enforced when an Experiment starts routing, so later changes
+  to the budget or to other Experiments are still checked.
+- nginx and gateway both honour the same budget and the same weights.
+
+**Non-Goals:**
+- Cross-namespace sharing. The existing host-peer scope stays namespace-local.
+- Sticky, per-user assignment beyond what `match` already provides.
+- Grafana Gantt changes (dashboard work, not controller behaviour).
+
+## Decisions
+
+**D1. nginx: one per-host splitter Deployment behind a Service.** When two or
+more split Experiments share a host, the controller creates a splitter
+Deployment and Service named for the host. The canary Ingress for the host
+targets this Service with the total canary weight (sum of the host's
+`trafficPercent`). The splitter is an nginx pod whose configuration, rendered
+from a ConfigMap, uses weighted `split_clients` to pick the experiment Service
+per request in proportion to each `trafficPercent`. A single-Experiment host
+keeps today's direct canary Ingress, so existing behaviour is unchanged.
+*Alternatives:* (a) several canary Ingresses for one host: rejected, because
+ingress-nginx sends canary traffic only to the first alternative backend;
+(b) a service mesh: rejected, too large a dependency for this controller.
+
+**D2. gateway: several weighted backends on the existing HTTPRoute.** Each split
+Experiment adds its own weighted backend to every rule of the host's
+`HTTPRoute`. Weights are the Experiments' `trafficPercent`, and the production
+backends keep the remainder. Changes are written with the same
+`expo.aleynikov.org/split` annotation the controller already records, so
+restoring the route on disable removes only that Experiment's backend.
+
+**D3. Budget check at routing start, in the reconcile path.** `checkCanaryConflict`
+becomes a budget check: it sums the `trafficPercent` of the active split peers
+on the host and refuses the Experiment when the sum plus its own share exceeds
+20. The refusal sets `TrafficRouted=False` with a dedicated reason, as the
+existing conflict does, and the Experiment does not change routing. Checking at
+start, not only at creation, means a budget lowered later, or peers that come
+and go, still hold.
+
+**D4. The budget is per host and per namespace.** It uses the same peer set as
+`hostPeers`, so the rule and its error messages stay consistent.
+
+**D5. Single-writer invariant kept.** The check compares Experiment specs and
+status, which is safe only with one reconcile worker (as documented on
+`SetupWithManager`). This change does not raise that concurrency.
+
+## Risks / Trade-offs
+
+- [The splitter adds a pod and config on the request path for shared hosts] →
+  Health-check the splitter; fall back to the direct canary Ingress when no
+  experiment is ready. Measure added latency in the verification task.
+- [A budget refusal at start can leave an Experiment in a state the operator
+  must notice] → A dedicated reason, plus an Event, so the refusal is visible in
+  `kubectl describe` and in `expo_experiment_condition_reason`.
+- [Gateway weights are rewritten on several Experiments at once] → One writer
+  per host: the existing single reconcile worker serialises the rewrites.
+- [Budget race between two Experiments starting together] → The single worker
+  reconciles one Experiment at a time, so the second sees the first's routing.
+
+## Migration Plan
+
+No data migration. Existing single-Experiment hosts keep their routing. Rollout
+is a controller upgrade. Rollback: roll the controller back, then delete the
+splitter Deployment and Service the new version created; the canary Ingress
+returns to targeting the experiment Service.
+
+## Open Questions
+
+None block the spec or the task breakdown. The splitter's exact nginx image and
+health-check path are chosen during implementation (tasks 1.1 and 2.1).

@@ -206,8 +206,8 @@ func TestStoppedExperimentFreesItsHost(t *testing.T) {
 	exp := splitExperiment("experiment-dyn-newer", statusHost, 10)
 	exp.CreationTimestamp = metav1.Now()
 	f := newSafetyFixture(t, TrafficBackendGateway, exp, interceptor.Funcs{}, older)
-	if conflict, name, err := f.r.checkCanaryConflict(context.Background(), exp); conflict || err != nil {
-		t.Errorf("conflict with %q, error %v; want the host free", name, err)
+	if used, err := f.r.checkHostBudget(context.Background(), exp); err != nil || used != 0 {
+		t.Errorf("budget in use %d, error %v; want the host budget free", used, err)
 	}
 }
 

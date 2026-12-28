@@ -344,7 +344,7 @@ spec:
 			origInternal[name] = routeField(name, "{.spec}")
 		}
 
-		By("creating one experiment per host, both in the group " + tagGroup + " at 50%")
+		By("creating one experiment per host, both in the group " + tagGroup + " at 20%")
 		// The entry experiment runs the propagating app too, so its answer
 		// carries the tag on to the leaf. The leaf runs the default image.
 		entryExtra := fmt.Sprintf("  image: %s\n  config:\n    CALL_URL: %s\n    CALL_HOST: %s\n",
@@ -364,7 +364,7 @@ spec:
   workloadType: Deployment
   replicas: 1
   traffic: split
-  trafficPercent: 50
+  trafficPercent: 20
   host: %[3]s
   experimentGroup: %[4]s
   baselineSelector:

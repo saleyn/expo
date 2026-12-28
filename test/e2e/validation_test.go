@@ -191,7 +191,7 @@ spec:
   branch: feature/test2
   workloadType: Deployment
   traffic: split
-  trafficPercent: 10
+  trafficPercent: 15
   host: %s
   ttl: "1h"
 `, secondExp, testNamespace, host)
@@ -199,16 +199,16 @@ spec:
 			tmpFile2 := fmt.Sprintf("/tmp/exp-%s.yaml", secondExp)
 			cmd = exec.Command("bash", "-c", fmt.Sprintf("cat > %s << 'EOF'\n%s\nEOF\nkubectl apply -f %s", tmpFile2, secondYaml, tmpFile2))
 			_, err = utils.Run(cmd)
-			Expect(err).NotTo(HaveOccurred(), "Should accept second experiment (conflict detected during reconciliation)")
+			Expect(err).NotTo(HaveOccurred(), "Should accept second experiment (budget checked during reconciliation)")
 
-			By("verifying second experiment has TrafficRouted=false with CanaryConflict reason")
+			By("verifying second experiment has TrafficRouted=false with HostBudgetExceeded reason")
 			Eventually(func() string {
 				cmd := exec.Command("kubectl", "get", "experiment", secondExp,
 					"-n", testNamespace,
 					"-o", "jsonpath={.status.conditions[?(@.type==\"TrafficRouted\")].reason}")
 				output, _ := utils.Run(cmd)
 				return output
-			}, time.Minute, time.Second).Should(Equal("CanaryConflict"), "Should have CanaryConflict reason")
+			}, time.Minute, time.Second).Should(Equal("HostBudgetExceeded"), "Should have HostBudgetExceeded reason")
 		})
 	})
 

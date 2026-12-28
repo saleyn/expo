@@ -162,8 +162,8 @@ func TestHoldsHostOver(t *testing.T) {
 	}
 }
 
-// TestHostConflictLeavesTheHolderRunning checks that a newcomer on a taken
-// host is refused, does not disturb the running experiment, and takes the host
+// TestHostConflictLeavesTheHolderRunning checks that a newcomer whose share
+// would push its host over the budget is refused, does not disturb the running experiment, and takes the host
 // once it is free.
 func TestHostConflictLeavesTheHolderRunning(t *testing.T) {
 	first := splitExperiment("experiment-dyn-z-first", statusHost, 10)
@@ -177,8 +177,8 @@ func TestHostConflictLeavesTheHolderRunning(t *testing.T) {
 	f.passOf(first.Name)
 	res, got := f.passOf(second.Name)
 	if cond := meta.FindStatusCondition(got.Status.Conditions, experimentalv1.ConditionTrafficRouted); cond == nil ||
-		cond.Reason != "CanaryConflict" {
-		t.Errorf("TrafficRouted of the newcomer = %+v, want CanaryConflict", cond)
+		cond.Reason != "HostBudgetExceeded" {
+		t.Errorf("TrafficRouted of the newcomer = %+v, want HostBudgetExceeded", cond)
 	}
 	if res.RequeueAfter <= 0 {
 		t.Error("the newcomer's TTL is no longer checked")
@@ -224,7 +224,7 @@ func TestLostHostIsWithdrawn(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, got := f.passOf(exp.Name)
-	wantNotServing(t, got, "CanaryConflict")
+	wantNotServing(t, got, "HostBudgetExceeded")
 	if w := f.weights(); !slices.Equal(w, []int32{1}) {
 		t.Errorf("weights = %v, want no split", w)
 	}

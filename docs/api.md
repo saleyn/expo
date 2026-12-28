@@ -211,8 +211,8 @@ experiment's traffic mode.
 | **True (split/all)** | Service and routing in place. In split mode the message names the backend, for example `(backend: gateway)`, and True means that at least one pod of the experiment is ready. Under the gateway backend, True also means that a parent Gateway accepted the `HTTPRoute` and is `Programmed` for it, and that the listener the route names is `Programmed` too. A parent Gateway object that cannot be found is not `Programmed`, so the experiment waits |
 | **False (pending)** | Waiting for routing configuration to complete |
 | **False (error)** | Traffic routing failed or conflicts detected |
-| **Reason** | One of: `NoTrafficMode`, `SpecInvalid`, `CanaryConflict`, `WorkloadNotReady`, `NoMatchingIngress`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
-| **Watch For** | TrafficRouted=false with reason `CanaryConflict` → an older experiment is using the same host. Reason `SpecInvalid` → a spec error took the experiment out of traffic; see `SpecValid`. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example several `HTTPRoute`s list its host under the gateway backend |
+| **Reason** | One of: `NoTrafficMode`, `SpecInvalid`, `HostBudgetExceeded`, `WorkloadNotReady`, `NoMatchingIngress`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
+| **Watch For** | TrafficRouted=false with reason `HostBudgetExceeded` → the split shares of the experiments on this host, with this one's, exceed 20%. Reason `SpecInvalid` → a spec error took the experiment out of traffic; see `SpecValid`. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example several `HTTPRoute`s list its host under the gateway backend |
 
 In split mode on either backend, `WorkloadNotReady` means that no pod of the
 experiment is ready. A Service without a ready pod would fail every request it
@@ -299,8 +299,8 @@ Message              no pods found matching baseline selector: map[app:nonexiste
 ```
 Name                 TrafficRouted
 Status               False
-Reason               CanaryConflict
-Message              Host api.example.com already in use by experiment experiment-dyn-checkout-v1
+Reason               HostBudgetExceeded
+Message              Host api.example.com has 15% of its 20% traffic budget in use; this experiment needs 10%
 ```
 
 ## Examples
@@ -422,7 +422,8 @@ is staging-eu or staging-us. See
 - Creates the experiment Service and weights the host's traffic through the
   cluster's [traffic backend](#traffic-backends)
 - Requires `host` field (hostname for routing)
-- Only one experiment can use `split` per hostname
+- Several experiments can use `split` on one hostname, within a total of 20% of
+  its traffic across them
 - `trafficPercent` sets the weight (range 0-100); when unset, the weight is 1%
 - Adjust live by patching `trafficPercent`
 - **Match rules for pinning.** Set `spec.match` to send requests that carry a
@@ -744,7 +745,7 @@ Common causes:
 
 - Verify `host` field matches the production Ingress or `HTTPRoute` hostname. The
   reason `NoMatchingIngress` or `NoMatchingRoute` means that none has it
-- Check only one experiment uses `split` per host
+- Check the shares of the `split` experiments on one host add up to 20% or less
 - Confirm pods pass readiness probe: `TrafficRouted` reads `WorkloadNotReady`
   until one pod is ready, and no split routing is written before then
 - Check which backend the manager runs: the `TrafficRouted` message names it

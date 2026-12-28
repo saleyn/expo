@@ -62,10 +62,15 @@ const (
 	experimentSourceLabelKey = "experiment-source"
 )
 
-// errCanaryConflict reports that the experiment's canary host is already used
-// by another experiment. The experiment status is already set to Failed when it
-// is returned, so Reconcile must stop without updating the status again.
-var errCanaryConflict = errors.New("canary host already in use by another experiment")
+// errHostBudget reports that the split traffic already routed to the
+// experiment's host, with this experiment's share, would exceed the per-host
+// budget. The experiment status is already set to Failed when it is returned,
+// so Reconcile must stop without updating the status again.
+var errHostBudget = errors.New("canary host traffic budget exceeded")
+
+// maxHostTrafficPercent is the total share of traffic that the split
+// experiments on one host may take together.
+const maxHostTrafficPercent int32 = 20
 
 // errNotTargeted reports that targetClusters does not list this cluster, unlike
 // a failure to learn the cluster's name.
@@ -484,7 +489,7 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 	setCondition(&exp.Status, experimentalv1.ConditionSpecValid, metav1.ConditionTrue, "Valid", "Experiment specification is valid")
 
 	if err := r.reconcileResources(ctx, exp, baselinePods); err != nil {
-		if errors.Is(err, errCanaryConflict) {
+		if errors.Is(err, errHostBudget) {
 			// The Experiment watch reconciles this one when the
 			// holder of the host changes or goes.
 			return r.requeueIfTTLSet(ctx, exp)
@@ -860,24 +865,26 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 
 	// For split and all modes, traffic routing is required
 	if traffic == experimentalv1.TrafficModeSplit && exp.Spec.Host != nil {
-		conflict, conflictExp, err := r.checkCanaryConflict(ctx, exp)
+		used, err := r.checkHostBudget(ctx, exp)
 		if err != nil {
 			setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, "TrafficError", err.Error())
 			return err
 		}
-		if conflict {
-			// A split written before the other experiment took the host,
-			// or for an earlier host, must not stay beside the holder's.
+		if used+trafficShare(exp) > maxHostTrafficPercent {
+			// A split written before the host ran out of budget must not
+			// stay beside the routing of the others.
 			router := r.trafficRouter()
 			if err := router.CleanupSplit(ctx, exp); err != nil {
-				return fmt.Errorf("failed to remove split routing on a host conflict: %w", err)
+				return fmt.Errorf("failed to remove split routing over the host budget: %w", err)
 			}
 			stopServing(exp)
-			log.Error(nil, "Canary conflict detected", "experiment", exp.Name, "host", *exp.Spec.Host, "conflictingExperiment", conflictExp)
+			msg := fmt.Sprintf("Host %s has %d%% of its %d%% traffic budget in use; this experiment needs %d%%",
+				*exp.Spec.Host, used, maxHostTrafficPercent, trafficShare(exp))
+			log.Error(nil, "Host traffic budget exceeded", "experiment", exp.Name, "host", *exp.Spec.Host, "inUse", used)
 			exp.Status.Phase = experimentalv1.PhaseFailed
-			exp.Status.Message = fmt.Sprintf("Canary conflict: host %s already in use by experiment %s", *exp.Spec.Host, conflictExp)
-			setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, "CanaryConflict", fmt.Sprintf("Host %s already in use by experiment %s", *exp.Spec.Host, conflictExp))
-			return errCanaryConflict
+			exp.Status.Message = msg
+			setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, reasonHostBudgetExceeded, msg)
+			return errHostBudget
 		}
 	}
 
@@ -1161,35 +1168,54 @@ func setCondition(status *experimentalv1.ExperimentStatus, condType string, cond
 	})
 }
 
-// checkCanaryConflict reports whether another split experiment in the namespace
-// that is not stopped, targets this cluster and has no spec error holds exp's
-// host, and its name. The older experiment holds the host, so a new one cannot
-// disturb one that is running. It compares Experiments only, never the routing
-// objects, so the one-experiment-per-host rule holds for every traffic router.
-// A failed list is an error, not the absence of a conflict.
-func (r *ExperimentReconciler) checkCanaryConflict(ctx context.Context,
-	exp *experimentalv1.Experiment) (bool, string, error) {
+// trafficShare is the share of traffic a split experiment asks for, the same
+// value the canary weight takes.
+func trafficShare(exp *experimentalv1.Experiment) int32 {
+	if exp.Spec.TrafficPercent != nil {
+		return *exp.Spec.TrafficPercent
+	}
+	return experimentalv1.DefaultTrafficPercent
+}
+
+// checkHostBudget returns the traffic share that the other split experiments on
+// exp's host already take or will take, which exp's own share is added to. A
+// peer counts when it is running, has no spec error and targets this cluster,
+// and either routes now or is older and not refused: a routed peer holds its
+// share, and an older one has precedence over exp, so the newer one is refused
+// rather than the one already waiting. A peer whose TrafficRouted condition is
+// False, such as one refused by the budget, counts for nothing. It compares
+// Experiments only, never the routing objects. A failed list is an error, not
+// an empty budget.
+func (r *ExperimentReconciler) checkHostBudget(ctx context.Context,
+	exp *experimentalv1.Experiment) (int32, error) {
 	peers, err := r.hostPeers(ctx, exp)
 	if err != nil {
-		return false, "", err
+		return 0, err
 	}
+	var used int32
 	for i := range peers {
 		peer := &peers[i]
-		if !isRunning(peer) || !holdsHostOver(peer, exp) || specRejected(peer) {
+		if !isRunning(peer) || specRejected(peer) {
+			continue
+		}
+		routed := meta.IsStatusConditionTrue(peer.Status.Conditions, experimentalv1.ConditionTrafficRouted)
+		refused := meta.IsStatusConditionFalse(peer.Status.Conditions, experimentalv1.ConditionTrafficRouted)
+		if !routed && (refused || !holdsHostOver(peer, exp)) {
 			continue
 		}
 		// An experiment for other clusters routes nothing here, so it
-		// cannot hold the host. The same Experiments are often synced
-		// to several clusters, each with its own targetClusters.
+		// adds nothing to this cluster's budget. The same Experiments
+		// are often synced to several clusters, each with its own
+		// targetClusters.
 		elsewhere, err := r.validateTargetCluster(ctx, peer)
 		if err != nil {
-			return false, "", err
+			return 0, err
 		}
 		if !elsewhere {
-			return true, peer.Name, nil
+			used += trafficShare(peer)
 		}
 	}
-	return false, "", nil
+	return used, nil
 }
 
 // specRejected reports whether the controller found a spec error in the current
@@ -1908,7 +1934,7 @@ func (r *ExperimentReconciler) isExperimentReady(exp *experimentalv1.Experiment)
 // HTTPRoute, so a cluster without the Gateway API CRDs never watches it.
 //
 // It also adds a run of sweepOtherBackend at startup, and keeps the controller
-// at one worker: checkCanaryConflict compares Experiment specs, which is safe
+// at one worker: checkHostBudget compares Experiment specs, which is safe
 // only while no two experiments are reconciled at once.
 func (r *ExperimentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if err := mgr.Add(manager.RunnableFunc(r.runSweep)); err != nil {

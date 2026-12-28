@@ -64,6 +64,9 @@ const (
 	// reasonCRDsMissing means the cluster stopped serving the HTTPRoute kind
 	// after the manager started.
 	reasonCRDsMissing = "CRDsMissing"
+	// reasonHostBudgetExceeded means the split traffic already routed to the
+	// experiment's host, with its own share, would exceed the per-host budget.
+	reasonHostBudgetExceeded = "HostBudgetExceeded"
 )
 
 // waitingReasons are the reasons that leave an experiment Pending rather than

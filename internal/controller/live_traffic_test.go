@@ -166,8 +166,8 @@ func TestHostCheckReturnsClusterNameError(t *testing.T) {
 			return c.Get(ctx, key, obj, opts...)
 		},
 	}, older)
-	if _, _, err := f.r.checkCanaryConflict(context.Background(), exp); !errors.Is(err, errAPI) {
-		t.Errorf("checkCanaryConflict = %v, want %v", err, errAPI)
+	if _, err := f.r.checkHostBudget(context.Background(), exp); !errors.Is(err, errAPI) {
+		t.Errorf("checkHostBudget = %v, want %v", err, errAPI)
 	}
 }
 

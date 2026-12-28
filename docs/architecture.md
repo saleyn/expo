@@ -130,8 +130,8 @@ flowchart TD
   wl --> mode{traffic}
   mode -- none --> undo1[Undo split routing]
   mode -- all --> undo2[Undo split routing;<br/>pods carry baseline labels]
-  mode -- split --> conflict{host used by<br/>another split?}
-  conflict -- yes --> cfail[Phase Failed,<br/>CanaryConflict]
+  mode -- split --> conflict{host budget<br/>exceeded?}
+  conflict -- yes --> cfail[Phase Failed,<br/>HostBudgetExceeded]
   conflict -- no --> svc[Apply Service] --> podsq{a pod<br/>ready?}
   podsq -- no --> wait[Undo split routing;<br/>Pending, WorkloadNotReady]
   podsq -- yes --> route[Router: weight the host]
@@ -394,15 +394,18 @@ flowchart LR
   i -- no tag --> p2[Production]
 ```
 
-**One experiment per host.** Two split experiments on one host would fight over
-the same weight. The older experiment holds the host, and the reconciler refuses
-the newer one, so a newcomer cannot disturb an experiment that is running. Of
-two created in the same second, the one whose name sorts first holds it. When
-the holder is disabled, deleted, moved to another host or found to have a spec
-error, the refused one is reconciled and takes over. An experiment that targets
-only other clusters does not hold a host in this one. An older experiment that is enabled again, or moved
-to the host, takes it back. The check compares Experiment specs, before any
-router runs, so the rule is the same on every backend. The comparison is safe
+**Shared hosts within a budget.** Several split experiments in one namespace may
+name the same host, each with its own `trafficPercent`. Their shares on one host
+together may not exceed 20%. The reconciler refuses an experiment whose share
+would take the host over that budget, and the refused one does not start
+routing. A peer counts when it is running, has no spec error and targets this
+cluster, and it either routes now or is older than the experiment being checked.
+An experiment refused by the budget counts for nothing, so it never takes budget
+from one that routes. When a peer is disabled, deleted, moved to another host or
+found to have a spec error, the refused experiment is reconciled and takes the
+freed share. An experiment that targets only other clusters adds nothing to this
+cluster's budget. The check compares Experiment specs, before any router runs, so
+the rule is the same on every backend. The comparison is safe
 because the controller runs one worker (`MaxConcurrentReconciles: 1`), so two
 experiments are never reconciled at once; raising it would need a lock or an
 index on the host.

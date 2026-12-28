@@ -133,33 +133,63 @@ var _ = Describe("Traffic router", func() {
 	})
 })
 
-var _ = Describe("Split host conflicts", func() {
-	split := func(name, host string, enabled bool) *experimentalv1.Experiment {
+var _ = Describe("Split host budget", func() {
+	split := func(name, host string, enabled bool, percent int32) *experimentalv1.Experiment {
 		return &experimentalv1.Experiment{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
 			Spec: experimentalv1.ExperimentSpec{
-				Branch:  testBranch,
-				Traffic: experimentalv1.TrafficModeSplit,
-				Host:    new(host),
-				Enabled: new(enabled),
+				Branch:         testBranch,
+				Traffic:        experimentalv1.TrafficModeSplit,
+				Host:           new(host),
+				Enabled:        new(enabled),
+				TrafficPercent: new(percent),
 			},
 		}
 	}
+	// routed is an experiment whose split is applied on its host.
+	routed := func(host string, enabled bool, percent int32) *experimentalv1.Experiment {
+		exp := split("exp-old", host, enabled, percent)
+		exp.Status.Conditions = []metav1.Condition{{
+			Type:               experimentalv1.ConditionTrafficRouted,
+			Status:             metav1.ConditionTrue,
+			Reason:             "Routed",
+			LastTransitionTime: metav1.Now(),
+		}}
+		return exp
+	}
 
-	DescribeTable("one split experiment per host, whatever the router",
-		func(router TrafficRouter, other *experimentalv1.Experiment, wantConflict bool) {
+	// refused is a split that the budget refused, so its condition is False.
+	refused := func(host string, enabled bool, percent int32) *experimentalv1.Experiment {
+		exp := split("exp-old", host, enabled, percent)
+		exp.Status.Conditions = []metav1.Condition{{
+			Type:               experimentalv1.ConditionTrafficRouted,
+			Status:             metav1.ConditionFalse,
+			Reason:             reasonHostBudgetExceeded,
+			LastTransitionTime: metav1.Now(),
+		}}
+		return exp
+	}
+
+	DescribeTable("the routed split experiments on a host use its budget",
+		func(router TrafficRouter, other *experimentalv1.Experiment, wantUsed int32, wantRefused bool) {
 			c := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).WithObjects(other).Build()
 			r := &ExperimentReconciler{Client: c, Scheme: c.Scheme(), Router: router}
-			conflict, name, err := r.checkCanaryConflict(context.Background(), split("exp-new", "api.example.com", true))
+			newcomer := split("exp-new", "api.example.com", true, 10)
+			used, err := r.checkHostBudget(context.Background(), newcomer)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(conflict).To(Equal(wantConflict))
-			if wantConflict {
-				Expect(name).To(Equal(other.Name))
+			Expect(used).To(Equal(wantUsed))
+			if wantRefused {
+				Expect(used + 10).To(BeNumerically(">", maxHostTrafficPercent))
+			} else {
+				Expect(used + 10).To(BeNumerically("<=", maxHostTrafficPercent))
 			}
 		},
-		Entry("same host under nginx", nil, split("exp-old", "api.example.com", true), true),
-		Entry("same host under another router", &recordingRouter{}, split("exp-old", "api.example.com", true), true),
-		Entry("different host", &recordingRouter{}, split("exp-old", "api-alt.example.com", true), false),
-		Entry("same host, other disabled", &recordingRouter{}, split("exp-old", "api.example.com", false), false),
+		Entry("routed share that fits the budget", nil, routed("api.example.com", true, 10), int32(10), false),
+		Entry("routed share that takes the host over the budget under nginx", nil, routed("api.example.com", true, 15), int32(15), true),
+		Entry("routed share over the budget under another router", &recordingRouter{}, routed("api.example.com", true, 15), int32(15), true),
+		Entry("older split that is not routed yet holds budget", nil, split("exp-old", "api.example.com", true, 15), int32(15), true),
+		Entry("split refused by the budget holds none", nil, refused("api.example.com", true, 15), int32(0), false),
+		Entry("different host", &recordingRouter{}, routed("api-alt.example.com", true, 15), int32(0), false),
+		Entry("same host, other disabled", &recordingRouter{}, routed("api.example.com", false, 15), int32(0), false),
 	)
 })

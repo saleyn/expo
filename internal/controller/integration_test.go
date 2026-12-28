@@ -405,7 +405,7 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 
 	Describe("Canary Conflict Detection", func() {
 
-		It("should reject canary when host is already in use", func() {
+		It("should refuse a share that takes the host over its budget", func() {
 			host := "api.example.com"
 			exp1 := &experimentalv1.Experiment{
 				ObjectMeta: metav1.ObjectMeta{
@@ -413,10 +413,11 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 					Namespace: namespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:       "feature/test-1",
-					WorkloadType: experimentalv1.WorkloadTypeDeployment,
-					Traffic:      experimentalv1.TrafficModeSplit,
-					Host:         &host,
+					Branch:         "feature/test-1",
+					WorkloadType:   experimentalv1.WorkloadTypeDeployment,
+					Traffic:        experimentalv1.TrafficModeSplit,
+					Host:           &host,
+					TrafficPercent: new(int32(15)),
 				},
 			}
 
@@ -436,22 +437,23 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 				return updated.Status.Phase
 			}, 10*time.Second, 1*time.Second).Should(Equal(experimentalv1.PhaseRunning))
 
-			By("Creating second experiment with same host")
+			By("Creating second experiment with same host, taking the total to 25%")
 			exp2 := &experimentalv1.Experiment{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test-canary-2",
 					Namespace: namespace,
 				},
 				Spec: experimentalv1.ExperimentSpec{
-					Branch:       "feature/test-2",
-					WorkloadType: experimentalv1.WorkloadTypeDeployment,
-					Traffic:      experimentalv1.TrafficModeSplit,
-					Host:         &host,
+					Branch:         "feature/test-2",
+					WorkloadType:   experimentalv1.WorkloadTypeDeployment,
+					Traffic:        experimentalv1.TrafficModeSplit,
+					Host:           &host,
+					TrafficPercent: new(int32(10)),
 				},
 			}
 			Expect(k8sClient.Create(ctx, exp2)).Should(Succeed())
 
-			By("Verifying second experiment is rejected with conflict error")
+			By("Verifying second experiment is refused by the host budget")
 			Eventually(func() experimentalv1.ExperimentPhase {
 				updated := &experimentalv1.Experiment{}
 				_ = k8sClient.Get(ctx, types.NamespacedName{
@@ -461,13 +463,13 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 				return updated.Status.Phase
 			}, 10*time.Second, 1*time.Second).Should(Equal(experimentalv1.PhaseFailed))
 
-			By("Verifying error message mentions conflict")
+			By("Verifying error message mentions the traffic budget")
 			exp2Updated := &experimentalv1.Experiment{}
 			_ = k8sClient.Get(ctx, types.NamespacedName{
 				Name:      exp2.Name,
 				Namespace: namespace,
 			}, exp2Updated)
-			Expect(exp2Updated.Status.Message).To(ContainSubstring("Canary conflict"))
+			Expect(exp2Updated.Status.Message).To(ContainSubstring("traffic budget"))
 		})
 	})
 
@@ -557,8 +559,8 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 			Expect(routed.Message).To(ContainSubstring("(backend: nginx)"),
 				"the resolved backend is visible on the experiment")
 
-			By("Adjusting traffic percentage live to 50%")
-			newPercent := int32(50)
+			By("Adjusting traffic percentage live to 20%")
+			newPercent := int32(20)
 			// The controller writes status concurrently, for example when it first
 			// sees the pod counts, so re-read and retry on conflict.
 			Expect(retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -573,14 +575,14 @@ var _ = Describe("Experiment Controller Integration Tests", func() {
 				return k8sClient.Update(ctx, current)
 			})).Should(Succeed())
 
-			By("Verifying TrafficServing updated to 50%")
+			By("Verifying TrafficServing updated to 20%")
 			Eventually(func() string {
 				_ = k8sClient.Get(ctx, types.NamespacedName{
 					Name:      exp.Name,
 					Namespace: namespace,
 				}, updated)
 				return updated.Status.TrafficServing
-			}, 10*time.Second, 1*time.Second).Should(Equal("50%"))
+			}, 10*time.Second, 1*time.Second).Should(Equal("20%"))
 		})
 
 		It("should load-balance traffic in all mode (7.2)", func() {

@@ -84,6 +84,18 @@ unchanged.
 - **THEN** `expo_experiment_condition_reason{type="TrafficRouted",status="false",reason="NoMatchingIngress"}`
   for that experiment is valued `1`
 
+### Requirement: Experiment creation time gauge
+
+The controller SHALL expose `expo_experiment_created_timestamp_seconds` as a
+gauge giving the Experiment's creation time in Unix seconds, with one series per
+Experiment carrying its `experiment` and `namespace` labels. The value SHALL NOT
+change while the Experiment exists, so dashboards can rank Experiments by it.
+
+#### Scenario: Creation time is stable
+- **WHEN** an Experiment is created at `2026-12-28T10:00:00Z`
+- **THEN** `expo_experiment_created_timestamp_seconds` for that experiment is
+  valued `1798452000`, on every scrape until the Experiment is deleted
+
 ### Requirement: Traffic split gauge
 
 The controller SHALL expose `expo_experiment_traffic_percent` as a gauge giving

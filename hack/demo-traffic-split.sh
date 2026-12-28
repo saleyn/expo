@@ -2,8 +2,8 @@
 # hack/demo-traffic-split.sh: Expo canary traffic-split demo for screen recording.
 #
 # Creates a split Experiment in a temporary namespace and walks its trafficPercent
-# through 10 → 25 → 50 → 75, sending real HTTP traffic through nginx ingress and
-# updating the Grafana dashboard live.
+# through 5 → 10 → 20 → 30, then drops it to 0, sending real HTTP traffic through
+# nginx ingress and updating the Grafana dashboard live.
 #
 # Run hack/demo-cluster.sh first to create the cluster, install nginx, Prometheus,
 # Grafana, and the production baseline app. Then run this script.
@@ -14,7 +14,7 @@
 # Environment variables:
 #   NAMESPACE          target namespace         (default: expo-demo)
 #   STEP_DELAY         seconds per traffic step (default: 30)
-#   CLEANUP            delete namespace on exit (default: true)
+#   CLEANUP            delete namespace on exit (default: false)
 #   GRAFANA_URL        URL printed in hints     (default: http://localhost:3000)
 #   TRAFFIC_GEN        send HTTP traffic loop   (default: false)
 #   APP_HOST           ingress host:port        (default: localhost:8080)
@@ -31,7 +31,7 @@ NAMESPACE="${NAMESPACE:-expo-demo}"
 NAME="experiment-dyn-demo-canary"
 GRAFANA_URL="${GRAFANA_URL:-http://localhost:3000}"
 STEP_DELAY="${STEP_DELAY:-30}"
-CLEANUP="${CLEANUP:-true}"
+CLEANUP="${CLEANUP:-false}"
 TRAFFIC_GEN="${TRAFFIC_GEN:-false}"
 APP_HOST="${APP_HOST:-localhost:8080}"
 APP_HOST_HEADER="${APP_HOST_HEADER:-demo.example.com}"
@@ -101,7 +101,7 @@ spec:
   replicas: 2
   image: nginx:stable-alpine
   traffic: split
-  trafficPercent: 10
+  trafficPercent: 5
   host: ${APP_HOST_HEADER}
   ttl: "1h"
   config:
@@ -253,17 +253,19 @@ run_demo() {
   print_dashboard_hint
   start_traffic_gen
 
-  local steps=(10 25 50 75)
+  local steps=(5 10 20 30)
   for pct in "${steps[@]}"; do
     set_traffic "$pct"
     info "Holding at ${pct}% for ${STEP_DELAY}s."
     sleep "$STEP_DELAY"
   done
 
+  set_traffic 0
+
   stop_traffic_gen
 
   step "Demo complete"
-  ok "Experiment ${NAME} is now serving 75% of traffic."
+  ok "Experiment ${NAME} was rolled back to 0% of traffic."
   echo
   info "Next steps:"
   info "  Full rollout:  kubectl patch experiment ${NAME} -n ${NAMESPACE} --type=merge -p '{\"spec\":{\"trafficPercent\":100}}'"
@@ -309,7 +311,7 @@ main() {
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
   echo "  Namespace:    ${NAMESPACE}"
   echo "  Experiment:   ${NAME}"
-  echo "  Steps:        10 → 25 → 50 → 75%  (${STEP_DELAY}s each)"
+  echo "  Steps:        5 → 10 → 20 → 30% (${STEP_DELAY}s each), then 0%"
   echo "  Traffic gen:  ${TRAFFIC_GEN}  (${APP_HOST_HEADER} via ${APP_HOST})"
   echo "  Grafana:      ${GRAFANA_URL}"
   echo "  Cleanup:      ${CLEANUP}"

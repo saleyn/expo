@@ -14,11 +14,18 @@
 #
 # Usage:
 #   hack/demo-cluster.sh
+#   hack/demo-cluster.sh --scrape-interval 10s
 #   hack/demo-cluster.sh --teardown
 #
 # Variables:
-#   CLUSTER_NAME  k3d cluster name         (default: expo-demo)
-#   IMG           controller image tag     (default: localhost/expo:demo)
+#   CLUSTER_NAME     k3d cluster name         (default: expo-demo)
+#   IMG              controller image tag     (default: localhost/expo:demo)
+#   SCRAPE_INTERVAL  Prometheus scrape period (default: 5s)
+#
+# Options:
+#   --scrape-interval <duration>  how often Prometheus scrapes the metrics,
+#                                 e.g. 5s, 10s or 1m; overrides SCRAPE_INTERVAL
+#   --teardown                    remove the cluster
 #
 # Prerequisites: k3d, helm, kubectl, podman or docker, make
 
@@ -32,6 +39,7 @@ INGRESS_NGINX_VERSION="4.10.1"
 # --- config -----------------------------------------------------------------
 CLUSTER_NAME="${CLUSTER_NAME:-expo-demo}"
 IMG="${IMG:-localhost/expo:demo}"
+SCRAPE_INTERVAL="${SCRAPE_INTERVAL:-5s}"
 KUBECONFIG_DIR="${KUBECONFIG_DIR:-/tmp}"
 KUBECONFIG="${KUBECONFIG_DIR}/kubeconfig-${CLUSTER_NAME}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -168,6 +176,7 @@ install_monitoring() {
   step "Installing kube-prometheus-stack ${KUBE_PROM_VERSION}"
   if helm status monitoring -n monitoring &>/dev/null 2>&1; then
     ok "already installed; skipping"
+    warn "The scrape interval of an existing install is not changed; use helm upgrade to change it"
     return 0
   fi
   helm install monitoring prometheus-community/kube-prometheus-stack \
@@ -176,6 +185,7 @@ install_monitoring() {
     --set grafana.adminPassword=admin \
     --set prometheus.prometheusSpec.serviceMonitorSelectorNilUsesHelmValues=false \
     --set prometheus.prometheusSpec.podMonitorSelectorNilUsesHelmValues=false \
+    --set prometheus.prometheusSpec.scrapeInterval="${SCRAPE_INTERVAL}" \
     --wait --timeout 15m
   ok "Prometheus + Grafana ready"
 }
@@ -440,11 +450,27 @@ print_instructions() {
 # ---------------------------------------------------------------------------
 
 main() {
-  if [[ "${1:-}" == "--teardown" ]]; then
-    check_deps
-    teardown
-    exit 0
-  fi
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --teardown)
+        check_deps
+        teardown
+        exit 0
+        ;;
+      --scrape-interval)
+        [[ $# -ge 2 ]] || die "--scrape-interval needs a duration, e.g. 5s"
+        SCRAPE_INTERVAL="$2"
+        shift
+        ;;
+      *)
+        die "Unknown option: $1 (see the usage at the top of this script)"
+        ;;
+    esac
+    shift
+  done
+
+  [[ "${SCRAPE_INTERVAL}" =~ ^[0-9]+(ms|s|m|h)$ ]] \
+    || die "SCRAPE_INTERVAL must be a Prometheus duration such as 5s, got ${SCRAPE_INTERVAL}"
 
   echo
   echo "${BOLD}Expo Demo Cluster Setup${RESET}"
@@ -453,6 +479,7 @@ main() {
   echo "  Image:            ${IMG}"
   echo "  prometheus-stack: ${KUBE_PROM_VERSION}"
   echo "  ingress-nginx:    ${INGRESS_NGINX_VERSION}"
+  echo "  scrape interval:  ${SCRAPE_INTERVAL}"
   echo "  KUBECONFIG:       ${KUBECONFIG}"
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 

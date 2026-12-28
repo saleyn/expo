@@ -68,6 +68,14 @@ var (
 		"Reason of an Experiment status condition. Always 1; the type, status and reason labels hold the condition.",
 		[]string{labelValueExperiment, labelNamespace, "type", "status", "reason"}, nil)
 
+	// experimentCreatedDesc gives the creation time of each Experiment. It is
+	// stable for the Experiment's life, so dashboards can rank Experiments by
+	// it without the ranking changing on every scrape.
+	experimentCreatedDesc = prometheus.NewDesc(
+		"expo_experiment_created_timestamp_seconds",
+		"Creation time of an Experiment, in Unix seconds. Always set once the Experiment exists.",
+		[]string{labelValueExperiment, labelNamespace}, nil)
+
 	experimentTrafficPercentDesc = prometheus.NewDesc(
 		"expo_experiment_traffic_percent",
 		"Traffic share served by a split Experiment, from 0 to 100.",
@@ -89,6 +97,7 @@ func (c *ExperimentCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- experimentInfoDesc
 	ch <- experimentConditionDesc
 	ch <- experimentConditionReasonDesc
+	ch <- experimentCreatedDesc
 	ch <- experimentTrafficPercentDesc
 	ch <- experimentPodsReadyDesc
 	ch <- experimentPodsDesiredDesc
@@ -132,6 +141,8 @@ func collectExperiment(ch chan<- prometheus.Metric, exp *experimentalv1.Experime
 	}
 	ch <- prometheus.MustNewConstMetric(experimentInfoDesc, prometheus.GaugeValue, 1,
 		name, ns, exp.Spec.Branch, string(exp.Spec.WorkloadType), traffic, string(exp.Status.Phase), group)
+	ch <- prometheus.MustNewConstMetric(experimentCreatedDesc, prometheus.GaugeValue,
+		float64(exp.CreationTimestamp.Unix()), name, ns)
 
 	for _, cond := range exp.Status.Conditions {
 		status := strings.ToLower(string(cond.Status))

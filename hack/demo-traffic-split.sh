@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # hack/demo-traffic-split.sh: Expo canary traffic-split demo for screen recording.
 #
-# Creates a split Experiment in a temporary namespace and walks its trafficPercent
-# through 5 → 10 → 20 → 30, then drops it to 0, sending real HTTP traffic through
-# nginx ingress and updating the Grafana dashboard live.
+# Walks an Experiment's trafficPercent through 5 → 10 → 20 → 30, then drops it
+# to 0, sending real HTTP traffic through nginx ingress and updating the Grafana
+# dashboard live. With no argument it creates the demo canary first. With an
+# experiment name it targets that existing Experiment and creates nothing.
 #
 # Run hack/demo-cluster.sh first to create the cluster, install nginx, Prometheus,
 # Grafana, and the production baseline app. Then run this script.
@@ -23,12 +24,18 @@
 #
 # Usage:
 #   hack/demo-traffic-split.sh
+#   hack/demo-traffic-split.sh <name>      (existing experiment-dyn-<name>)
 #   TRAFFIC_GEN=true STEP_DELAY=30 hack/demo-traffic-split.sh
+#   hack/demo-traffic-split.sh --help
+#
+# Options:
+#   -h, --help         show this usage and exit
 
 set -euo pipefail
 
 NAMESPACE="${NAMESPACE:-expo-demo}"
 NAME="experiment-dyn-demo-canary"
+EXISTING=""
 GRAFANA_URL="${GRAFANA_URL:-http://localhost:3000}"
 STEP_DELAY="${STEP_DELAY:-30}"
 CLEANUP="${CLEANUP:-false}"
@@ -268,6 +275,7 @@ run_demo() {
   ok "Experiment ${NAME} was rolled back to 0% of traffic."
   echo
   info "Next steps:"
+  info "  More than 30%: first raise the budget with 'kubectl annotate ingress production-app -n ${NAMESPACE} --overwrite expo.aleynikov.org/max-traffic-percent=100'"
   info "  Full rollout:  kubectl patch experiment ${NAME} -n ${NAMESPACE} --type=merge -p '{\"spec\":{\"trafficPercent\":100}}'"
   info "  Rollback:      kubectl patch experiment ${NAME} -n ${NAMESPACE} --type=merge -p '{\"spec\":{\"trafficPercent\":0}}'"
   info "  Disable:       kubectl patch experiment ${NAME} -n ${NAMESPACE} --type=merge -p '{\"spec\":{\"enabled\":false}}'"
@@ -293,7 +301,9 @@ cleanup() {
   local status=$?
   trap - EXIT
   stop_traffic_gen
-  if [[ "${CLEANUP}" == "true" ]]; then
+  if [[ -n "${EXISTING}" ]]; then
+    info "Experiment ${NAME} and namespace ${NAMESPACE} left in place (existing experiment)."
+  elif [[ "${CLEANUP}" == "true" ]]; then
     echo
     step "Cleaning up namespace ${NAMESPACE}"
     kubectl delete namespace "$NAMESPACE" --ignore-not-found
@@ -305,12 +315,70 @@ cleanup() {
   exit "$status"
 }
 
+usage() {
+  cat <<'USAGE'
+Usage: hack/demo-traffic-split.sh [<name>] [-h|--help]
+
+Walks the trafficPercent of a split Experiment through 5, 10, 20 and 30, then
+sets it to 0. Run hack/demo-cluster.sh first.
+
+Without <name>, creates the demo canary experiment-dyn-demo-canary. With <name>,
+targets the existing Experiment experiment-dyn-<name>, which must exist; the
+name gets the experiment-dyn- prefix when it is missing. Targeting an existing
+Experiment never deletes the namespace, even with CLEANUP=true.
+
+The namespace is kept at exit unless CLEANUP=true and the demo created it.
+
+Options:
+  -h, --help   show this usage and exit
+
+Environment variables:
+  NAMESPACE        target namespace         (default: expo-demo)
+  STEP_DELAY       seconds per traffic step (default: 30)
+  CLEANUP          delete namespace on exit (default: false)
+  GRAFANA_URL      URL printed in hints     (default: http://localhost:3000)
+  TRAFFIC_GEN      send HTTP traffic loop   (default: false)
+  APP_HOST         ingress host:port        (default: localhost:8080)
+  APP_HOST_HEADER  HTTP Host header         (default: demo.example.com)
+  TRAFFIC_RPS      requests per second      (default: 5)
+USAGE
+}
+
 main() {
+  local target=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -h|--help)
+        usage
+        exit 0
+        ;;
+      -*)
+        usage >&2
+        die "Unknown option: $1"
+        ;;
+      *)
+        [[ -z "${target}" ]] || die "Give at most one Experiment name, got '${target}' and '$1'"
+        target="$1"
+        ;;
+    esac
+    shift
+  done
+
+  if [[ -n "${target}" ]]; then
+    case "${target}" in
+      experiment-dyn-*) NAME="${target}" ;;
+      *) NAME="experiment-dyn-${target}" ;;
+    esac
+    [[ "${NAME}" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ && ${#NAME} -le 63 ]] \
+      || die "Experiment name must be a lowercase DNS label up to 63 characters, got '${NAME}'"
+    EXISTING=true
+  fi
+
   echo
   echo "${BOLD}Expo Traffic-Split Demo${RESET}"
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
   echo "  Namespace:    ${NAMESPACE}"
-  echo "  Experiment:   ${NAME}"
+  echo "  Experiment:   ${NAME}$([[ -n "${EXISTING}" ]] && echo " (existing)")"
   echo "  Steps:        5 → 10 → 20 → 30% (${STEP_DELAY}s each), then 0%"
   echo "  Traffic gen:  ${TRAFFIC_GEN}  (${APP_HOST_HEADER} via ${APP_HOST})"
   echo "  Grafana:      ${GRAFANA_URL}"
@@ -320,10 +388,17 @@ main() {
   check_prereqs
   trap cleanup EXIT
 
-  create_namespace
-  apply_experiment
+  if [[ -n "${EXISTING}" ]]; then
+    step "Checking experiment ${NAME}"
+    kubectl get experiment "${NAME}" -n "${NAMESPACE}" &>/dev/null \
+      || die "Experiment ${NAME} not found in ${NAMESPACE}; create it with hack/demo-cluster.sh --add-experiment ${target}"
+    ok "found ${NAME} in ${NAMESPACE}"
+  else
+    create_namespace
+    apply_experiment
+  fi
   wait_for_running
   run_demo
 }
 
-main
+main "$@"

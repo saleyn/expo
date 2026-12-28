@@ -227,7 +227,7 @@ Replace `value` with the name your Prometheus datasource has in Grafana.
 ## 8. Run the traffic-split demo
 
 `hack/demo-traffic-split.sh` creates a canary experiment and steps its traffic
-through 10 → 25 → 50 → 75% while the Grafana dashboard updates in real time.
+through 5 → 10 → 20 → 30%, then back to 0, while the Grafana dashboard updates in real time.
 It is designed to be run live during a demo or recorded for documentation.
 
 ```bash
@@ -244,7 +244,7 @@ The script:
 4. Patches `status.trafficServing` to simulate backend feedback, making
    `expo_experiment_traffic_percent` visible in Grafana immediately without
    needing a live Ingress or Gateway.
-5. Removes the namespace when done (`CLEANUP=false` to keep it for inspection).
+5. Keeps the namespace for inspection (`CLEANUP=true` removes it at exit).
 
 > **Note.** In a cluster without a live traffic backend the controller holds the
 > experiment in `Pending` because no backend can confirm the split. The script
@@ -294,11 +294,13 @@ count:
 
 ```
 [traffic] total=100   production= 90%  canary= 10%
-[traffic] total=120   production= 75%  canary= 25%
+[traffic] total=120   production= 80%  canary= 20%
 ```
 
-The `Traffic Split %` panel in Grafana rises from 10 → 25 → 50 → 75 as the
-demo runs. The `Pods Ready / Desired` panel shows 2/2 for the experiment pod
+The `Traffic Split %` panel in Grafana rises from 5 → 10 → 20 → 30 as the
+demo runs. The 30% step is over the default
+[traffic budget of a host](api.md#traffic-budget-of-a-host), so
+`hack/demo-cluster.sh` annotates the production Ingress with a budget of 30. The `Pods Ready / Desired` panel shows 2/2 for the experiment pod
 throughout.
 
 ### Variable reference
@@ -310,7 +312,7 @@ throughout.
 | `APP_HOST` | `localhost:8080` | Ingress host:port |
 | `APP_HOST_HEADER` | `demo.example.com` | HTTP `Host` header |
 | `STEP_DELAY` | `30` | Seconds to hold each traffic level |
-| `CLEANUP` | `true` | Delete the namespace when the script exits |
+| `CLEANUP` | `false` | Delete the namespace when the script exits |
 | `GRAFANA_URL` | `http://localhost:3000` | URL printed in the console |
 
 ### Teardown

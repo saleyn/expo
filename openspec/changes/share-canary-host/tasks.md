@@ -35,13 +35,13 @@
 
 ## 3. gateway backend: several weighted backends
 
-- [ ] 3.1 Add each split Experiment's weighted backend to every rule of the host's
+- [x] 3.1 Add each split Experiment's weighted backend to every rule of the host's
   HTTPRoute, leaving the production remainder; verify a unit test checks 5+10 gives
   85% production.
-- [ ] 3.2 Remove only the disabled Experiment's backend and restore the route when
+- [x] 3.2 Remove only the disabled Experiment's backend and restore the route when
   the last one is removed; verify an envtest spec for one Experiment's disable
   leaves the other's backend in place.
-- [ ] 3.3 Document the gateway weights for shared hosts; verify the doc shows the
+- [x] 3.3 Document the gateway weights for shared hosts; verify the doc shows the
   weight arithmetic.
 
 ## 4. Integration checks

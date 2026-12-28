@@ -65,6 +65,17 @@ backends keep the remainder. Changes are written with the same
 `expo.aleynikov.org/split` annotation the controller already records, so
 restoring the route on disable removes only that Experiment's backend.
 
+The annotation keeps the original weights once and adds an entry per Experiment
+(percentage, match, group). Each write restores the platform's rules from it and
+applies all entries again in order of name, so weights always derive from the
+original ones and the result does not depend on which Experiment is reconciled.
+That matters because each write starts another pass through the route watch. An
+entry whose Experiment no longer holds a share is dropped by any pass, so a new
+Experiment never adds to one that has stopped. A record from an earlier release
+has no entries; its own Experiment rewrites it, and others wait for that. After
+a rollback, an earlier release cleans up only the first Experiment of a shared
+route, so shared hosts should be reduced to one Experiment first.
+
 **D3. Budget check at routing start, in the reconcile path.** `checkCanaryConflict`
 becomes a budget check: it sums the `trafficPercent` of the active split peers
 on the host and refuses the Experiment when the sum plus its own share exceeds
@@ -96,9 +107,9 @@ status, read live because the cache may lag the previous pass. It is safe only w
 ## Migration Plan
 
 No data migration. Existing single-Experiment hosts keep their routing. Rollout
-is a controller upgrade. Rollback: roll the controller back, then delete the
-splitter Deployment and Service the new version created; the canary Ingress
-returns to targeting the experiment Service.
+is a controller upgrade. Rollback: leave one split Experiment per host, so the
+controller deletes its splitters and restores single-Experiment routing, then
+roll the controller back.
 
 ## Open Questions
 

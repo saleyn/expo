@@ -17,6 +17,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -280,10 +281,18 @@ var _ = Describe("Gateway traffic router", func() {
 		Expect(route.Annotations).NotTo(HaveKey(annotationSplit))
 	})
 
-	It("should refuse a route that another experiment weights, or weights it cannot express", func() {
+	It("should refuse a route that an earlier release weighted for another experiment, or weights it cannot express", func() {
 		createRoute(ctx, "gw-taken", "gw-taken.example.com", pathRule("/", prodRef("prod", nil)))
 		Expect(router.ReconcileSplit(ctx, splitExperiment("experiment-dyn-gw-first", "gw-taken.example.com", 10))).To(Succeed())
-		err := router.ReconcileSplit(ctx, splitExperiment("experiment-dyn-gw-second", "gw-taken.example.com", 10))
+		// A record of an earlier release does not say what share its experiment has.
+		taken := getRoute(ctx, "gw-taken")
+		rec := readSplitRecord(taken)
+		rec.Splits = nil
+		data, err := json.Marshal(rec)
+		Expect(err).NotTo(HaveOccurred())
+		taken.Annotations[annotationSplit] = string(data)
+		Expect(k8sClient.Update(ctx, taken)).To(Succeed())
+		err = router.ReconcileSplit(ctx, splitExperiment("experiment-dyn-gw-second", "gw-taken.example.com", 10))
 		Expect(isConfigError(err)).To(BeTrue())
 		Expect(err.Error()).To(ContainSubstring("already weighted for experiment experiment-dyn-gw-first"))
 
@@ -292,6 +301,32 @@ var _ = Describe("Gateway traffic router", func() {
 		Expect(isConfigError(err)).To(BeTrue())
 		Expect(err.Error()).To(ContainSubstring("weights sum to 20000"))
 		Expect(getRoute(ctx, heavy.Name).ResourceVersion).To(Equal(heavy.ResourceVersion))
+	})
+
+	It("should take one experiment off a shared route and leave the other", func() {
+		platform := createRoute(ctx, "gw-shared", "gw-shared.example.com",
+			pathRule("/api", prodRef("prod-a", new(int32(3))), prodRef("prod-b", new(int32(1)))),
+			pathRule("/", prodRef("prod-a", nil)))
+		first := splitExperiment("experiment-dyn-gw-one", "gw-shared.example.com", 5)
+		second := splitExperiment("experiment-dyn-gw-two", "gw-shared.example.com", 10)
+		route := getRoute(ctx, "gw-shared")
+		Expect(applySplit(route, first)).To(Succeed())
+		Expect(applySplit(route, second)).To(Succeed())
+		Expect(k8sClient.Update(ctx, route)).To(Succeed())
+		route = getRoute(ctx, "gw-shared")
+		Expect(ruleWeights(route.Spec.Rules[0])).To(Equal([]int32{255, 85, 20, 40}))
+		Expect(ruleWeights(route.Spec.Rules[1])).To(Equal([]int32{85, 5, 10}))
+
+		Expect(router.CleanupSplit(ctx, first)).To(Succeed())
+		route = getRoute(ctx, "gw-shared")
+		Expect(ruleWeights(route.Spec.Rules[0])).To(Equal([]int32{270, 90, 40}))
+		Expect(ruleWeights(route.Spec.Rules[1])).To(Equal([]int32{90, 10}))
+		Expect(readSplitRecord(route).experiments()).To(Equal([]string{second.Name}))
+
+		Expect(router.CleanupSplit(ctx, second)).To(Succeed())
+		route = getRoute(ctx, "gw-shared")
+		Expect(route.Spec).To(Equal(platform.Spec))
+		Expect(route.Annotations).NotTo(HaveKey(annotationSplit))
 	})
 
 	It("should restore the old route when the host changes", func() {

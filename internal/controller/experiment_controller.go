@@ -2108,7 +2108,7 @@ func routeParentsGateway(route *gatewayv1.HTTPRoute, gw *gatewayv1.Gateway) bool
 	return false
 }
 
-// experimentsForRoute maps an HTTPRoute to the experiments it concerns: the one
+// experimentsForRoute maps an HTTPRoute to the experiments it concerns: those
 // its split record names, and the split experiments in its namespace whose host
 // it lists.
 func (r *ExperimentReconciler) experimentsForRoute(ctx context.Context, obj client.Object) []reconcile.Request {
@@ -2117,8 +2117,8 @@ func (r *ExperimentReconciler) experimentsForRoute(ctx context.Context, obj clie
 		return nil
 	}
 	names := map[string]bool{}
-	if rec := readSplitRecord(route); rec != nil {
-		names[rec.Experiment] = true
+	for _, name := range readSplitRecord(route).experiments() {
+		names[name] = true
 	}
 	experiments := &experimentalv1.ExperimentList{}
 	if err := r.List(ctx, experiments, client.InNamespace(route.Namespace)); err != nil {

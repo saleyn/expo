@@ -388,11 +388,20 @@ flowchart LR
 - In every rule with backends, each production weight `w` becomes `w × (100 −
   p)` and the experiment Service is added at `p × W`, where `W` is the rule's
   total. The experiment gets `p`% of each rule and production keeps its ratios.
+- Several experiments on one host each add their own backend at their own `p ×
+  W`, and production weights become `w × (100 − S)`, where `S` is the sum of the
+  percentages. With experiments at 5 and 10, a rule with one production backend
+  of weight 1 gets the weights 85, 5 and 10. When one leaves, the others keep
+  their weights and production gets its part back. A request that the `match` of
+  two experiments selects goes to the one whose name sorts first.
 - `match` adds one rule per weighted rule, named `expo-NAME-n`, that copies the
   rule's matches and adds the header (or a `Cookie` regular expression), so
   Gateway API prefers it for matching requests.
 - The original weights go into the route's `expo.aleynikov.org/split`
-  annotation, with a hash of each rule's matches. `CleanupSplit` removes the
+  annotation, with a hash of each rule's matches and the percentage, match and
+  group of each experiment. An annotation that an earlier release wrote is still
+  read; another experiment can join once the one it names has been reconciled,
+  which happens when the new release starts. `CleanupSplit` removes the
   experiment's backends and rules and restores those weights. It finds each rule
   by its hash, so rules that someone adds, removes or reorders meanwhile do not
   shift the weights onto another rule. For a rule whose matches changed, it

@@ -161,26 +161,13 @@ func (r *ExperimentReconciler) sweepRouteSplits(ctx context.Context) error {
 }
 
 // splitExperimentsOn returns the names of the experiments that changed route:
-// the one its split record names, and those whose rules it carries, named
-// expo-NAME-N.
+// those its split record names, and those whose rules it carries.
 func splitExperimentsOn(route *gatewayv1.HTTPRoute) []string {
-	var names []string
-	if rec := readSplitRecord(route); rec != nil && rec.Experiment != "" {
-		names = append(names, rec.Experiment)
-	}
+	names := readSplitRecord(route).experiments()
 	for _, rule := range route.Spec.Rules {
-		if rule.Name == nil {
-			continue
+		if name := ruleExperiment(rule); name != "" {
+			names = append(names, name)
 		}
-		rest, ok := strings.CutPrefix(string(*rule.Name), "expo-")
-		if !ok {
-			continue
-		}
-		cut := strings.LastIndexByte(rest, '-')
-		if cut <= 0 || !isDigits(rest[cut+1:]) {
-			continue
-		}
-		names = append(names, rest[:cut])
 	}
 	return names
 }

@@ -542,6 +542,10 @@ would get no traffic. The controller edits the production route instead:
   experiment gets `trafficPercent`% of every path the route serves, as with the
   nginx canary, and production backends keep their ratios. Redirect rules are
   left alone.
+- When several experiments share the host, each has its own backend at its own
+  `trafficPercent × W`, and production weights become `w × (100 − S)`, where `S`
+  is the sum of the percentages. For example, experiments at 5 and 10 turn a
+  production weight of 1 into 85, next to 5 and 10.
 - `match` adds, for each weighted rule, a rule named `expo-<name>-<n>` that
   copies the rule's matches with the header added and routes only to the
   experiment. The copy has one more header match, so Gateway API prefers it for

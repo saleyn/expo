@@ -100,7 +100,7 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 4,
+        "h": 3,
         "w": 3,
         "x": 0,
         "y": 0
@@ -165,7 +165,7 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 4,
+        "h": 3,
         "w": 3,
         "x": 3,
         "y": 0
@@ -229,7 +229,7 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 4,
+        "h": 3,
         "w": 3,
         "x": 6,
         "y": 0
@@ -294,7 +294,7 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 4,
+        "h": 3,
         "w": 3,
         "x": 9,
         "y": 0
@@ -359,7 +359,7 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 4,
+        "h": 3,
         "w": 3,
         "x": 12,
         "y": 0
@@ -423,7 +423,7 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 4,
+        "h": 3,
         "w": 6,
         "x": 18,
         "y": 0
@@ -532,7 +532,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 4
+        "y": 3
       },
       "id": 7,
       "title": "Experiment Lifetime",
@@ -548,10 +548,10 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 4,
+        "h": 2,
         "w": 24,
         "x": 0,
-        "y": 5
+        "y": 4
       },
       "options": {
         "mergeValues": false,
@@ -641,7 +641,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 9
+        "y": 6
       },
       "id": 9,
       "title": "Traffic Splitting",
@@ -660,7 +660,7 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 10
+        "y": 7
       },
       "options": {
         "legend": {
@@ -751,7 +751,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 10
+        "y": 7
       },
       "options": {
         "legend": {
@@ -866,7 +866,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 19
+        "y": 16
       },
       "id": 12,
       "title": "Pod Health",
@@ -885,7 +885,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 20
+        "y": 17
       },
       "options": {
         "legend": {
@@ -1007,7 +1007,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 20
+        "y": 17
       },
       "options": {
         "legend": {
@@ -1130,7 +1130,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 28
+        "y": 25
       },
       "id": 15,
       "title": "Experiment Fleet",
@@ -1149,7 +1149,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 29
+        "y": 26
       },
       "options": {
         "cellHeight": "sm",
@@ -1346,7 +1346,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 37
+        "y": 34
       },
       "id": 17,
       "title": "Active Condition Failures",
@@ -1365,7 +1365,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 38
+        "y": 35
       },
       "options": {
         "cellHeight": "sm",
@@ -1522,7 +1522,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 46
+        "y": 43
       },
       "id": 19,
       "title": "Lifecycle Events",
@@ -1541,7 +1541,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 47
+        "y": 44
       },
       "options": {
         "legend": {
@@ -1631,7 +1631,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 47
+        "y": 44
       },
       "options": {
         "legend": {
@@ -1721,7 +1721,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 47
+        "y": 44
       },
       "options": {
         "legend": {
@@ -1804,7 +1804,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 55
+        "y": 52
       },
       "id": 23,
       "title": "Controller Health",
@@ -1820,7 +1820,7 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 2,
+        "h": 1,
         "w": 3,
         "x": 15,
         "y": 0
@@ -1875,7 +1875,7 @@
         "h": 2,
         "w": 3,
         "x": 15,
-        "y": 2
+        "y": 1
       },
       "options": {
         "colorMode": "value",
@@ -1927,7 +1927,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 56
+        "y": 53
       },
       "options": {
         "legend": {
@@ -2019,7 +2019,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 56
+        "y": 53
       },
       "options": {
         "legend": {
@@ -2187,5 +2187,5 @@
   "timezone": "browser",
   "title": "Expo Controller",
   "uid": "expo-controller-v1",
-  "version": 5
+  "version": 6
 }

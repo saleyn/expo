@@ -84,19 +84,17 @@ func (n *nginxRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.Ex
 		if err := n.deleteShared(ctx, exp.Namespace, host); err != nil {
 			return err
 		}
+		if err := n.removeCanaries(ctx, exp.Namespace, host, exp); err != nil {
+			return err
+		}
 		return n.applyCanary(ctx, exp, exp.Spec.Match, share)
 	}
 	backends, err := n.sharedBackends(ctx, host, members, exp)
 	if err != nil {
 		return err
 	}
+	// With a share of 0 there is nothing to route to exp.
 	inGroup := slices.ContainsFunc(backends, func(b splitBackend) bool { return b.exp == exp })
-	if !inGroup {
-		// The share is 0, so there is nothing to route to exp.
-		if err := n.deleteCanary(ctx, n.r.reader(), exp); err != nil {
-			return err
-		}
-	}
 	direct, err := n.reconcileHost(ctx, exp.Namespace, host, backends)
 	if err != nil {
 		return err
@@ -260,18 +258,18 @@ func shapeForHost(ingresses []networkingv1.Ingress, host string) ingressShape {
 // The Ingress is owned and labelled, so it is looked up in the cache, and an
 // experiment without one costs no API call.
 func (n *nginxRouter) CleanupSplit(ctx context.Context, exp *experimentalv1.Experiment) error {
-	if err := n.deleteCanary(ctx, n.r.Client, exp); err != nil {
+	if err := n.deleteCanary(ctx, exp); err != nil {
 		return err
 	}
 	return n.leaveShared(ctx, exp, "")
 }
 
-// deleteCanary deletes exp's own canary Ingress if reader finds one. A missing
-// Ingress is not an error.
-func (n *nginxRouter) deleteCanary(ctx context.Context, reader client.Reader, exp *experimentalv1.Experiment) error {
+// deleteCanary deletes exp's own canary Ingress. A missing Ingress is not an
+// error.
+func (n *nginxRouter) deleteCanary(ctx context.Context, exp *experimentalv1.Experiment) error {
 	ingress := &networkingv1.Ingress{}
 	key := types.NamespacedName{Name: ingressNameFor(exp), Namespace: exp.Namespace}
-	if err := reader.Get(ctx, key, ingress); err != nil {
+	if err := n.r.Get(ctx, key, ingress); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil
 		}

@@ -46,10 +46,10 @@
 
 ## 4. Integration checks
 
-- [ ] 4.1 Run `make test` and confirm the full controller suite passes (requires the
+- [x] 4.1 Run `make test` and confirm the full controller suite passes (requires the
   port 8080 conflict with the demo cluster to be resolved, or the suite run on a
   machine without the demo cluster).
-- [ ] 4.2 Run `openspec validate share-canary-host --strict` and confirm it passes.
+- [x] 4.2 Run `openspec validate share-canary-host --strict` and confirm it passes.
 - [ ] 4.3 On expo-demo, create two split Experiments on one host (5% and 10%) and
   confirm the splitter splits traffic about 5:10 under nginx, then confirm the
   budget refuses a third at 10%.

@@ -74,10 +74,7 @@ func (r *ExperimentReconciler) sweepCanaryIngresses(ctx context.Context) error {
 	}
 	for i := range list.Items {
 		ing := &list.Items[i]
-		owner := metav1.GetControllerOf(ing)
-		if owner == nil || owner.Kind != "Experiment" ||
-			!strings.HasPrefix(owner.APIVersion, experimentalv1.GroupVersion.Group+"/") ||
-			!strings.HasSuffix(ing.Name, "-canary") {
+		if _, ok := canaryOwner(ing); !ok {
 			continue
 		}
 		if err := r.Delete(ctx, ing); err != nil && !apierrors.IsNotFound(err) {
@@ -87,6 +84,18 @@ func (r *ExperimentReconciler) sweepCanaryIngresses(ctx context.Context) error {
 			"ingress", ing.Name, "namespace", ing.Namespace)
 	}
 	return r.sweepSplitters(ctx)
+}
+
+// canaryOwner returns the name of the experiment that ing is the canary of. ok is
+// false for any other Ingress, such as a canary of synced mode, which Git owns.
+func canaryOwner(ing *networkingv1.Ingress) (name string, ok bool) {
+	owner := metav1.GetControllerOf(ing)
+	if owner == nil || owner.Kind != "Experiment" ||
+		!strings.HasPrefix(owner.APIVersion, experimentalv1.GroupVersion.Group+"/") ||
+		!strings.HasSuffix(ing.Name, "-canary") {
+		return "", false
+	}
+	return owner.Name, true
 }
 
 // sweepSplitters deletes the splitters of shared hosts. No experiment owns them,

@@ -320,12 +320,18 @@ func (n *nginxRouter) reconcileHost(ctx context.Context, namespace, host string,
 	backends []splitBackend) (direct *experimentalv1.Experiment, err error) {
 	switch len(backends) {
 	case 0:
-		return nil, n.deleteShared(ctx, namespace, host)
+		if err := n.deleteShared(ctx, namespace, host); err != nil {
+			return nil, err
+		}
+		return nil, n.removeCanaries(ctx, namespace, host, nil)
 	case 1:
 		if err := n.deleteShared(ctx, namespace, host); err != nil {
 			return nil, err
 		}
 		b := backends[0]
+		if err := n.removeCanaries(ctx, namespace, host, b.exp); err != nil {
+			return nil, err
+		}
 		return b.exp, n.applyCanary(ctx, b.exp, b.match, b.share)
 	}
 
@@ -357,17 +363,40 @@ func (n *nginxRouter) reconcileHost(ctx context.Context, namespace, host string,
 			return nil, err
 		}
 	}
-	for _, b := range backends {
-		if b.exp != holder.exp {
-			if err := n.deleteCanary(ctx, n.r.reader(), b.exp); err != nil {
-				return nil, err
-			}
-		}
+	if err := n.removeCanaries(ctx, namespace, host, holder.exp); err != nil {
+		return nil, err
 	}
 	if !ready {
 		return holder.exp, n.applyCanary(ctx, holder.exp, holder.match, holder.share)
 	}
 	return nil, n.applySharedCanary(ctx, namespace, host, backends)
+}
+
+// removeCanaries deletes the canary Ingresses that experiments have of their own
+// for host, except that of keep, which can be nil. It goes by the Ingresses and
+// not by the experiments on the host, since one that has just stopped or lost its
+// pods may still have its canary when another one is reconciled first. A canary
+// of synced mode has no Experiment as its owner, so it is left alone.
+func (n *nginxRouter) removeCanaries(ctx context.Context, namespace, host string, keep *experimentalv1.Experiment) error {
+	list := &networkingv1.IngressList{}
+	if err := n.r.List(ctx, list, client.InNamespace(namespace),
+		client.MatchingLabels{experimentLabelKey: labelValueTrue}); err != nil {
+		return fmt.Errorf("failed to list canary Ingresses: %w", err)
+	}
+	for i := range list.Items {
+		ing := &list.Items[i]
+		owner, ok := canaryOwner(ing)
+		if !ok || (keep != nil && owner == keep.Name) ||
+			len(ing.Spec.Rules) != 1 || ing.Spec.Rules[0].Host != host {
+			continue
+		}
+		if err := n.r.Delete(ctx, ing); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("failed to delete Ingress %s: %w", ing.Name, err)
+		}
+		// See deleteCanary.
+		n.r.applied.forget(types.NamespacedName{Name: owner, Namespace: namespace})
+	}
+	return nil
 }
 
 // routed reports whether exp's last pass put its routing in place.

@@ -17,6 +17,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -463,4 +464,144 @@ func TestSplitterConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestSharedHostKeepsTheRoutedExperiment checks that an experiment that has
+// traffic keeps it while the splitter starts for an older one that joins.
+func TestSharedHostKeepsTheRoutedExperiment(t *testing.T) {
+	a, b := splitExperiment(splitA, statusHost, 5), splitExperiment(splitB, statusHost, 10)
+	h := newSharedHost(t, a, b)
+	h.setReady(0)
+	h.wantReason("without a pod", splitA, reasonWorkloadNotReady)
+	h.wantReason("alone", splitB, trafficReady)
+	h.setReady(1)
+	for range 2 {
+		h.wantReason("joining", splitA, reasonSplitterNotReady)
+		h.wantReason("joining", splitB, trafficReady)
+		h.wantCanary("joining", ingressNameFor(b), "10")
+	}
+}
+
+// TestSharedHostSurvivesFailedCalls fails each API call in turn, in a pass that
+// joins an experiment to a shared host and in one that takes it off. The pass
+// must report the failure, and the next one must complete the change.
+func TestSharedHostSurvivesFailedCalls(t *testing.T) {
+	for _, backend := range []string{TrafficBackendNginx, TrafficBackendGateway} {
+		for _, leave := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/leave=%t", backend, leave), func(t *testing.T) {
+				t.Parallel()
+				for n := 1; ; n++ {
+					if n > 200 {
+						t.Fatal("the pass does not end")
+					}
+					h := newSharedHost(t, splitExperiment(splitA, statusHost, 5), splitExperiment(splitB, statusHost, 10))
+					h.r.TrafficBackend = backend
+					h.try(splitA)
+					if leave {
+						h.try(splitB)
+					}
+					if h.splitter() != nil {
+						h.setSplitterReady(1)
+						h.try(splitB)
+						h.try(splitA)
+					}
+					if leave {
+						h.change(splitB, func(e *experimentalv1.Experiment) { e.Spec.Enabled = new(false) })
+					}
+
+					failing := &failNth{Client: h.c, n: n}
+					h.r.Client = failing
+					_, err := h.r.Reconcile(context.Background(), ctrl.Request{
+						NamespacedName: client.ObjectKey{Name: splitB, Namespace: testNamespace}})
+					h.r.Client = h.c
+					if failing.n > 0 {
+						break // The pass made fewer than n calls.
+					}
+					var waits *trafficConfigError
+					if err != nil && !errors.Is(err, errAPI) && !errors.As(err, &waits) {
+						t.Errorf("call %d (%s): pass = %v, want the failed call", n, failing.what, err)
+					}
+
+					h.try(splitB)
+					if h.splitter() != nil {
+						h.setSplitterReady(1)
+					}
+					h.try(splitB)
+					h.try(splitA)
+					h.wantShares(fmt.Sprintf("after call %d (%s) failed", n, failing.what), backend, leave)
+				}
+			})
+		}
+	}
+}
+
+// wantShares checks the routing with A at 5% and, unless it left, B at 10%.
+func (h *sharedHost) wantShares(when, backend string, left bool) {
+	h.t.Helper()
+	if backend == TrafficBackendGateway {
+		want := []int32{85, 5, 10}
+		if left {
+			want = []int32{95, 5}
+		}
+		if got := h.weights(); !slices.Equal(got, want) {
+			h.t.Errorf("%s: weights = %v, want %v", when, got, want)
+		}
+		return
+	}
+	if left {
+		h.wantCanary(when, ingressNameFor(h.stored()), "5")
+		return
+	}
+	h.wantCanary(when, splitterNameFor(statusHost), "15")
+}
+
+// failNth is a client whose nth call fails.
+type failNth struct {
+	client.Client
+	n    int
+	what string
+}
+
+func (f *failNth) fail(what string, obj any) error {
+	f.n--
+	if f.n != 0 {
+		return nil
+	}
+	f.what = fmt.Sprintf("%s %T", what, obj)
+	return errAPI
+}
+
+func (f *failNth) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if err := f.fail("get", obj); err != nil {
+		return err
+	}
+	return f.Client.Get(ctx, key, obj, opts...)
+}
+
+func (f *failNth) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if err := f.fail("list", list); err != nil {
+		return err
+	}
+	return f.Client.List(ctx, list, opts...)
+}
+
+func (f *failNth) Apply(ctx context.Context, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
+	if err := f.fail("apply", obj); err != nil {
+		return err
+	}
+	return f.Client.Apply(ctx, obj, opts...)
+}
+
+func (f *failNth) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {
+	if err := f.fail("update", obj); err != nil {
+		return err
+	}
+	return f.Client.Update(ctx, obj, opts...)
+}
+
+func (f *failNth) Delete(ctx context.Context, obj client.Object, opts ...client.DeleteOption) error {
+	if err := f.fail("delete", obj); err != nil {
+		return err
+	}
+	return f.Client.Delete(ctx, obj, opts...)
 }

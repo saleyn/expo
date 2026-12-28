@@ -14,10 +14,13 @@ several variants on one host, each with a small share of traffic, cannot do so.
 - Several `split` Experiments in the same namespace MAY share one host. Each
   receives its own `trafficPercent` share of that host's traffic.
 - A per-host budget caps the total share: the sum of `trafficPercent` across the
-  split Experiments on one host SHALL NOT exceed 20. The check runs when an
-  Experiment starts routing, so a limit changed after creation still applies. An
-  Experiment that would exceed the budget is refused with a condition reason and
-  does not start routing.
+  split Experiments on one host SHALL NOT exceed 20, unless the operator allows
+  another limit for that application on its production Ingress or `HTTPRoute`.
+  This also limits an Experiment that is alone on its host. A manager flag sets
+  the default of a cluster, up to 50. The check runs when an Experiment starts
+  routing, so a limit changed after creation still applies. An Experiment that
+  would exceed the budget is refused with a condition reason and does not start
+  routing.
 - **BREAKING**: the requirement that a host carries at most one `split`
   Experiment is replaced by the shared-host requirement above.
 - nginx backend: the controller routes all split traffic for a host through one
@@ -40,9 +43,14 @@ None.
 ### Modified Capabilities
 
 - `traffic-routing`: replaces the one-split-experiment-per-host requirement with
-  shared hosts and the 20% per-host budget.
+  shared hosts and a per-host budget, 20% by default, that the operator can change
+  per application.
 - `traffic-backend`: the `nginx` backend routes a shared host through a per-host
   splitter, and the `gateway` backend weights several experiments on one route.
+- `experiment-controller-core`: replaces the single canary per host with the budget
+  refusal, and updates the error and condition scenarios that named the conflict.
+- `experiment-crd`, `observability`: update the wording on `host` and on the refused
+  Experiment.
 
 ## Impact
 
@@ -51,6 +59,8 @@ None.
 - Traffic backends: a per-host splitter (Deployment, Service, and configuration)
   for the nginx backend; additional weighted backends on the HTTPRoute for the
   gateway backend.
+- Manager flag `--default-host-traffic-percent` and the chart value
+  `manager.defaultHostTrafficPercent`.
 - Status and events: a new condition reason for a budget refusal.
-- Existing single-experiment-per-host behaviour is unchanged when one Experiment
-  holds a host.
+- One Experiment alone on a host is routed as before, but one with a higher
+  `trafficPercent` than the budget is refused after the upgrade.

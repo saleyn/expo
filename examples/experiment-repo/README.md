@@ -208,7 +208,7 @@ expo apply -f experiments/checkout/payment-gateway-v2.yaml
 expo get experiment-dyn-payment-gateway-v2 -n production
 
 # Adjust traffic as needed (Argo CD ignores this field)
-expo set-traffic experiment-dyn-payment-gateway-v2 --percent 25 -n production
+expo set-traffic experiment-dyn-payment-gateway-v2 --percent 15 -n production
 
 # Monitor metrics in dashboard
 # View logs: kubectl logs -n production -l experiment-name=experiment-dyn-payment-gateway-v2

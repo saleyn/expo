@@ -222,7 +222,7 @@ expo create feature/payment-v2 --traffic split --percent 5 --host payments.examp
 # ... run monitoring ...
 
 # 3. Option A: Increase traffic gradually
-expo set-traffic experiment-dyn-payment-v2 --percent 50
+expo set-traffic experiment-dyn-payment-v2 --percent 20
 
 # 4. Option B: Disable manually (or auto-on-merge)
 expo disable experiment-dyn-payment-v2

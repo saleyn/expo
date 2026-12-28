@@ -438,9 +438,16 @@ flowchart LR
 
 **Shared hosts within a budget.** Several split experiments in one namespace may
 name the same host, each with its own `trafficPercent`. Their shares on one host
-together may not exceed 20%. The reconciler refuses an experiment whose share
-would take the host over that budget, and the refused one does not start
-routing. A peer counts when it is running, has no spec error and targets this
+together may not exceed the host's budget, a limit on the harm that a bad version
+can do. It holds for an experiment that is alone on its host too. The budget is
+20%, unless the manager's `--default-host-traffic-percent` sets another default,
+from 0 to 50. Only the operator of the application can allow another limit for
+it, up to 100, with the annotation `expo.aleynikov.org/max-traffic-percent` on
+its production Ingress or `HTTPRoute`; a field or annotation of the Experiment
+has no such effect. See
+[Traffic budget of a host](api.md#traffic-budget-of-a-host). The reconciler
+refuses an experiment whose share would take the host over that budget. The
+refused one does not start routing, and loses the split it had. A peer counts when it is running, has no spec error and targets this
 cluster, and it either routes now or is older than the experiment being checked.
 An experiment refused by the budget counts for nothing, so it never takes budget
 from one that routes. When a peer is disabled, deleted, moved to another host or
@@ -450,7 +457,8 @@ cluster's budget. An experiment that waits for the splitter counts, because it
 has its share as soon as the splitter is ready. A share that an experiment asks
 for in a new spec counts once its own pass has accepted it; until then the share
 in effect counts. The check compares Experiments, read from the API server,
-before any router runs, so the rule is the same on every backend. The comparison is safe
+before any router runs, so the rule is the same on every backend. Synced-mode
+experiments have no Experiment object and are not counted. The comparison is safe
 because the controller runs one worker (`MaxConcurrentReconciles: 1`), so two
 experiments are never reconciled at once; raising it would need a lock or an
 index on the host.
@@ -486,7 +494,7 @@ sequenceDiagram
   Rec->>API: ConfigMap, Deployment, Service
   Rec->>DP: Canary Ingress, or weights on HTTPRoute
   Rec->>API: status Running, Ready once the pods are
-  Dev->>API: expo set-traffic --percent 25
+  Dev->>API: expo set-traffic --percent 15
   API-->>Rec: spec changed
   Rec->>DP: weight 25
   Git->>Hook: pull request merged (signed)
@@ -712,7 +720,8 @@ persistent volume claim is refused, unless the manager runs with
 `--allow-baseline-claims`: the copy would write to production's data. Three more
 flags narrow it: `--allowed-image-registries`, `--max-traffic-percent` and
 `--drop-baseline-service-account`. The reconciler enforces the first two as spec
-errors, and admission refuses them when it is installed. See
+errors, and admission refuses them when it is installed. The budget of each host
+also limits `split` experiments, by 20% unless an operator allows more. See
 [Deployment](deployment.md#4-who-may-create-experiments).
 
 **Owned objects are named from the Experiment.** `<name>-config`, `-svc` and

@@ -397,6 +397,11 @@ controller-chart-check: ## Lint the controller Helm chart (dist/chart), render i
 	@if $(HELM) template check $(HELM_CHART_DIR) --set manager.trafficBackend=istio > /dev/null 2>&1; then \
 		echo "an unknown manager.trafficBackend must fail the render"; exit 1; \
 	fi
+	@$(HELM) template check $(HELM_CHART_DIR) --set manager.defaultHostTrafficPercent=0 | \
+		grep -q -- "--default-host-traffic-percent=0" || { echo "manager args lack --default-host-traffic-percent=0"; exit 1; }
+	@if $(HELM) template check $(HELM_CHART_DIR) --set manager.defaultHostTrafficPercent=51 > /dev/null 2>&1; then \
+		echo "a manager.defaultHostTrafficPercent over 50 must fail the render"; exit 1; \
+	fi
 
 ##@ Helm Deployment
 

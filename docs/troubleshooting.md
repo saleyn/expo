@@ -132,7 +132,8 @@ kubectl logs -n ingress-nginx -l app.kubernetes.io/name=nginx-ingress
 **Solution:**
 - Ensure traffic mode is set to `split`: `kubectl get experiment <name> -o jsonpath='{.spec.traffic}'`
 - Verify host name matches: `kubectl get ingress -A | grep <host>`. When `TrafficRouted` has the reason `NoMatchingIngress`, no production Ingress serves the experiment's `host`. Correct the host or create the Ingress; the controller looks again every 30 seconds
-- Increase traffic percentage: `expo set-traffic <name> --percent 50`
+- Increase traffic percentage: `expo set-traffic <name> --percent 20`. More than
+  that needs a higher [traffic budget of the host](api.md#traffic-budget-of-a-host)
 
 ### Split waits for a ready pod
 
@@ -648,29 +649,39 @@ kubectl describe pod -l experiment-name=<name> -n <namespace>
 Host api.example.com has 15% of its 20% traffic budget in use; this experiment needs 10%
 ```
 
-**Root cause:** The split experiments on the same hostname already take their
-share of the 20% budget, and this experiment's `trafficPercent` would take the
-total over 20%. It gets no traffic. When one of the others is disabled, deleted,
-moved to another host or fails with a spec error, this one starts by itself. An
-experiment that targets only other clusters adds nothing to the budget here.
+**Root cause:** The `split` experiments on a hostname get at most 20% of its
+traffic together, unless its operator or the cluster's default allows more. This
+experiment's `trafficPercent` would take the total over that. It gets no traffic,
+also when it had a smaller share before the change. When one of the others is
+disabled, deleted, moved to another host or fails with a spec error, this one
+starts by itself. An experiment that targets only other clusters adds nothing to
+the budget here. When the message ends with `is not a whole number from 0 to
+100`, the operator's annotation is invalid and is ignored.
 
 **Solution:**
 ```bash
-# Find the conflicting experiment
-kubectl get experiments -A -o yaml | \
-  grep -B10 "host: api.example.com"
+# List the split experiments on the host, with their shares
+kubectl get experiments -n <namespace> \
+  -o custom-columns=NAME:.metadata.name,HOST:.spec.host,PERCENT:.spec.trafficPercent,PHASE:.status.phase
 
 # Either:
-# 1. Use a different hostname
+# 1. Lower the share of this experiment, so the total fits the budget
+expo set-traffic <name> -n <namespace> --percent 5
+
+# 2. Use a different hostname
 kubectl patch experiment <name> -n <namespace> --type merge \
   -p='{"spec":{"host":"api-new.example.com"}}'
 
-# 2. Wait for other experiment to complete/disable
-kubectl get experiment <other-name> -n <namespace>
+# 3. Disable another experiment on the host, or wait until it ends
+expo disable <other-name> -n <namespace>
 
-# 3. Disable the conflicting experiment
-kubectl patch experiment <other-name> -n <namespace> --type merge \
-  -p='{"spec":{"enabled":false}}'
+# 4. As the operator of the application, allow more on its production object
+#    nginx backend:
+kubectl annotate ingress <production-ingress> -n <namespace> \
+  expo.aleynikov.org/max-traffic-percent=50
+#    gateway backend:
+kubectl annotate httproute <production-route> -n <namespace> \
+  expo.aleynikov.org/max-traffic-percent=50
 ```
 
 **Symptom:** `TrafficRouted=false` with reason `SplitterNotReady`
@@ -700,19 +711,9 @@ another name.
 ### "Host ... has N% of its 20% traffic budget in use"
 
 **Cause:** The split experiments on this hostname, with this experiment's
-`trafficPercent`, would take the host over 20% of its traffic.
+`trafficPercent`, would take the host over its budget, 20% by default.
 
-**Solution:**
-```bash
-# Find the other split experiments on the host
-kubectl get experiments --all-namespaces -o yaml | \
-  grep -B10 "host: <your-host>"
-
-# Either:
-# 1. Lower this experiment's trafficPercent so the total is 20 or less
-# 2. Use a different hostname
-# 3. Disable or wait for an existing experiment to finish
-```
+**Solution:** see [TrafficRouted Condition Issues](#trafficrouted-condition-issues).
 
 ### "Failed to reconcile ConfigMap"
 

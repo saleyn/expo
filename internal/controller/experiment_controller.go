@@ -68,10 +68,6 @@ const (
 // so Reconcile must stop without updating the status again.
 var errHostBudget = errors.New("canary host traffic budget exceeded")
 
-// maxHostTrafficPercent is the total share of traffic that the split
-// experiments on one host may take together.
-const maxHostTrafficPercent int32 = 20
-
 // errNotTargeted reports that targetClusters does not list this cluster, unlike
 // a failure to learn the cluster's name.
 var errNotTargeted = errors.New("experiment does not target this cluster")
@@ -100,6 +96,11 @@ type ExperimentReconciler struct {
 	// grouped experiment is a configuration error, since no edge strips an
 	// inbound tag.
 	GroupEdgeIsolation bool
+
+	// HostTrafficPercent is the --default-host-traffic-percent setting: the
+	// traffic budget of a host whose production object sets none. Nil means
+	// DefaultHostTrafficPercent. It cannot exceed MaxDefaultHostTrafficPercent.
+	HostTrafficPercent *int32
 	// ImageRepository is the repository of experiments that set no spec.image.
 	// Empty means DefaultExperimentImageRepository.
 	ImageRepository string
@@ -491,8 +492,10 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 	if err := r.reconcileResources(ctx, exp, baselinePods); err != nil {
 		if errors.Is(err, errHostBudget) {
 			// The Experiment watch reconciles this one when the
-			// holder of the host changes or goes.
-			return r.requeueIfTTLSet(ctx, exp)
+			// holder of the host changes or goes. The operator can
+			// also raise the budget, on an object that is not
+			// watched under the nginx backend.
+			return r.nextCheck(ctx, exp)
 		}
 		if cfgErr, ok := errors.AsType[*trafficConfigError](err); ok && cfgErr.Reason() == reasonNoMatchingIngress {
 			// Production Ingresses are not watched, so the host is
@@ -870,7 +873,15 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 			setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, reasonTrafficError, err.Error())
 			return err
 		}
-		if used+trafficShare(exp) > maxHostTrafficPercent {
+		limit, err := r.hostLimitFor(ctx, exp)
+		if err != nil {
+			setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, reasonTrafficError, err.Error())
+			return err
+		}
+		if limit.invalid != "" {
+			log.Info("Ignored invalid traffic budget of host", "host", *exp.Spec.Host, "problem", limit.invalid)
+		}
+		if used+trafficShare(exp) > limit.percent {
 			// A split written before the host ran out of budget must not
 			// stay beside the routing of the others.
 			router := r.trafficRouter()
@@ -879,7 +890,10 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 			}
 			stopServing(exp)
 			msg := fmt.Sprintf("Host %s has %d%% of its %d%% traffic budget in use; this experiment needs %d%%",
-				*exp.Spec.Host, used, maxHostTrafficPercent, trafficShare(exp))
+				*exp.Spec.Host, used, limit.percent, trafficShare(exp))
+			if limit.invalid != "" {
+				msg += "; " + limit.invalid
+			}
 			log.Error(nil, "Host traffic budget exceeded", "experiment", exp.Name, "host", *exp.Spec.Host, "inUse", used)
 			exp.Status.Phase = experimentalv1.PhaseFailed
 			exp.Status.Message = msg
@@ -1271,8 +1285,8 @@ type hostShare struct {
 // a host, and for exp when it is not nil, in order of name. exp has passed the
 // budget with the members, so everything fits then. Without it a member whose
 // host changed since its last pass may not, so the older members come first and
-// one that would take the total over the budget is left to its own pass.
-func hostShares(members []*experimentalv1.Experiment, exp *experimentalv1.Experiment) []hostShare {
+// one that would take the total over limit is left to its own pass.
+func hostShares(members []*experimentalv1.Experiment, exp *experimentalv1.Experiment, limit int32) []hostShare {
 	members = slices.Clone(members)
 	slices.SortFunc(members, func(a, b *experimentalv1.Experiment) int {
 		if holdsHostOver(a, b) {
@@ -1286,7 +1300,7 @@ func hostShares(members []*experimentalv1.Experiment, exp *experimentalv1.Experi
 		shares, total = append(shares, hostShare{exp, trafficShare(exp)}), trafficShare(exp)
 	}
 	for _, m := range members {
-		if share := heldShare(m); total+share <= maxHostTrafficPercent {
+		if share := heldShare(m); total+share <= limit {
 			shares, total = append(shares, hostShare{m, share}), total+share
 		}
 	}

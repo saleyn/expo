@@ -151,7 +151,7 @@ experiments:
 
 Helm renders an `Experiment` CR. Expo reconciles it. To adjust traffic, run:
 ```bash
-kubectl patch experiment experiment-dyn-payment-retry --type merge -p '{"spec":{"trafficPercent":25}}'
+kubectl patch experiment experiment-dyn-payment-retry --type merge -p '{"spec":{"trafficPercent":15}}'
 ```
 
 ### Both Modes for the Same Branch

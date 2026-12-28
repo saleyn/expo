@@ -64,9 +64,10 @@ kubectl logs -n production -l experiment-name=experiment-dyn-my-feature -f
 expo set-traffic experiment-dyn-my-feature --mode split --percent 10 -n production
 
 # Monitor for 2-4 hours, then increase
-expo set-traffic experiment-dyn-my-feature --percent 25 -n production
+expo set-traffic experiment-dyn-my-feature --percent 20 -n production
 
-# Continue monitoring, then full rollout
+# Continue monitoring, then full rollout. Over 20%, the operator must raise the
+# host's traffic budget first (docs/api.md, "Traffic budget of a host")
 expo set-traffic experiment-dyn-my-feature --percent 100 -n production
 
 # After validation, merge to main
@@ -120,7 +121,7 @@ ttl: 7d
 ### Stage 4: Progressive Rollout
 ```yaml
 traffic: split
-trafficPercent: 25  # Increase via patch
+trafficPercent: 20  # Increase via patch; the default limit of a host
 replicas: 2
 ttl: 7d
 ```

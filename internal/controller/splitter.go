@@ -262,14 +262,18 @@ http {
 // A canary Ingress holds one match rule, so one experiment on a host can have
 // one. A member's match counts once its own pass has accepted it, and exp is
 // refused when another has one already.
-func (n *nginxRouter) sharedBackends(ctx context.Context, host string,
+func (n *nginxRouter) sharedBackends(ctx context.Context, namespace, host string,
 	members []*experimentalv1.Experiment, exp *experimentalv1.Experiment) ([]splitBackend, error) {
 	members = slices.DeleteFunc(slices.Clone(members), func(m *experimentalv1.Experiment) bool {
 		return !holdsShare(m) || !n.r.podsServe(ctx, m)
 	})
+	limit, err := n.hostLimit(ctx, namespace, host)
+	if err != nil {
+		return nil, err
+	}
 	var backends []splitBackend
 	var matched string
-	for _, s := range hostShares(members, exp) {
+	for _, s := range hostShares(members, exp, limit.percent) {
 		b := splitBackend{hostShare: s}
 		if s.exp == exp || s.exp.Status.ObservedGeneration == s.exp.Generation {
 			b.match = s.exp.Spec.Match
@@ -430,7 +434,7 @@ func (n *nginxRouter) leaveShared(ctx context.Context, exp *experimentalv1.Exper
 		if err != nil {
 			return err
 		}
-		backends, err := n.sharedBackends(ctx, host, members, nil)
+		backends, err := n.sharedBackends(ctx, exp.Namespace, host, members, nil)
 		if err != nil {
 			return err
 		}

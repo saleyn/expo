@@ -16,9 +16,9 @@ backends.
 
 **Goals:**
 - Several split Experiments on one host, each with its own share, under one
-  shared 20% budget per host.
-- The budget is enforced when an Experiment starts routing, so later changes
-  to the budget or to other Experiments are still checked.
+  shared budget per host, 20% by default.
+- The budget is enforced when an Experiment starts routing, so later changes to
+  the budget or to other Experiments are still checked.
 - nginx and gateway both honour the same budget and the same weights.
 
 **Non-Goals:**
@@ -37,8 +37,8 @@ from a ConfigMap, uses weighted `split_clients` to pick the experiment Service
 per request in proportion to each `trafficPercent`. A single-Experiment host
 keeps today's direct canary Ingress, so existing behaviour is unchanged.
 *Alternatives:* (a) several canary Ingresses for one host: rejected, because
-ingress-nginx sends canary traffic only to the first alternative backend;
-(b) a service mesh: rejected, too large a dependency for this controller.
+ingress-nginx sends canary traffic only to the first alternative backend; (b) a
+service mesh: rejected, too large a dependency for this controller.
 
 ingress-nginx's admission webhook also rejects a second canary Ingress for a
 host, so the canary being replaced is always deleted before the new one is
@@ -46,8 +46,9 @@ written, in both directions.
 
 While no splitter pod is ready, one member (one that already has traffic, else
 the oldest) keeps a direct canary and the others wait with reason
-`SplitterNotReady`. A waiting member still counts against the budget and stays in
-the splitter's configuration; otherwise each pass would undo the other's work.
+`SplitterNotReady`. A waiting member still counts against the budget and stays
+in the splitter's configuration; otherwise each pass would undo the other's
+work.
 
 The splitter objects have no owner reference, because several experiments share
 them. Annotations record the host and its members, and a watch on the objects
@@ -76,20 +77,35 @@ has no entries; its own Experiment rewrites it, and others wait for that. After
 a rollback, an earlier release cleans up only the first Experiment of a shared
 route, so shared hosts should be reduced to one Experiment first.
 
-**D3. Budget check at routing start, in the reconcile path.** `checkCanaryConflict`
-becomes a budget check: it sums the `trafficPercent` of the active split peers
-on the host and refuses the Experiment when the sum plus its own share exceeds
-20. The refusal sets `TrafficRouted=False` with a dedicated reason, as the
-existing conflict does, and the Experiment does not change routing. Checking at
-start, not only at creation, means a budget lowered later, or peers that come
-and go, still hold.
+**D3. Budget check at routing start, in the reconcile path.**
+`checkCanaryConflict` becomes a budget check: it sums the `trafficPercent` of
+the active split peers on the host and refuses the Experiment when the sum plus
+its own share exceeds the budget (D6). The refusal sets `TrafficRouted=False`
+with a dedicated reason, as the existing conflict does, and the Experiment does
+not change routing. Checking at start, not only at creation, means a budget
+lowered later, or peers that come and go, still hold.
 
 **D4. The budget is per host and per namespace.** It uses the same peer set as
 `hostPeers`, so the rule and its error messages stay consistent.
 
 **D5. Single-writer invariant kept.** The check compares Experiment specs and
-status, read live because the cache may lag the previous pass. It is safe only with one reconcile worker (as documented on
-`SetupWithManager`). This change does not raise that concurrency.
+status, read live because the cache may lag the previous pass. It is safe only
+with one reconcile worker (as documented on `SetupWithManager`). This change
+does not raise that concurrency.
+
+**D6. The operator raises the budget per application, on production's object.**
+20% is a safety limit, so going over it takes an explicit act by the one who
+runs the application. The annotation `expo.aleynikov.org/max-traffic-percent`
+sits on the production Ingress or `HTTPRoute`, like `tag-role`. *Alternatives:*
+a field on the Experiment: rejected, since its author would grant themselves the
+exception; a manager flag alone: rejected, since it would lift the safety
+measure for every application at once.
+
+The flag `--default-host-traffic-percent` sets the default of a cluster, from 0
+to 50; it is 20 when unset. At 50 production still gets at least half of the
+traffic of every host, and more than that stays a decision per application. Its
+name keeps it apart from `--max-traffic-percent`, which caps the
+`trafficPercent` of a single Experiment.
 
 ## Risks / Trade-offs
 
@@ -106,7 +122,8 @@ status, read live because the cache may lag the previous pass. It is safe only w
 
 ## Migration Plan
 
-No data migration. Existing single-Experiment hosts keep their routing. Rollout
+No data migration. Existing single-Experiment hosts keep their routing, unless
+the share is over the budget; annotate those hosts before the upgrade. Rollout
 is a controller upgrade. Rollback: leave one split Experiment per host, so the
 controller deletes its splitters and restores single-Experiment routing, then
 roll the controller back.

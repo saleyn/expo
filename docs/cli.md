@@ -84,7 +84,7 @@ expo create feature/cache-service -w StatefulSet -r 2 --traffic all --baseline a
 | Mode | Use Case | Description |
 |------|----------|-------------|
 | `none` | Safe testing | Zero user traffic, no production impact |
-| `split` | Canary rollout | Weighted routing via NGINX Ingress |
+| `split` | Canary rollout | Weighted routing through the [traffic backend](api.md#traffic-backends), within the [traffic budget of the host](api.md#traffic-budget-of-a-host) |
 | `all` | Shared pool | Experiment pods join the production Service pool; with N production pods and M replicas the experiment gets about M/(N+M) of the traffic (requires `--baseline`) |
 
 **Branch to Experiment Name Conversion:**
@@ -327,8 +327,8 @@ expo set-traffic <name> [flags]
 # Start canary with 5% traffic
 expo set-traffic experiment-dyn-checkout-v2 --mode split --percent 5
 
-# Increase traffic to 25%
-expo set-traffic experiment-dyn-checkout-v2 --mode split --percent 25
+# Increase traffic to 15%
+expo set-traffic experiment-dyn-checkout-v2 --mode split --percent 15
 
 # Switch to production pool
 expo set-traffic experiment-dyn-payment-retry --mode all
@@ -345,15 +345,20 @@ expo set-traffic experiment-dyn-feature-x --mode split --percent 5
 
 # Monitor metrics...
 # Day 2: Increase traffic
-expo set-traffic experiment-dyn-feature-x --mode split --percent 25
+expo set-traffic experiment-dyn-feature-x --mode split --percent 20
 
 # Monitor metrics...
-# Day 3: Full rollout
+# Day 3: Full rollout. Over 20%, the host's operator must raise its traffic budget first
 expo set-traffic experiment-dyn-feature-x --mode split --percent 100
 
 # Or switch to shared pool
 expo set-traffic experiment-dyn-feature-x --mode all
 ```
+
+A share over the [traffic budget of the host](api.md#traffic-budget-of-a-host),
+20% by default for all its `split` experiments together, is refused by the
+controller and not by this command. The experiment then gets no traffic, so
+check it with `expo get` after an increase.
 
 **Flags:**
 
@@ -449,10 +454,10 @@ expo create feature/checkout-v2 --traffic split --percent 5 --host api.example.c
 expo get experiment-dyn-checkout-v2
 
 # 3. Increase traffic
-expo set-traffic experiment-dyn-checkout-v2 --percent 25
+expo set-traffic experiment-dyn-checkout-v2 --percent 20
 
 # 4. Monitor again
-# 5. Full rollout
+# 5. Full rollout. Over 20%, the host's operator must raise its traffic budget first
 expo set-traffic experiment-dyn-checkout-v2 --percent 100
 
 # 6. After verification, merge branch

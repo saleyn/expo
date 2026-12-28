@@ -179,9 +179,9 @@ var _ = Describe("Split host budget", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(used).To(Equal(wantUsed))
 			if wantRefused {
-				Expect(used + 10).To(BeNumerically(">", maxHostTrafficPercent))
+				Expect(used + 10).To(BeNumerically(">", DefaultHostTrafficPercent))
 			} else {
-				Expect(used + 10).To(BeNumerically("<=", maxHostTrafficPercent))
+				Expect(used + 10).To(BeNumerically("<=", DefaultHostTrafficPercent))
 			}
 		},
 		Entry("routed share that fits the budget", nil, routed("api.example.com", true, 10), int32(10), false),

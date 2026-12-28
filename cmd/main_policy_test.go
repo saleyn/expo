@@ -101,3 +101,32 @@ func TestAllowBaselineClaimsFlag(t *testing.T) {
 		}
 	}
 }
+
+// TestDefaultHostTrafficPercent checks that the default budget of a host is 20 and
+// can be set from 0 to 50.
+func TestDefaultHostTrafficPercent(t *testing.T) {
+	for _, tc := range []struct {
+		args  []string
+		want  int
+		valid bool
+	}{
+		{nil, 20, true},
+		{[]string{"--default-host-traffic-percent=5"}, 5, true},
+		{[]string{"--default-host-traffic-percent=0"}, 0, true},
+		{[]string{"--default-host-traffic-percent=50"}, 50, true},
+		{[]string{"--default-host-traffic-percent=51"}, 51, false},
+		{[]string{"--default-host-traffic-percent=-1"}, -1, false},
+	} {
+		fs := flag.NewFlagSet("manager", flag.ContinueOnError)
+		f := bindFlags(fs)
+		if err := fs.Parse(tc.args); err != nil {
+			t.Fatal(err)
+		}
+		if f.hostTrafficPercent != tc.want {
+			t.Errorf("%v: hostTrafficPercent = %d, want %d", tc.args, f.hostTrafficPercent, tc.want)
+		}
+		if err := validateFlags(f); (err == nil) != tc.valid {
+			t.Errorf("%v: validateFlags = %v, want valid %t", tc.args, err, tc.valid)
+		}
+	}
+}

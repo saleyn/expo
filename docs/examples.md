@@ -69,7 +69,8 @@ feature branch in the production cluster without any risk to users.
 
 `traffic: split`: a weighted share of requests goes to the experiment through
 the traffic backend, a canary Ingress or weights on the production HTTPRoute.
-Move the dial live with `expo set-traffic <name> --percent <n>`. The
+Move the dial live with `expo set-traffic <name> --percent <n>`. More than 20% of
+a host needs a higher [traffic budget](api.md#traffic-budget-of-a-host). The
 weight applies only at the edge. Services that the experiment calls, or that
 call it, are not weighted (see the [API
 reference](api.md#mode-split-manual-canary)).

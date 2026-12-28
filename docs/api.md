@@ -212,7 +212,7 @@ experiment's traffic mode.
 | **False (pending)** | Waiting for routing configuration to complete |
 | **False (error)** | Traffic routing failed or conflicts detected |
 | **Reason** | One of: `NoTrafficMode`, `SpecInvalid`, `HostBudgetExceeded`, `WorkloadNotReady`, `SplitterNotReady`, `NoMatchingIngress`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
-| **Watch For** | TrafficRouted=false with reason `HostBudgetExceeded` → the split shares of the experiments on this host, with this one's, exceed 20%. Reason `SpecInvalid` → a spec error took the experiment out of traffic; see `SpecValid`. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example several `HTTPRoute`s list its host under the gateway backend |
+| **Watch For** | TrafficRouted=false with reason `HostBudgetExceeded` → the split shares of the experiments on this host, with this one's, exceed the [budget of the host](#traffic-budget-of-a-host), 20% by default. Reason `SpecInvalid` → a spec error took the experiment out of traffic; see `SpecValid`. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example several `HTTPRoute`s list its host under the gateway backend |
 
 In split mode on either backend, `WorkloadNotReady` means that no pod of the
 experiment is ready. A Service without a ready pod would fail every request it
@@ -285,7 +285,7 @@ Message              Workload created
 Name                 TrafficRouted
 Status               True
 Reason               TrafficReady
-Message              Traffic routing configured for mode: split
+Message              Traffic routing configured for mode: split (backend: nginx)
 ```
 
 **Problem: Invalid baseline selector:**
@@ -301,7 +301,7 @@ Reason               BaselineSelectorError
 Message              no pods found matching baseline selector: map[app:nonexistent]
 ```
 
-**Problem: Canary conflict:**
+**Problem: Over the traffic budget of the host:**
 ```
 Name                 TrafficRouted
 Status               False
@@ -378,7 +378,8 @@ ttl: 7d
 
 **Result:** The Experiment `experiment-dyn-checkout-canary` gets 5% of the
 traffic for the host, and production keeps 95%. Change the share live with
-`expo set-traffic experiment-dyn-checkout-canary --percent 20`.
+`expo set-traffic experiment-dyn-checkout-canary --percent 20`. More than 20%
+needs a higher [traffic budget](#traffic-budget-of-a-host).
 
 ### StatefulSet Experiment
 
@@ -428,8 +429,9 @@ is staging-eu or staging-us. See
 - Creates the experiment Service and weights the host's traffic through the
   cluster's [traffic backend](#traffic-backends)
 - Requires `host` field (hostname for routing)
-- Several experiments can use `split` on one hostname, within a total of 20% of
-  its traffic across them
+- Several experiments can use `split` on one hostname. Together, or alone, they
+  get at most 20% of its traffic, unless the operator allows more; see
+  [Traffic budget of a host](#traffic-budget-of-a-host)
 - `trafficPercent` sets the weight (range 0-100); when unset, the weight is 1%
 - Adjust live by patching `trafficPercent`
 - **Match rules for pinning.** Set `spec.match` to send requests that carry a
@@ -501,7 +503,7 @@ is staging-eu or staging-us. See
 kubectl patch experiment experiment-dyn-checkout-v2 --type merge -p '{"spec":{"traffic":"split","trafficPercent":5}}'
 
 # Increase traffic
-kubectl patch experiment experiment-dyn-checkout-v2 --type merge -p '{"spec":{"trafficPercent":25}}'
+kubectl patch experiment experiment-dyn-checkout-v2 --type merge -p '{"spec":{"trafficPercent":15}}'
 
 # Stop canary
 kubectl patch experiment experiment-dyn-checkout-v2 --type merge -p '{"spec":{"traffic":"none"}}'
@@ -509,6 +511,61 @@ kubectl patch experiment experiment-dyn-checkout-v2 --type merge -p '{"spec":{"t
 
 Switching away from split, to `none` or `all`, removes the experiment's
 routing: the canary Ingress is deleted, or the `HTTPRoute` is restored.
+
+#### Traffic budget of a host
+
+As a safety measure, the `split` experiments on one host get at most 20% of its
+traffic in total. This also holds for a single experiment. One that would exceed
+the budget is `Failed` with reason `HostBudgetExceeded` and gets no traffic.
+
+The share is refused, not capped. If you raise the `trafficPercent` of a running
+experiment over the budget, it loses the share it had, and production serves
+those requests until you lower it again. The refusal shows in the status, in an
+Event and in the metric `expo_experiment_condition_reason`. `expo lint` and
+admission do not check the budget, because it depends on the other experiments
+in the cluster. `expo set-traffic` succeeds, so check the status after it.
+
+The budget covers the experiments of one namespace. Synced-mode experiments have
+no `Experiment` object, so their share is not counted. Under `nginx`, give a
+synced experiment a host of its own: ingress-nginx accepts one canary per host.
+
+The operator of an application can allow more, or less, for that application
+with an annotation on its production Ingress (`nginx` backend) or `HTTPRoute`
+(`gateway` backend):
+
+```bash
+# nginx backend
+kubectl annotate ingress checkout -n production \
+  expo.aleynikov.org/max-traffic-percent=50
+
+# gateway backend
+kubectl annotate httproute checkout -n production \
+  expo.aleynikov.org/max-traffic-percent=50
+```
+
+Each backend reads only its own kind of object. When you switch backends, set the
+annotation on the other kind too.
+
+- The value is a whole number from 0 to 100. Any other value is ignored, the
+  default applies, and the message of a refused experiment says so.
+- It applies to every host of that object. When several objects serve a host, the
+  lowest annotated value counts.
+- An experiment cannot raise its own budget. Give experiment authors no write
+  access to production Ingresses and `HTTPRoute`s, or they can.
+- A change takes effect within 30 seconds under `nginx`, and at once under
+  `gateway`. When the budget is lowered below what an experiment has, that
+  experiment is taken out of traffic.
+- Requests that a `match` rule selects do not count.
+
+A cluster can have another default than 20%. Set the manager flag
+`--default-host-traffic-percent`, or the chart value
+`manager.defaultHostTrafficPercent`, to a number from 0 to 50. At 0, only
+annotated applications can have `split` experiments with a share. A value over 50
+is refused at startup, so that production keeps at least half of its traffic
+unless the operator of an application allows otherwise.
+
+The flag `--max-traffic-percent` is a separate limit: it caps the
+`trafficPercent` of each single experiment, and no annotation raises it.
 
 #### Traffic backends
 
@@ -755,7 +812,9 @@ Common causes:
 
 - Verify `host` field matches the production Ingress or `HTTPRoute` hostname. The
   reason `NoMatchingIngress` or `NoMatchingRoute` means that none has it
-- Check the shares of the `split` experiments on one host add up to 20% or less
+- Check that the shares of the `split` experiments on one host add up to no more
+  than its [traffic budget](#traffic-budget-of-a-host), 20% by default. If
+  they add up to more, the reason is `HostBudgetExceeded`
 - Confirm pods pass readiness probe: `TrafficRouted` reads `WorkloadNotReady`
   until one pod is ready, and no split routing is written before then
 - Check which backend the manager runs: the `TrafficRouted` message names it

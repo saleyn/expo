@@ -135,7 +135,7 @@ match the CRD exactly.
 | `image` | string | see [Image](#image) | no | Full image reference. |
 | `replicas` | integer, 0 or more | `1` | no | Number of pods. |
 | `traffic` | `none`, `split` or `all` | `none` | no | See [Traffic Modes](#traffic-modes). |
-| `trafficPercent` | integer, 0 to 100 | `1` in split mode | no | Canary weight for split mode. Other modes ignore it. |
+| `trafficPercent` | integer, 0 to 100 | `1` in split mode | no | Canary weight for split mode, within the [traffic budget of the host](api.md#traffic-budget-of-a-host), 20% by default. Other modes ignore it. |
 | `host` | string | none | required for `split` | Hostname that split mode weights. The production Ingress or `HTTPRoute` must serve it. |
 | `baselineSelector` | map of label to value | none | required for `all` | Labels that select the production pods to join. |
 | `match` | object | none | no | Header or cookie rule, split mode only. See [Match Rules](#match-rules). |
@@ -178,6 +178,7 @@ match:
 - A header or cookie rule is checked before `trafficPercent`. A matched request
   always goes to the experiment, regardless of `trafficPercent`.
 - Only one header rule is allowed.
+- On the nginx backend, one of the experiments that share a host can set `match`.
 - The cookie rule names a cookie. ingress-nginx routes a request to the canary when that cookie's value is `always`.
 - `trafficPercent` applies to the requests that do not match. See
   [Api reference](api.md) for the limitation.

@@ -135,6 +135,7 @@ helm upgrade --install expo dist/chart --namespace expo-system \
 | `--experiment-image-repository` | `ghcr.io/saleyn/expo` | `manager.args` | Repository of experiments that set no `image`. The branch is the tag, with each `/` as `-`. |
 | `--allowed-image-registries` | empty (any) | `manager.args` | Comma-separated registries or repository prefixes that `image` may name, such as `ghcr.io/my-org`. Other images are a spec error, and admission refuses them. |
 | `--max-traffic-percent` | `100` (no cap) | `manager.args` | Largest `trafficPercent` a split experiment may request, from 1 to 100. Requests that match `match` are not counted. |
+| `--default-host-traffic-percent` | `20` | `manager.defaultHostTrafficPercent` | Largest share of a host's traffic that its split experiments may take together, from 0 to 50. An operator allows one application more with an [annotation](api.md#traffic-budget-of-a-host). |
 | `--drop-baseline-service-account` | `false` | `manager.args` | Run pods copied from a baseline under the namespace's default service account, with no token mounted. |
 | `--allow-baseline-claims` | `false` | `manager.args` | Let pods copied from a baseline mount its writable persistent volume claims. Without it such a baseline is a spec error, because the experiment would write to production's data. |
 
@@ -472,8 +473,11 @@ Creating an Experiment amounts to deploying to production in its namespace:
   runs the copy under the default service account instead; the environment and
   Secret volumes stay, because the application usually needs them to start.
 - A split experiment can take up to `trafficPercent` of a host's requests,
-  plus every request that matches `match`. `--max-traffic-percent` caps the
-  percentage.
+  plus every request that matches `match`. All of them on one host together stay
+  within its [traffic budget](api.md#traffic-budget-of-a-host), 20% by default
+  (`--default-host-traffic-percent`). `--max-traffic-percent` also caps the
+  percentage of each one. Whoever can edit production Ingresses or `HTTPRoute`s
+  can raise the budget.
 - In `all` mode the experiment's pods join the production pool, with a share
   set by their replica count.
 
@@ -568,6 +572,18 @@ kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager
 - **nginx backend.** A `split` experiment whose host no production Ingress serves
   is now `Failed` with reason `NoMatchingIngress`. Before, it was shown as
   `Running` although it got no traffic.
+- **Shared hosts.** Several `split` experiments in a namespace can now use one
+  host. Before, the second one was refused. Under the nginx backend they share an
+  nginx Deployment, `expo-split-<hash>`, whose image `nginx:stable-alpine` the
+  cluster must be able to pull. Before you roll back to an earlier release, leave
+  one `split` experiment per host.
+- **Traffic budget.** The `split` experiments on one host now get at most 20% of
+  its traffic, and a single experiment too. A running experiment with a higher
+  `trafficPercent` is `Failed` with reason `HostBudgetExceeded` after the
+  upgrade. To keep it running, annotate the production Ingress or `HTTPRoute`
+  with `expo.aleynikov.org/max-traffic-percent` before the upgrade, or set a
+  higher default for the cluster, up to 50, with `--default-host-traffic-percent`;
+  see [Traffic budget of a host](api.md#traffic-budget-of-a-host).
 
 ## Uninstall
 

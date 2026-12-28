@@ -8,7 +8,7 @@
 # - Manual traffic control with weighted routing
 # - NGINX canary annotations for smooth traffic split
 # - Can adjust trafficPercent live without redeployment
-# - One canary per host (conflict detection prevents overlaps)
+# - Several canaries can share a host, within 20% of its traffic by default
 #
 apiVersion: expo.aleynikov.org/v1
 kind: Experiment
@@ -54,6 +54,8 @@ spec:
 # Gradual rollout process:
 # 1. Start: trafficPercent: 10
 # 2. Monitor metrics and logs
-# 3. Increase: trafficPercent: 25
+# 3. Increase: trafficPercent: 20
 # 4. Continue monitoring
-# 5. Full rollout: trafficPercent: 100 (or delete and merge)
+# 5. Merge the branch and delete the experiment. To go over 20% first, the
+#    operator annotates the production Ingress or HTTPRoute with
+#    expo.aleynikov.org/max-traffic-percent

@@ -89,7 +89,7 @@ func (n *nginxRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.Ex
 		}
 		return n.applyCanary(ctx, exp, exp.Spec.Match, share)
 	}
-	backends, err := n.sharedBackends(ctx, host, members, exp)
+	backends, err := n.sharedBackends(ctx, exp.Namespace, host, members, exp)
 	if err != nil {
 		return err
 	}
@@ -182,8 +182,9 @@ func (n *nginxRouter) canaryIngress(ctx context.Context, namespace, host, servic
 const annotationIngressClass = "kubernetes.io/ingress.class"
 
 // ingressShape is what a canary Ingress takes from production's: its class
-// and the paths of the host.
+// and the paths of the host. serving are the Ingresses that serve it.
 type ingressShape struct {
+	serving     []client.Object
 	class       *string
 	legacyClass string
 	paths       []networkingv1.HTTPIngressPath
@@ -230,6 +231,7 @@ func shapeForHost(ingresses []networkingv1.Ingress, host string) ingressShape {
 			if rule.Host != host || rule.HTTP == nil {
 				continue
 			}
+			shape.serving = append(shape.serving, ing)
 			if len(shape.paths) == 0 {
 				shape.class, shape.legacyClass = ing.Spec.IngressClassName, legacy
 			} else if !equality.Semantic.DeepEqual(shape.class, ing.Spec.IngressClassName) || shape.legacyClass != legacy {

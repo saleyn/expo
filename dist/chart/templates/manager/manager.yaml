@@ -98,6 +98,14 @@ spec:
         {{- if .Values.manager.groupEdgeIsolation }}
         - --group-edge-isolation
         {{- end }}
+        {{- /* 0 is a valid value, so only an unset one is left out. */}}
+        {{- if not (kindIs "invalid" .Values.manager.defaultHostTrafficPercent) }}
+        {{- $percent := int .Values.manager.defaultHostTrafficPercent }}
+        {{- if or (lt $percent 0) (gt $percent 50) }}
+        {{- fail (printf "manager.defaultHostTrafficPercent must be from 0 to 50, got %d" $percent) }}
+        {{- end }}
+        - --default-host-traffic-percent={{ $percent }}
+        {{- end }}
         {{- range .Values.manager.args }}
         - {{ tpl . $ }}
         {{- end }}

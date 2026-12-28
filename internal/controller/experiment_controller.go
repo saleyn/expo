@@ -1213,10 +1213,11 @@ func holdsShare(exp *experimentalv1.Experiment) bool {
 // heldShare is the share of its host's traffic that a member of the host takes.
 // For a routed experiment it is the share in effect, not the one its spec asks
 // for: a raise that its own pass has not checked against the budget yet must
-// not push out the others.
+// not push out the others. A status that is not a percentage is ignored, so it
+// cannot free budget that is in use.
 func heldShare(exp *experimentalv1.Experiment) int32 {
 	if meta.IsStatusConditionTrue(exp.Status.Conditions, experimentalv1.ConditionTrafficRouted) {
-		if pct, ok := parseTrafficServing(exp.Status.TrafficServing); ok {
+		if pct, ok := parseTrafficServing(exp.Status.TrafficServing); ok && pct >= 0 && pct <= 100 {
 			return int32(pct)
 		}
 	}

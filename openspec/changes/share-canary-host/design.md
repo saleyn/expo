@@ -50,6 +50,11 @@ the oldest) keeps a direct canary and the others wait with reason
 in the splitter's configuration; otherwise each pass would undo the other's
 work.
 
+A new split rolls the splitter's pods, and the old ones divide what they get among
+the members they know. A higher total would give those members more than their
+shares, so while old pods run the canary weight may fall but not rise, and a
+joining member waits with `SplitterNotReady`.
+
 The splitter objects have no owner reference, because several experiments share
 them. Annotations record the host and its members, and a watch on the objects
 reconciles those members. An experiment leaves by that record rather than by its

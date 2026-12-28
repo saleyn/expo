@@ -303,3 +303,61 @@ func TestHeldShareIgnoresInvalidStatus(t *testing.T) {
 		}
 	}
 }
+
+// setSplitterRollout sets how many of the splitter's running pods have its
+// current configuration.
+func (h *sharedHost) setSplitterRollout(updated, running int32) {
+	h.t.Helper()
+	dep := h.splitter()
+	dep.Status.ObservedGeneration = dep.Generation
+	dep.Status.UpdatedReplicas, dep.Status.Replicas, dep.Status.ReadyReplicas = updated, running, running
+	if err := h.c.Status().Update(context.Background(), dep); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// TestSharedHostWaitsForRollout checks that no experiment gets more than its
+// share from splitter pods that do not know a new one yet: the canary weight
+// does not rise while such pods run, but it falls at once.
+func TestSharedHostWaitsForRollout(t *testing.T) {
+	shared := splitterNameFor(statusHost)
+	h := newSharedHost(t, splitExperiment(splitA, statusHost, 4), splitExperiment(splitB, statusHost, 6),
+		splitExperiment(splitC, statusHost, 10))
+	h.share(splitA, splitB)
+	h.wantCanary("two experiments", shared, "10")
+
+	h.setSplitterRollout(1, 3)
+	for range 2 {
+		got := h.wantReason("rolling out", splitC, reasonSplitterNotReady)
+		if got.Status.Phase != experimentalv1.PhasePending || !strings.Contains(got.Status.Message, "rolling out") {
+			t.Errorf("phase %s, message %q; want Pending with the rollout", got.Status.Phase, got.Status.Message)
+		}
+		h.wantReason("rolling out", splitA, trafficReady)
+		h.wantReason("rolling out", splitB, trafficReady)
+		h.wantCanary("rolling out", shared, "10")
+	}
+	h.setSplitterRollout(2, 2)
+	h.wantReason("rolled out", splitC, trafficReady)
+	h.wantCanary("rolled out", shared, "20")
+
+	h.setSplitterRollout(1, 3)
+	h.change(splitC, func(e *experimentalv1.Experiment) { e.Spec.Enabled = new(false) })
+	h.try(splitC)
+	h.wantCanary("after one left", shared, "10")
+}
+
+// TestSharedHostFirstRollout checks that a splitter whose first pods come up
+// with an outdated configuration gets no traffic until they are gone.
+func TestSharedHostFirstRollout(t *testing.T) {
+	a := splitExperiment(splitA, statusHost, 5)
+	h := newSharedHost(t, a, splitExperiment(splitB, statusHost, 10))
+	h.try(splitA)
+	h.try(splitB)
+	h.setSplitterRollout(0, 1)
+	h.wantReason("outdated pods", splitB, reasonSplitterNotReady)
+	h.wantReason("outdated pods", splitA, trafficReady)
+	h.wantCanary("outdated pods", ingressNameFor(a), "5")
+	h.setSplitterRollout(2, 2)
+	h.wantReason("rolled out", splitB, trafficReady)
+	h.wantCanary("rolled out", splitterNameFor(statusHost), "15")
+}

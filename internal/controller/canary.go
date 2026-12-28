@@ -95,13 +95,17 @@ func (n *nginxRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.Ex
 	}
 	// With a share of 0 there is nothing to route to exp.
 	inGroup := slices.ContainsFunc(backends, func(b splitBackend) bool { return b.exp == exp })
-	direct, err := n.reconcileHost(ctx, exp.Namespace, host, backends)
+	direct, rolling, err := n.reconcileHost(ctx, exp.Namespace, host, backends)
 	if err != nil {
 		return err
 	}
 	if inGroup && direct != nil && direct != exp {
 		return configErrorWithReason(reasonSplitterNotReady, "no pod of the splitter %s for host %s is ready, "+
 			"so only experiment %s gets traffic", splitterNameFor(host), host, direct.Name)
+	}
+	if inGroup && rolling && !routed(exp) {
+		return configErrorWithReason(reasonSplitterNotReady, "the splitter %s for host %s is still rolling out "+
+			"the split that includes this experiment", splitterNameFor(host), host)
 	}
 	return nil
 }

@@ -688,7 +688,8 @@ kubectl annotate httproute <production-route> -n <namespace> \
 
 **Root cause:** Several experiments share the host under the nginx backend, and
 no pod of the splitter that divides the traffic among them is ready. This is
-normal for the few seconds in which the splitter starts. If it lasts, the pods
+normal for the few seconds in which the splitter starts, or rolls out a split that
+includes a new experiment; the message says which. If it lasts, the pods
 cannot start, for example because the cluster cannot pull `nginx:stable-alpine`.
 
 **Solution:**

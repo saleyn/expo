@@ -359,6 +359,9 @@ flowchart LR
 - While no pod of the splitter is ready, one experiment is routed directly: one
   that already has traffic, else the oldest. The others are `Pending` with
   reason `SplitterNotReady`, and join when a pod is ready.
+- A new split rolls the splitter's pods. The old ones divide what they get among
+  the experiments they know, so until they are gone the canary weight can fall
+  but not rise, and an experiment that joins is `Pending` with the same reason.
 - A canary Ingress holds one header and cookie rule, so one experiment per
   shared host can set `match`. The splitter checks the rule again and sends the
   requests it selects to that experiment. A second experiment with `match` is

@@ -68,7 +68,8 @@ const (
 	// experiment's host, with its own share, would exceed the per-host budget.
 	reasonHostBudgetExceeded = "HostBudgetExceeded"
 	// reasonSplitterNotReady means the experiment shares its host with others,
-	// and no pod of the splitter that divides the traffic among them is ready.
+	// and the splitter that divides the traffic among them has no ready pod, or
+	// still has pods that do not know the experiment.
 	reasonSplitterNotReady = "SplitterNotReady"
 	// reasonTrafficError means a call to the API server failed.
 	reasonTrafficError = "TrafficError"

@@ -24,6 +24,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -320,33 +321,47 @@ func (n *nginxRouter) sharedBackends(ctx context.Context, namespace, host string
 // traffic to nothing, so one experiment is routed directly: one that has traffic
 // already, else the oldest. The others wait. direct is the experiment that has
 // the canary Ingress of its own, or nil.
+//
+// While the splitter rolls out a new configuration, its old pods divide what
+// they get among the experiments that they know. More traffic would then give
+// those more than their shares, so the weight of the canary Ingress can fall but
+// not rise until no old pod is left, which rolling reports.
 func (n *nginxRouter) reconcileHost(ctx context.Context, namespace, host string,
-	backends []splitBackend) (direct *experimentalv1.Experiment, err error) {
+	backends []splitBackend) (direct *experimentalv1.Experiment, rolling bool, err error) {
 	switch len(backends) {
 	case 0:
 		if err := n.deleteShared(ctx, namespace, host); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return nil, n.removeCanaries(ctx, namespace, host, nil)
+		return nil, false, n.removeCanaries(ctx, namespace, host, nil)
 	case 1:
 		if err := n.deleteShared(ctx, namespace, host); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		b := backends[0]
 		if err := n.removeCanaries(ctx, namespace, host, b.exp); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return b.exp, n.applyCanary(ctx, b.exp, b.match, b.share)
+		return b.exp, false, n.applyCanary(ctx, b.exp, b.match, b.share)
 	}
 
 	for _, b := range backends {
 		if b.address == "" || b.address == corev1.ClusterIPNone {
-			return nil, configErrorf("Service %s has no cluster IP for the splitter to send to", serviceNameFor(b.exp))
+			return nil, false, configErrorf("Service %s has no cluster IP for the splitter to send to", serviceNameFor(b.exp))
 		}
 	}
-	ready, err := n.applySplitter(ctx, namespace, host, backends)
+	ready, rolling, err := n.applySplitter(ctx, namespace, host, backends)
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	weight := totalShare(backends)
+	if ready && rolling {
+		current, exists, err := n.sharedWeight(ctx, namespace, host)
+		if err != nil {
+			return nil, false, err
+		}
+		// Without a shared canary yet, none is made for the old pods.
+		ready, weight = exists, min(weight, current)
 	}
 	var holder splitBackend
 	if !ready {
@@ -364,16 +379,43 @@ func (n *nginxRouter) reconcileHost(ctx context.Context, namespace, host string,
 			return 1
 		})
 		if err := n.deleteSharedObject(ctx, namespace, host, &networkingv1.Ingress{}); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	if err := n.removeCanaries(ctx, namespace, host, holder.exp); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if !ready {
-		return holder.exp, n.applyCanary(ctx, holder.exp, holder.match, holder.share)
+		return holder.exp, rolling, n.applyCanary(ctx, holder.exp, holder.match, holder.share)
 	}
-	return nil, n.applySharedCanary(ctx, namespace, host, backends)
+	return nil, rolling, n.applySharedCanary(ctx, namespace, host, backends, weight)
+}
+
+// totalShare returns the sum of the shares of backends.
+func totalShare(backends []splitBackend) int32 {
+	var total int32
+	for _, b := range backends {
+		total += b.share
+	}
+	return total
+}
+
+// sharedWeight returns the weight of host's shared canary Ingress, and whether
+// there is one. It is read live, since the cache may lag the last pass.
+func (n *nginxRouter) sharedWeight(ctx context.Context, namespace, host string) (int32, bool, error) {
+	ing := &networkingv1.Ingress{}
+	key := types.NamespacedName{Name: splitterNameFor(host), Namespace: namespace}
+	if err := n.r.reader().Get(ctx, key, ing); err != nil {
+		if apierrors.IsNotFound(err) {
+			return 0, false, nil
+		}
+		return 0, false, fmt.Errorf("failed to read Ingress %s: %w", key.Name, err)
+	}
+	weight, err := strconv.ParseInt(ing.Annotations[annotationCanaryWeight], 10, 32)
+	if err != nil {
+		weight = 0 // Someone else changed it; the next rise restores it.
+	}
+	return int32(weight), true, nil
 }
 
 // removeCanaries deletes the canary Ingresses that experiments have of their own
@@ -438,7 +480,7 @@ func (n *nginxRouter) leaveShared(ctx context.Context, exp *experimentalv1.Exper
 		if err != nil {
 			return err
 		}
-		_, err = n.reconcileHost(ctx, exp.Namespace, host, backends)
+		_, _, err = n.reconcileHost(ctx, exp.Namespace, host, backends)
 		// A configuration error is that of the experiments that remain, and
 		// their own passes report it. It must not keep exp from leaving.
 		if _, ok := errors.AsType[*trafficConfigError](err); err != nil && !ok {
@@ -451,8 +493,10 @@ func (n *nginxRouter) leaveShared(ctx context.Context, exp *experimentalv1.Exper
 }
 
 // applySplitter applies the splitter's ConfigMap, Service and Deployment, and
-// reports whether a pod of it is ready.
-func (n *nginxRouter) applySplitter(ctx context.Context, namespace, host string, backends []splitBackend) (bool, error) {
+// reports whether a pod of it is ready, and whether pods with an earlier
+// configuration may still be running.
+func (n *nginxRouter) applySplitter(ctx context.Context, namespace, host string,
+	backends []splitBackend) (ready, rolling bool, err error) {
 	config := splitterConfig(backends)
 	objectMeta := splitterMeta(namespace, host, backends)
 	for _, obj := range []client.Object{
@@ -466,16 +510,18 @@ func (n *nginxRouter) applySplitter(ctx context.Context, namespace, host string,
 		splitterDeployment(objectMeta, host, config),
 	} {
 		if err := n.applySharedObject(ctx, host, obj); err != nil {
-			return false, err
+			return false, false, err
 		}
 	}
 
 	current := &appsv1.Deployment{}
 	key := types.NamespacedName{Name: objectMeta.Name, Namespace: namespace}
 	if err := n.r.reader().Get(ctx, key, current); err != nil {
-		return false, fmt.Errorf("failed to read Deployment %s: %w", key.Name, err)
+		return false, false, fmt.Errorf("failed to read Deployment %s: %w", key.Name, err)
 	}
-	return current.Status.ReadyReplicas > 0, nil
+	rolling = current.Status.ObservedGeneration < current.Generation ||
+		current.Status.UpdatedReplicas < current.Status.Replicas
+	return current.Status.ReadyReplicas > 0, rolling, nil
 }
 
 // splitterDeployment returns the splitter's Deployment. It runs nginx itself
@@ -548,17 +594,16 @@ func splitterDeployment(objectMeta metav1.ObjectMeta, host, config string) *apps
 }
 
 // applySharedCanary applies the one canary Ingress of a shared host. It sends
-// the sum of the shares to the splitter, and the requests that a match selects.
-func (n *nginxRouter) applySharedCanary(ctx context.Context, namespace, host string, backends []splitBackend) error {
-	var total int32
+// weight percent of the requests to the splitter, and those that a match selects.
+func (n *nginxRouter) applySharedCanary(ctx context.Context, namespace, host string,
+	backends []splitBackend, weight int32) error {
 	var match *experimentalv1.TrafficMatch
 	for _, b := range backends {
-		total += b.share
 		if b.match != nil {
 			match = b.match
 		}
 	}
-	ingress, served, err := n.canaryIngress(ctx, namespace, host, splitterNameFor(host), canaryAnnotations(match, total))
+	ingress, served, err := n.canaryIngress(ctx, namespace, host, splitterNameFor(host), canaryAnnotations(match, weight))
 	if err != nil {
 		return err
 	}
@@ -572,7 +617,7 @@ func (n *nginxRouter) applySharedCanary(ctx context.Context, namespace, host str
 		return noMatchingIngress(host)
 	}
 	logf.FromContext(ctx).Info("Shared canary Ingress reconciled", "ingress", ingress.Name, "host", host,
-		"experiments", len(backends), "weight", total)
+		"experiments", len(backends), "weight", weight)
 	return nil
 }
 

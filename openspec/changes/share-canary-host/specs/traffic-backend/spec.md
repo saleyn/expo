@@ -33,6 +33,13 @@ controller SHALL refuse a second experiment with `match` on a shared host.
 - **THEN** one of them has a canary Ingress that targets its own Service
 - **AND** the other has `TrafficRouted=False` with reason `SplitterNotReady`
 
+#### Scenario: Experiment joins a splitter that is in use
+- **WHEN** a third `split` Experiment within the budget joins a host whose
+  splitter has pods with the earlier configuration
+- **THEN** the weight of the canary Ingress does not rise until those pods are gone
+- **AND** the third has `TrafficRouted=False` with reason `SplitterNotReady` until
+  then, while the others keep their shares
+
 #### Scenario: Second match on a shared host
 - **WHEN** a `split` Experiment with `match` shares a host with one that already
   has `match` under the `nginx` backend

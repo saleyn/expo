@@ -232,7 +232,9 @@ the experiment gets no traffic and is `Failed`. The controller looks again every
 nginx backend. It means that no pod of the host's splitter, the Deployment that
 divides the canary traffic among them, is ready. One of the experiments gets its
 share directly meanwhile, and the message names it. The others are `Pending`,
-and start when a pod of the splitter is ready.
+and start when a pod of the splitter is ready. An experiment that joins a shared
+host also waits with this reason while the splitter rolls out the new split, so
+that the others never get more than their shares in the meantime.
 
 Under the gateway backend, more reasons explain `TrafficRouted=False`:
 

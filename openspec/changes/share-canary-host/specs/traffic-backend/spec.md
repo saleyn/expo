@@ -8,7 +8,10 @@ canary annotations, as the controller does today. When several split Experiments
 share a host, the canary Ingress SHALL target one per-host splitter Service that
 divides the host's canary traffic among those experiments by their
 `trafficPercent` weights, because ingress-nginx sends canary traffic only to its
-first alternative backend. `match` SHALL set the canary header/cookie annotations.
+first alternative backend. While no pod of the splitter is ready, the controller
+SHALL route one of those experiments directly and SHALL report the others as
+waiting. `match` SHALL set the canary header/cookie annotations, and the
+controller SHALL refuse a second experiment with `match` on a shared host.
 
 #### Scenario: Canary Ingress is created on the nginx backend
 - **WHEN** a `split` Experiment with `host: api.example.com` is reconciled under
@@ -23,6 +26,18 @@ first alternative backend. `match` SHALL set the canary header/cookie annotation
 - **THEN** one canary Ingress for that host targets the per-host splitter Service
 - **AND** the splitter sends about 5% of requests to the first experiment and
   about 10% to the second
+
+#### Scenario: Splitter without a ready pod
+- **WHEN** two `split` Experiments share a host and no pod of its splitter is
+  ready
+- **THEN** one of them has a canary Ingress that targets its own Service
+- **AND** the other has `TrafficRouted=False` with reason `SplitterNotReady`
+
+#### Scenario: Second match on a shared host
+- **WHEN** a `split` Experiment with `match` shares a host with one that already
+  has `match` under the `nginx` backend
+- **THEN** it does not start routing, and its `TrafficRouted` condition names the
+  other experiment
 
 ### Requirement: `gateway` backend realizes split on the production HTTPRoute
 
@@ -50,8 +65,8 @@ route sending matching requests to the experiment Service.
 - **AND** the production backends keep 85% in total
 
 #### Scenario: trafficPercent change re-weights the route
-- **WHEN** the Experiment's `trafficPercent` changes from 10 to 25
-- **THEN** the route's rules weight the experiment Service to 25%
+- **WHEN** the Experiment's `trafficPercent` changes from 10 to 15
+- **THEN** the route's rules weight the experiment Service to 15%
 
 #### Scenario: Header match sends matching requests to the experiment
 - **WHEN** the Experiment sets `match.header` `{name: X-Canary, value: "true"}`

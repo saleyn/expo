@@ -88,8 +88,8 @@ undoing each other.
 ## 3. Decide what happens to running split experiments
 
 When the manager starts on the new backend, it removes the routing that the old
-one left: under `gateway`, the canary Ingresses of experiments; under `nginx`,
-the experiment weights and rules on HTTPRoutes. Each running split experiment
+one left: under `gateway`, the canary Ingresses of experiments and the splitters
+of shared hosts; under `nginx`, the experiment weights and rules on HTTPRoutes. Each running split experiment
 then gets its split from the new backend on its next pass, if its host has an
 accepted, `Programmed` route. Between the two, the experiment briefly gets no
 traffic. One whose host has no such route waits, with the reason in

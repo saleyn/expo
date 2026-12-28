@@ -673,6 +673,19 @@ kubectl patch experiment <other-name> -n <namespace> --type merge \
   -p='{"spec":{"enabled":false}}'
 ```
 
+**Symptom:** `TrafficRouted=false` with reason `SplitterNotReady`
+
+**Root cause:** Several experiments share the host under the nginx backend, and
+no pod of the splitter that divides the traffic among them is ready. This is
+normal for the few seconds in which the splitter starts. If it lasts, the pods
+cannot start, for example because the cluster cannot pull `nginx:stable-alpine`.
+
+**Solution:**
+```bash
+kubectl get deployments,pods -n <namespace> -l expo.aleynikov.org/split-host
+kubectl describe pods -n <namespace> -l expo.aleynikov.org/split-host
+```
+
 ## Common Error Messages
 
 ### "... exists and does not belong to this experiment"

@@ -40,6 +40,24 @@ keeps today's direct canary Ingress, so existing behaviour is unchanged.
 ingress-nginx sends canary traffic only to the first alternative backend;
 (b) a service mesh: rejected, too large a dependency for this controller.
 
+ingress-nginx's admission webhook also rejects a second canary Ingress for a
+host, so the canary being replaced is always deleted before the new one is
+written, in both directions.
+
+While no splitter pod is ready, one member (one that already has traffic, else
+the oldest) keeps a direct canary and the others wait with reason
+`SplitterNotReady`. A waiting member still counts against the budget and stays in
+the splitter's configuration; otherwise each pass would undo the other's work.
+
+The splitter objects have no owner reference, because several experiments share
+them. Annotations record the host and its members, and a watch on the objects
+reconciles those members. An experiment leaves by that record rather than by its
+spec, which may already name another host.
+
+One canary Ingress holds one header and cookie rule, so one member per host may
+set `match`; a second is refused. The splitter re-checks the rule so matching
+requests reach the right member.
+
 **D2. gateway: several weighted backends on the existing HTTPRoute.** Each split
 Experiment adds its own weighted backend to every rule of the host's
 `HTTPRoute`. Weights are the Experiments' `trafficPercent`, and the production
@@ -59,7 +77,7 @@ and go, still hold.
 `hostPeers`, so the rule and its error messages stay consistent.
 
 **D5. Single-writer invariant kept.** The check compares Experiment specs and
-status, which is safe only with one reconcile worker (as documented on
+status, read live because the cache may lag the previous pass. It is safe only with one reconcile worker (as documented on
 `SetupWithManager`). This change does not raise that concurrency.
 
 ## Risks / Trade-offs

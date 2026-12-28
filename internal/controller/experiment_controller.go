@@ -849,7 +849,7 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		router := r.trafficRouter()
 		if err := router.CleanupSplit(ctx, exp); err != nil {
 			log.Error(err, "Failed to remove split routing", "backend", router.Name())
-			setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, "TrafficError",
+			setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, reasonTrafficError,
 				fmt.Sprintf("Failed to remove split routing: %v", err))
 			return err
 		}
@@ -867,7 +867,7 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 	if traffic == experimentalv1.TrafficModeSplit && exp.Spec.Host != nil {
 		used, err := r.checkHostBudget(ctx, exp)
 		if err != nil {
-			setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, "TrafficError", err.Error())
+			setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, reasonTrafficError, err.Error())
 			return err
 		}
 		if used+trafficShare(exp) > maxHostTrafficPercent {
@@ -892,7 +892,7 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		// A configuration error (no route for the host, a field the
 		// backend cannot honor) carries its own reason, so it reads apart
 		// from API failures.
-		reason := "TrafficError"
+		reason := reasonTrafficError
 		phase := experimentalv1.PhaseFailed
 		if cfgErr, ok := errors.AsType[*trafficConfigError](err); ok {
 			reason = cfgErr.Reason()
@@ -922,6 +922,9 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		case reason == reasonWorkloadNotReady:
 			log.Info("Traffic routing waits for a ready pod", "mode", traffic, "reason", err.Error())
 			exp.Status.Message = fmt.Sprintf("Traffic routing waits for a ready pod: %v", err)
+		case reason == reasonSplitterNotReady:
+			log.Info("Traffic routing waits for the splitter of the host", "mode", traffic, "reason", err.Error())
+			exp.Status.Message = fmt.Sprintf("Traffic routing waits for the splitter of the host: %v", err)
 		case phase == experimentalv1.PhasePending:
 			log.Info("Traffic routing waits for a parent Gateway to accept the route", "mode", traffic, "reason", err.Error())
 			exp.Status.Message = fmt.Sprintf("Traffic routing waits for a parent Gateway to accept the route: %v", err)
@@ -1177,45 +1180,118 @@ func trafficShare(exp *experimentalv1.Experiment) int32 {
 	return experimentalv1.DefaultTrafficPercent
 }
 
+// holdsShare reports whether exp takes a share of its host's traffic. A routed
+// experiment does. So does one that waits for the host's splitter, since it has
+// passed the budget and joins as soon as the splitter is ready, and one whose
+// last routing call failed, since its earlier routing may still be in place. One
+// whose host no production Ingress serves has its canary in place, which takes
+// traffic as soon as such an Ingress appears.
+func holdsShare(exp *experimentalv1.Experiment) bool {
+	cond := meta.FindStatusCondition(exp.Status.Conditions, experimentalv1.ConditionTrafficRouted)
+	if cond == nil {
+		return false
+	}
+	return cond.Status == metav1.ConditionTrue ||
+		cond.Reason == reasonSplitterNotReady || cond.Reason == reasonTrafficError ||
+		cond.Reason == reasonNoMatchingIngress
+}
+
+// heldShare is the share of its host's traffic that a member of the host takes.
+// For a routed experiment it is the share in effect, not the one its spec asks
+// for: a raise that its own pass has not checked against the budget yet must
+// not push out the others.
+func heldShare(exp *experimentalv1.Experiment) int32 {
+	if meta.IsStatusConditionTrue(exp.Status.Conditions, experimentalv1.ConditionTrafficRouted) {
+		if pct, ok := parseTrafficServing(exp.Status.TrafficServing); ok {
+			return int32(pct)
+		}
+	}
+	return trafficShare(exp)
+}
+
+// hostMembers returns the other split experiments that count against the budget
+// of exp's host. A peer counts when it is running, is not being deleted, has no
+// spec error and targets this cluster, and either holds a share now or is older
+// and was not examined yet. An older one has precedence, so the newer one is
+// refused rather than the one about to start. One that was refused, or that
+// waits for its own pods, does not count. It compares Experiments only, never
+// the routing objects. A failed list is an error, not an empty host.
+func (r *ExperimentReconciler) hostMembers(ctx context.Context,
+	exp *experimentalv1.Experiment) ([]*experimentalv1.Experiment, error) {
+	peers, err := r.hostPeers(ctx, exp)
+	if err != nil {
+		return nil, err
+	}
+	var members []*experimentalv1.Experiment
+	for i := range peers {
+		peer := &peers[i]
+		if !isRunning(peer) || !peer.DeletionTimestamp.IsZero() || specRejected(peer) {
+			continue
+		}
+		examined := meta.FindStatusCondition(peer.Status.Conditions, experimentalv1.ConditionTrafficRouted) != nil
+		if !holdsShare(peer) && (examined || !holdsHostOver(peer, exp)) {
+			continue
+		}
+		// An experiment for other clusters routes nothing here, so it
+		// takes none of the host. The same Experiments are often synced
+		// to several clusters, each with its own targetClusters.
+		elsewhere, err := r.validateTargetCluster(ctx, peer)
+		if err != nil {
+			return nil, err
+		}
+		if !elsewhere {
+			members = append(members, peer)
+		}
+	}
+	return members, nil
+}
+
 // checkHostBudget returns the traffic share that the other split experiments on
-// exp's host already take or will take, which exp's own share is added to. A
-// peer counts when it is running, has no spec error and targets this cluster,
-// and either routes now or is older and not refused: a routed peer holds its
-// share, and an older one has precedence over exp, so the newer one is refused
-// rather than the one already waiting. A peer whose TrafficRouted condition is
-// False, such as one refused by the budget, counts for nothing. It compares
-// Experiments only, never the routing objects. A failed list is an error, not
-// an empty budget.
+// exp's host take, which exp's own share is added to.
 func (r *ExperimentReconciler) checkHostBudget(ctx context.Context,
 	exp *experimentalv1.Experiment) (int32, error) {
-	peers, err := r.hostPeers(ctx, exp)
+	members, err := r.hostMembers(ctx, exp)
 	if err != nil {
 		return 0, err
 	}
 	var used int32
-	for i := range peers {
-		peer := &peers[i]
-		if !isRunning(peer) || specRejected(peer) {
-			continue
-		}
-		routed := meta.IsStatusConditionTrue(peer.Status.Conditions, experimentalv1.ConditionTrafficRouted)
-		refused := meta.IsStatusConditionFalse(peer.Status.Conditions, experimentalv1.ConditionTrafficRouted)
-		if !routed && (refused || !holdsHostOver(peer, exp)) {
-			continue
-		}
-		// An experiment for other clusters routes nothing here, so it
-		// adds nothing to this cluster's budget. The same Experiments
-		// are often synced to several clusters, each with its own
-		// targetClusters.
-		elsewhere, err := r.validateTargetCluster(ctx, peer)
-		if err != nil {
-			return 0, err
-		}
-		if !elsewhere {
-			used += trafficShare(peer)
-		}
+	for _, m := range members {
+		used += heldShare(m)
 	}
 	return used, nil
+}
+
+// hostShare is an experiment and the share of its host's traffic to give it.
+type hostShare struct {
+	exp   *experimentalv1.Experiment
+	share int32
+}
+
+// hostShares returns the shares to route for members, the other experiments on
+// a host, and for exp when it is not nil, in order of name. exp has passed the
+// budget with the members, so everything fits then. Without it a member whose
+// host changed since its last pass may not, so the older members come first and
+// one that would take the total over the budget is left to its own pass.
+func hostShares(members []*experimentalv1.Experiment, exp *experimentalv1.Experiment) []hostShare {
+	members = slices.Clone(members)
+	slices.SortFunc(members, func(a, b *experimentalv1.Experiment) int {
+		if holdsHostOver(a, b) {
+			return -1
+		}
+		return 1
+	})
+	var shares []hostShare
+	var total int32
+	if exp != nil {
+		shares, total = append(shares, hostShare{exp, trafficShare(exp)}), trafficShare(exp)
+	}
+	for _, m := range members {
+		if share := heldShare(m); total+share <= maxHostTrafficPercent {
+			shares, total = append(shares, hostShare{m, share}), total+share
+		}
+	}
+	slices.SortFunc(shares, func(a, b hostShare) int { return strings.Compare(a.exp.Name, b.exp.Name) })
+	return shares
 }
 
 // specRejected reports whether the controller found a spec error in the current
@@ -1228,8 +1304,9 @@ func specRejected(exp *experimentalv1.Experiment) bool {
 
 // hostClaimChanged passes the updates of an Experiment after which another one
 // on the same host may gain or lose it: a new spec, a spec found invalid or
-// valid again, or an automatic stop or its end. All but the first change only
-// the status, which no generation shows.
+// valid again, a share of the host taken, changed or given up, or an automatic
+// stop or its end. All but the first change only the status, which no generation
+// shows.
 var hostClaimChanged = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
 	if e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() {
 		return true
@@ -1237,6 +1314,7 @@ var hostClaimChanged = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) boo
 	before, ok1 := e.ObjectOld.(*experimentalv1.Experiment)
 	after, ok2 := e.ObjectNew.(*experimentalv1.Experiment)
 	return ok1 && ok2 && (specRejected(before) != specRejected(after) ||
+		holdsShare(before) != holdsShare(after) || heldShare(before) != heldShare(after) ||
 		(before.Status.Phase == experimentalv1.PhaseDisabled) != (after.Status.Phase == experimentalv1.PhaseDisabled))
 }}
 
@@ -1251,14 +1329,16 @@ var stopChanged = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
 }}
 
 // hostPeers returns the other split experiments in exp's namespace that name
-// exp's host.
+// exp's host. The list goes to the API server: the budget counts what the status
+// of a peer says it takes, and the cache may not show yet what the pass just
+// before this one wrote there.
 func (r *ExperimentReconciler) hostPeers(ctx context.Context,
 	exp *experimentalv1.Experiment) ([]experimentalv1.Experiment, error) {
 	if exp.Spec.Host == nil || exp.Spec.Traffic != experimentalv1.TrafficModeSplit {
 		return nil, nil
 	}
 	list := &experimentalv1.ExperimentList{}
-	if err := r.List(ctx, list, client.InNamespace(exp.Namespace)); err != nil {
+	if err := r.reader().List(ctx, list, client.InNamespace(exp.Namespace)); err != nil {
 		return nil, fmt.Errorf("failed to list experiments for conflict detection: %w", err)
 	}
 	return slices.DeleteFunc(list.Items, func(other experimentalv1.Experiment) bool {
@@ -1934,8 +2014,8 @@ func (r *ExperimentReconciler) isExperimentReady(exp *experimentalv1.Experiment)
 // HTTPRoute, so a cluster without the Gateway API CRDs never watches it.
 //
 // It also adds a run of sweepOtherBackend at startup, and keeps the controller
-// at one worker: checkHostBudget compares Experiment specs, which is safe
-// only while no two experiments are reconciled at once.
+// at one worker: checkHostBudget compares Experiments, which is safe only while
+// no two of them are reconciled at once.
 func (r *ExperimentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if err := mgr.Add(manager.RunnableFunc(r.runSweep)); err != nil {
 		return err
@@ -1968,6 +2048,11 @@ func (r *ExperimentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		}
 		if served {
 			b = b.Watches(&gatewayv1.Gateway{}, handler.EnqueueRequestsFromMapFunc(r.experimentsForGateway))
+		}
+	}
+	if r.TrafficBackend != TrafficBackendGateway {
+		for _, obj := range splitterKinds() {
+			b = b.Watches(obj, handler.EnqueueRequestsFromMapFunc(experimentsForSplitter))
 		}
 	}
 	return b.Named(labelValueExperiment).Complete(r)

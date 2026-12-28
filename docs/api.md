@@ -211,7 +211,7 @@ experiment's traffic mode.
 | **True (split/all)** | Service and routing in place. In split mode the message names the backend, for example `(backend: gateway)`, and True means that at least one pod of the experiment is ready. Under the gateway backend, True also means that a parent Gateway accepted the `HTTPRoute` and is `Programmed` for it, and that the listener the route names is `Programmed` too. A parent Gateway object that cannot be found is not `Programmed`, so the experiment waits |
 | **False (pending)** | Waiting for routing configuration to complete |
 | **False (error)** | Traffic routing failed or conflicts detected |
-| **Reason** | One of: `NoTrafficMode`, `SpecInvalid`, `HostBudgetExceeded`, `WorkloadNotReady`, `NoMatchingIngress`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
+| **Reason** | One of: `NoTrafficMode`, `SpecInvalid`, `HostBudgetExceeded`, `WorkloadNotReady`, `SplitterNotReady`, `NoMatchingIngress`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
 | **Watch For** | TrafficRouted=false with reason `HostBudgetExceeded` → the split shares of the experiments on this host, with this one's, exceed 20%. Reason `SpecInvalid` → a spec error took the experiment out of traffic; see `SpecValid`. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example several `HTTPRoute`s list its host under the gateway backend |
 
 In split mode on either backend, `WorkloadNotReady` means that no pod of the
@@ -227,6 +227,12 @@ the cluster serves the experiment's `host`, for example because of a typo.
 ingress-nginx ignores a canary that has no production Ingress to merge with, so
 the experiment gets no traffic and is `Failed`. The controller looks again every
 30 seconds.
+
+`SplitterNotReady` appears on a host that several experiments share under the
+nginx backend. It means that no pod of the host's splitter, the Deployment that
+divides the canary traffic among them, is ready. One of the experiments gets its
+share directly meanwhile, and the message names it. The others are `Pending`,
+and start when a pod of the splitter is ready.
 
 Under the gateway backend, more reasons explain `TrafficRouted=False`:
 
@@ -513,7 +519,7 @@ field names a backend.
 
 | Backend | What the controller does | Prerequisites |
 |---|---|---|
-| `nginx` (default) | Creates a canary Ingress `<name>-canary` with ingress-nginx canary annotations. ingress-nginx merges it with the production Ingress for `host`. | ingress-nginx, and a production Ingress for `host` |
+| `nginx` (default) | Creates a canary Ingress `<name>-canary` with ingress-nginx canary annotations. ingress-nginx merges it with the production Ingress for `host`. Several experiments on one `host` share one canary Ingress, which sends their traffic to a splitter Deployment `expo-split-<hash>`; one of them can set `match`. | ingress-nginx, and a production Ingress for `host` |
 | `gateway` | Adds the experiment Service to the production `HTTPRoute` for `host`, and restores the route when the experiment stops. It never creates or deletes a route. With `experimentGroup`, it also adds tag rules to the `internal` route. | Gateway API CRDs, a Gateway implementation, and exactly one `HTTPRoute` in the experiment's namespace that lists `host` in `spec.hostnames` and is not annotated `expo.aleynikov.org/tag-role: internal` |
 | `auto` | Resolves once at startup to `gateway` when the cluster serves `HTTPRoute` (`gateway.networking.k8s.io/v1`), and to `nginx` otherwise. The resolved backend is in the manager log and the `TrafficRouted` message. | |
 

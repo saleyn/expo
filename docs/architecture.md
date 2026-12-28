@@ -226,7 +226,7 @@ stateDiagram-v2
 | Deployment or StatefulSet | `NAME` | Always, from `workloadType` |
 | Service | `NAME-svc` | Split mode; port 80 to the container's port |
 | Service | `NAME-headless` | StatefulSet; gives its pods DNS names |
-| Ingress | `NAME-canary` | Split mode on the nginx backend |
+| Ingress | `NAME-canary` | Split mode on the nginx backend, unless a [splitter](#traffic-routing) serves the host |
 
 `NAME` is the Experiment's name, which already starts with `experiment-dyn-`.
 Every owned object has a controller owner reference to the Experiment, so
@@ -334,6 +334,39 @@ manager's cache holds only Expo's own objects. Instead, a split experiment on
 this backend is reconciled at least every 30 seconds, so the canary follows a
 change to a production Ingress within that time.
 
+ingress-nginx sends canary traffic to only one canary Ingress per host, and its
+admission webhook rejects a second one. So when several experiments share a
+host, the controller puts a **splitter** between them:
+
+```mermaid
+flowchart LR
+  c([Requests for the host]) --> n{ingress-nginx}
+  n -- 85% --> p[Production]
+  n -- "15%, canary-weight" --> s[Splitter<br/>expo-split-HASH]
+  s -- 5 of 15 --> a[Experiment A Service<br/>trafficPercent 5]
+  s -- 10 of 15 --> b[Experiment B Service<br/>trafficPercent 10]
+```
+
+- The splitter is an nginx Deployment with two replicas, a Service, a ConfigMap
+  and a canary Ingress in the experiments' namespace. All are named
+  `expo-split-` and a hash of the host, and are labelled
+  `expo.aleynikov.org/split-host`. The canary weight is the sum of the shares.
+  Its image is `nginx:stable-alpine`, which the cluster must be able to pull.
+- It exists only while two or more experiments on the host get requests. One
+  experiment alone keeps the direct `NAME-canary` Ingress, and gets it back when
+  the others leave. The change from one canary to the other leaves a moment in
+  which production serves every request.
+- While no pod of the splitter is ready, one experiment is routed directly: one
+  that already has traffic, else the oldest. The others are `Pending` with
+  reason `SplitterNotReady`, and join when a pod is ready.
+- A canary Ingress holds one header and cookie rule, so one experiment per
+  shared host can set `match`. The splitter checks the rule again and sends the
+  requests it selects to that experiment. A second experiment with `match` is
+  `Failed` with reason `TrafficConfigError`.
+- No experiment owns these objects, since several share them. Their
+  `expo.aleynikov.org/split-members` annotation lists the experiments, and the
+  controller deletes them when the last one leaves.
+
 **gateway.** Gateway API has no canary merge, and it gives a tie between two
 routes for the same host and path to the older route. A separate experiment
 route would receive nothing. So the gateway router edits the production
@@ -404,15 +437,19 @@ An experiment refused by the budget counts for nothing, so it never takes budget
 from one that routes. When a peer is disabled, deleted, moved to another host or
 found to have a spec error, the refused experiment is reconciled and takes the
 freed share. An experiment that targets only other clusters adds nothing to this
-cluster's budget. The check compares Experiment specs, before any router runs, so
-the rule is the same on every backend. The comparison is safe
+cluster's budget. An experiment that waits for the splitter counts, because it
+has its share as soon as the splitter is ready. A share that an experiment asks
+for in a new spec counts once its own pass has accepted it; until then the share
+in effect counts. The check compares Experiments, read from the API server,
+before any router runs, so the rule is the same on every backend. The comparison is safe
 because the controller runs one worker (`MaxConcurrentReconciles: 1`), so two
 experiments are never reconciled at once; raising it would need a lock or an
 index on the host.
 
 **Switching backends.** Each router undoes only its own routing, so when the
 manager starts it runs a sweep, as the leader, of what the other backend left:
-under `gateway` it deletes the canary Ingresses that Experiments control; under
+under `gateway` it deletes the canary Ingresses that Experiments control and the
+splitters of shared hosts; under
 `nginx` it reads HTTPRoutes straight from the API server, once, and undoes every
 experiment's weights, match rules and tag rules on them. A cluster without the
 HTTPRoute kind has nothing to sweep. The sweep retries until it succeeds.

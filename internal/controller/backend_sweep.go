@@ -20,6 +20,8 @@ import (
 	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -83,6 +85,40 @@ func (r *ExperimentReconciler) sweepCanaryIngresses(ctx context.Context) error {
 		}
 		logf.FromContext(ctx).Info("Deleted canary Ingress left by the nginx backend",
 			"ingress", ing.Name, "namespace", ing.Namespace)
+	}
+	return r.sweepSplitters(ctx)
+}
+
+// sweepSplitters deletes the splitters of shared hosts. No experiment owns them,
+// so nothing else would remove them. The Ingress of a splitter goes before its
+// pods.
+func (r *ExperimentReconciler) sweepSplitters(ctx context.Context) error {
+	n := &nginxRouter{r: r}
+	lists := []client.ObjectList{&networkingv1.IngressList{}, &appsv1.DeploymentList{},
+		&corev1.ServiceList{}, &corev1.ConfigMapList{}}
+	for _, list := range lists {
+		if err := r.List(ctx, list, client.HasLabels{labelSplitHost}); err != nil {
+			return err
+		}
+		items, err := meta.ExtractList(list)
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			obj, ok := item.(client.Object)
+			if !ok {
+				continue
+			}
+			host := obj.GetAnnotations()[annotationSplitHost]
+			if !isSplitterObject(host, obj) {
+				continue
+			}
+			if err := n.deleteShared(ctx, obj.GetNamespace(), host); err != nil {
+				return err
+			}
+			logf.FromContext(ctx).Info("Deleted splitter left by the nginx backend",
+				"host", host, "namespace", obj.GetNamespace())
+		}
 	}
 	return nil
 }

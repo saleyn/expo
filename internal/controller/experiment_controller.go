@@ -1218,7 +1218,7 @@ func holdsShare(exp *experimentalv1.Experiment) bool {
 func heldShare(exp *experimentalv1.Experiment) int32 {
 	if meta.IsStatusConditionTrue(exp.Status.Conditions, experimentalv1.ConditionTrafficRouted) {
 		if pct, ok := parseTrafficServing(exp.Status.TrafficServing); ok && pct >= 0 && pct <= 100 {
-			return int32(pct)
+			return pct
 		}
 	}
 	return trafficShare(exp)

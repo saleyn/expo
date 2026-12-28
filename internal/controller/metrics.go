@@ -155,7 +155,7 @@ func collectExperiment(ch chan<- prometheus.Metric, exp *experimentalv1.Experime
 	if exp.Spec.Traffic == experimentalv1.TrafficModeSplit {
 		if pct, ok := parseTrafficServing(exp.Status.TrafficServing); ok {
 			ch <- prometheus.MustNewConstMetric(experimentTrafficPercentDesc, prometheus.GaugeValue,
-				pct, name, ns)
+				float64(pct), name, ns)
 		}
 	}
 
@@ -168,16 +168,16 @@ func collectExperiment(ch chan<- prometheus.Metric, exp *experimentalv1.Experime
 }
 
 // parseTrafficServing reads a status.trafficServing value such as "10%".
-func parseTrafficServing(s string) (float64, bool) {
+func parseTrafficServing(s string) (int32, bool) {
 	pct, ok := strings.CutSuffix(s, "%")
 	if !ok {
 		return 0, false
 	}
-	n, err := strconv.Atoi(pct)
+	n, err := strconv.ParseInt(pct, 10, 32)
 	if err != nil {
 		return 0, false
 	}
-	return float64(n), true
+	return int32(n), true
 }
 
 // parsePodsReady reads a status.podsReady value such as "1/2".

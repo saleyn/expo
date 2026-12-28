@@ -155,7 +155,8 @@ spec:
 
 // tagRouteYAML returns the production HTTPRoute of host on gateway. An edge
 // route strips the inbound tag on every rule, as the controller requires; an
-// internal route carries no filter.
+// internal route carries no filter. The routes allow the 50% that the
+// experiments ask for.
 func tagRouteYAML(name, role, gateway, host, backend string) string {
 	strip := ""
 	if role == "edge" {
@@ -173,6 +174,7 @@ metadata:
   namespace: %[2]s
   annotations:
     expo.aleynikov.org/tag-role: %[3]s
+    expo.aleynikov.org/max-traffic-percent: "50"
 spec:
   parentRefs:
   - name: %[4]s
@@ -344,7 +346,7 @@ spec:
 			origInternal[name] = routeField(name, "{.spec}")
 		}
 
-		By("creating one experiment per host, both in the group " + tagGroup + " at 20%")
+		By("creating one experiment per host, both in the group " + tagGroup + " at 50%")
 		// The entry experiment runs the propagating app too, so its answer
 		// carries the tag on to the leaf. The leaf runs the default image.
 		entryExtra := fmt.Sprintf("  image: %s\n  config:\n    CALL_URL: %s\n    CALL_HOST: %s\n",
@@ -364,7 +366,7 @@ spec:
   workloadType: Deployment
   replicas: 1
   traffic: split
-  trafficPercent: 20
+  trafficPercent: 50
   host: %[3]s
   experimentGroup: %[4]s
   baselineSelector:

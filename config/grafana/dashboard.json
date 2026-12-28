@@ -1356,7 +1356,7 @@
       "id": 18,
       "type": "table",
       "title": "Failing Conditions (non-disabled experiments)",
-      "description": "Experiments with at least one health condition set to false (ControllerActive, SpecValid, ResourcesCreated, TrafficRouted, Ready), excluding experiments that are already Disabled (which keep the conditions of their last enabled pass). The kstatus-style Reconciling condition is intentionally omitted: its False state means a pass completed (the healthy steady state), not a failure. An empty table means all running experiments are healthy. TrafficRouted=false usually means the backend rejected the split; Ready=false during a rollout is expected.",
+      "description": "Experiments with at least one health condition set to false (ControllerActive, SpecValid, ResourcesCreated, TrafficRouted, Ready), excluding experiments that are already Disabled (which keep the conditions of their last enabled pass). The kstatus-style Reconciling condition is intentionally omitted: its False state means a pass completed (the healthy steady state), not a failure. An empty table means all running experiments are healthy. TrafficRouted=false usually means the backend rejected the split; Ready=false during a rollout is expected. The Reason column is the controller's reason for the condition, such as NoMatchingIngress; the full message is in the Experiment's status.conditions.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -1474,7 +1474,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "expo_experiment_condition{\n  status=\"false\",\n  type=~\"ControllerActive|SpecValid|ResourcesCreated|TrafficRouted|Ready\",\n  exported_namespace=~\"$namespace\",\n  cluster=~\"$cluster\"\n} unless on (exported_namespace, experiment)\nexpo_experiment_info{phase=\"Disabled\"}",
+          "expr": "expo_experiment_condition_reason{\n  status=\"false\",\n  type=~\"ControllerActive|SpecValid|ResourcesCreated|TrafficRouted|Ready\",\n  exported_namespace=~\"$namespace\",\n  cluster=~\"$cluster\"\n} unless on (exported_namespace, experiment)\nexpo_experiment_info{phase=\"Disabled\"}",
           "format": "table",
           "instant": true,
           "legendFormat": "",
@@ -1502,13 +1502,15 @@
               "cluster": "Cluster",
               "exported_namespace": "Namespace",
               "experiment": "Experiment",
-              "type": "Condition"
+              "type": "Condition",
+              "reason": "Reason"
             },
             "indexByName": {
               "cluster": 0,
               "exported_namespace": 1,
               "experiment": 2,
-              "type": 3
+              "type": 3,
+              "reason": 4
             }
           }
         }
@@ -2185,5 +2187,5 @@
   "timezone": "browser",
   "title": "Expo Controller",
   "uid": "expo-controller-v1",
-  "version": 4
+  "version": 5
 }

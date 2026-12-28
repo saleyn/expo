@@ -24,6 +24,7 @@ takes over the series.
 |---|---|---|---|
 | `expo_experiment_info` | gauge | `experiment`, `namespace`, `branch`, `workload`, `traffic`, `phase`, `group` | One series per Experiment, always `1`. Count and group Experiments with it. `group` is the `experimentGroup` of the Experiment, empty when it has none. Join on it to map each experiment to its group. |
 | `expo_experiment_condition` | gauge | `experiment`, `namespace`, `type`, `status` | One series per status condition, always `1`. `status` is `true`, `false` or `unknown`. A disabled Experiment keeps the conditions of its last enabled pass. |
+| `expo_experiment_condition_reason` | gauge | `experiment`, `namespace`, `type`, `status`, `reason` | One series per status condition, always `1`, with the reason the controller set for it, such as `NoMatchingIngress`. The reason is one of a fixed set of values, so it does not add series per experiment. Use it to explain a failing condition, for example `expo_experiment_condition_reason{status="false"}`. The full message is on the Experiment's `status.conditions`. |
 | `expo_experiment_traffic_percent` | gauge | `experiment`, `namespace` | Traffic share a `split` Experiment serves, from 0 to 100. Only `split` Experiments have this series. |
 | `expo_experiment_pods_ready` | gauge | `experiment`, `namespace` | Ready pods of the workload, from `status.podsReady`, which the controller sets. Absent while the experiment is disabled. |
 | `expo_experiment_pods_desired` | gauge | `experiment`, `namespace` | Desired pods of the workload, from `status.podsReady`. |

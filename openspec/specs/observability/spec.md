@@ -69,6 +69,21 @@ failures such as a canary host conflict without putting messages in labels.
 - **THEN** `expo_experiment_condition{type="TrafficRouted",status="false"}` for
   that experiment is valued `1`
 
+### Requirement: Experiment condition reason gauge
+
+The controller SHALL expose `expo_experiment_condition_reason` as a gauge valued
+`1`, with one series per Experiment and status condition, carrying the
+condition's `type`, `status` and `reason` as labels. The reason is one of the
+fixed values the controller sets, so it SHALL NOT carry messages, and the
+series count SHALL NOT depend on the reason. `expo_experiment_condition` is
+unchanged.
+
+#### Scenario: Failing routing shows its reason
+- **WHEN** an Experiment is rejected because no production Ingress serves its
+  host, setting `TrafficRouted=False` with reason `NoMatchingIngress`
+- **THEN** `expo_experiment_condition_reason{type="TrafficRouted",status="false",reason="NoMatchingIngress"}`
+  for that experiment is valued `1`
+
 ### Requirement: Traffic split gauge
 
 The controller SHALL expose `expo_experiment_traffic_percent` as a gauge giving

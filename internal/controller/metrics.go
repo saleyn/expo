@@ -60,6 +60,14 @@ var (
 		"Experiment status condition. Always 1; the type and status labels hold the condition.",
 		[]string{labelValueExperiment, labelNamespace, "type", "status"}, nil)
 
+	// experimentConditionReasonDesc carries the reason of each condition in
+	// its own series. The reason is one of a fixed set of values the controller
+	// sets, so it does not grow the number of series with the experiments.
+	experimentConditionReasonDesc = prometheus.NewDesc(
+		"expo_experiment_condition_reason",
+		"Reason of an Experiment status condition. Always 1; the type, status and reason labels hold the condition.",
+		[]string{labelValueExperiment, labelNamespace, "type", "status", "reason"}, nil)
+
 	experimentTrafficPercentDesc = prometheus.NewDesc(
 		"expo_experiment_traffic_percent",
 		"Traffic share served by a split Experiment, from 0 to 100.",
@@ -80,6 +88,7 @@ var (
 func (c *ExperimentCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- experimentInfoDesc
 	ch <- experimentConditionDesc
+	ch <- experimentConditionReasonDesc
 	ch <- experimentTrafficPercentDesc
 	ch <- experimentPodsReadyDesc
 	ch <- experimentPodsDesiredDesc
@@ -125,8 +134,11 @@ func collectExperiment(ch chan<- prometheus.Metric, exp *experimentalv1.Experime
 		name, ns, exp.Spec.Branch, string(exp.Spec.WorkloadType), traffic, string(exp.Status.Phase), group)
 
 	for _, cond := range exp.Status.Conditions {
+		status := strings.ToLower(string(cond.Status))
 		ch <- prometheus.MustNewConstMetric(experimentConditionDesc, prometheus.GaugeValue, 1,
-			name, ns, cond.Type, strings.ToLower(string(cond.Status)))
+			name, ns, cond.Type, status)
+		ch <- prometheus.MustNewConstMetric(experimentConditionReasonDesc, prometheus.GaugeValue, 1,
+			name, ns, cond.Type, status, cond.Reason)
 	}
 
 	if exp.Spec.Traffic == experimentalv1.TrafficModeSplit {

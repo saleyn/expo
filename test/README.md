@@ -18,6 +18,10 @@ This directory contains test suites for the Expo Kubernetes controller, with sup
 # Run all tests with automatic setup and cleanup
 make test-k3d
 
+# Run only the gateway backend specs, or only the shared-host spec
+make test-k3d-gateway
+make test-k3d-shared-host
+
 # Or keep the cluster running for debugging
 make test-k3d-keep
 
@@ -161,8 +165,24 @@ measurement through a `kubectl port-forward` to the ingress controller.
 ✓ All mode with 2 experiment pods next to 1 production pod sends 60-73%
 ✓ Deleting either experiment returns all requests to production
 ```
-The test clusters run without Traefik, so ingress-nginx is the only
-IngressClass. All images come from registry.k8s.io.
+The production Ingress has the annotation
+`expo.aleynikov.org/max-traffic-percent: "50"`, since the default budget of a host
+is 20%. The test clusters run without Traefik, so ingress-nginx is the only
+IngressClass. The images come from registry.k8s.io, except the
+`nginx:stable-alpine` of the shared-host splitter, which is from docker.io.
+
+#### Shared Host (k3d, `test/e2e/shared_host_test.go`)
+
+These specs put several split experiments on one host and measure 2000 requests
+at a time. `make test-k3d` includes them; `make test-k3d-shared-host` runs only
+them.
+```
+✓ Two experiments at 5% and 10% get about those shares through the splitter
+✓ A third experiment over the budget is refused until the operator raises it
+✓ No request fails while an experiment leaves, and the last one gets its own canary
+```
+To run other specs alone, set `E2E_FOCUS` to a regular expression of their names:
+`E2E_FOCUS="..." make test-k3d`.
 
 #### ConfigMap Management (k3d)
 ```

@@ -121,6 +121,8 @@ kind: HTTPRoute
 metadata:
   name: %[1]s
   namespace: %[2]s
+  annotations:
+    expo.aleynikov.org/max-traffic-percent: "50"
 spec:
   parentRefs:
   - name: %[3]s

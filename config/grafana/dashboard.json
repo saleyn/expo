@@ -424,8 +424,8 @@
       },
       "gridPos": {
         "h": 3,
-        "w": 6,
-        "x": 18,
+        "w": 9,
+        "x": 15,
         "y": 0
       },
       "options": {
@@ -548,7 +548,7 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 2,
+        "h": 3,
         "w": 24,
         "x": 0,
         "y": 4
@@ -641,7 +641,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 6
+        "y": 7
       },
       "id": 9,
       "title": "Traffic Splitting",
@@ -660,7 +660,7 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 7
+        "y": 8
       },
       "options": {
         "legend": {
@@ -751,7 +751,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 7
+        "y": 8
       },
       "options": {
         "legend": {
@@ -866,7 +866,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 16
+        "y": 17
       },
       "id": 12,
       "title": "Pod Health",
@@ -885,7 +885,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 17
+        "y": 18
       },
       "options": {
         "legend": {
@@ -1007,7 +1007,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 17
+        "y": 18
       },
       "options": {
         "legend": {
@@ -1130,7 +1130,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 25
+        "y": 26
       },
       "id": 15,
       "title": "Experiment Fleet",
@@ -1149,7 +1149,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 26
+        "y": 27
       },
       "options": {
         "cellHeight": "sm",
@@ -1346,7 +1346,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 34
+        "y": 35
       },
       "id": 17,
       "title": "Active Condition Failures",
@@ -1365,7 +1365,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 35
+        "y": 36
       },
       "options": {
         "cellHeight": "sm",
@@ -1522,7 +1522,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 43
+        "y": 44
       },
       "id": 19,
       "title": "Lifecycle Events",
@@ -1541,7 +1541,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 44
+        "y": 45
       },
       "options": {
         "legend": {
@@ -1631,7 +1631,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 44
+        "y": 45
       },
       "options": {
         "legend": {
@@ -1721,7 +1721,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 44
+        "y": 45
       },
       "options": {
         "legend": {
@@ -1804,7 +1804,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 52
+        "y": 53
       },
       "id": 23,
       "title": "Controller Health",
@@ -1820,10 +1820,10 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 1,
-        "w": 3,
-        "x": 15,
-        "y": 0
+        "h": 3,
+        "w": 12,
+        "x": 0,
+        "y": 54
       },
       "options": {
         "colorMode": "value",
@@ -1872,10 +1872,10 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 2,
-        "w": 3,
-        "x": 15,
-        "y": 1
+        "h": 3,
+        "w": 12,
+        "x": 12,
+        "y": 54
       },
       "options": {
         "colorMode": "value",
@@ -1927,7 +1927,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 53
+        "y": 57
       },
       "options": {
         "legend": {
@@ -2019,7 +2019,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 53
+        "y": 57
       },
       "options": {
         "legend": {
@@ -2187,5 +2187,5 @@
   "timezone": "browser",
   "title": "Expo Controller",
   "uid": "expo-controller-v1",
-  "version": 6
+  "version": 8
 }

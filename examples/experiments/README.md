@@ -42,7 +42,8 @@ Features:
   production HTTPRoute (gateway backend); the file is the same for both
 - Adjustable `trafficPercent` (0-100)
 - Live traffic percentage adjustment
-- One canary per hostname (conflict detection)
+- Several canaries can share a hostname, within its
+  [traffic budget](../../docs/api.md#traffic-budget-of-a-host) of 20% by default
 
 ### [pinned-canary-experiment.yaml](pinned-canary-experiment.yaml)
 **Canary with requests pinned to the experiment**
@@ -118,7 +119,7 @@ Features:
 
 5. **Monitor and Adjust**
    - Check status: `kubectl describe experiment <name>`
-   - Adjust traffic: `kubectl patch experiment <name> --type merge -p '{"spec":{"trafficPercent":25}}'`
+   - Adjust traffic: `kubectl patch experiment <name> --type merge -p '{"spec":{"trafficPercent":15}}'`
    - Review logs: `kubectl logs -l experiment-name=<name>`
 
 ### Advanced Patterns
@@ -128,8 +129,8 @@ Features:
 # Day 1: 5% traffic
 trafficPercent: 5
 # Day 2: 10% traffic (patch and monitor)
-# Day 3: 25% traffic (patch and monitor)
-# Day 4: Full rollout or merge branch
+# Day 3: 20% traffic, the default limit of a host (patch and monitor)
+# Day 4: Merge the branch, or have the operator raise the limit to go further
 ```
 
 **Testing Multiple Variants**
@@ -137,14 +138,14 @@ trafficPercent: 5
 # experiment-v1.yaml
 traffic: split
 host: api.example.com
-trafficPercent: 30
+trafficPercent: 5
 
 # experiment-v2.yaml
 traffic: split
-host: api-v2.example.com  # Different host
-trafficPercent: 20
+host: api.example.com  # Same host, so both count against its 20% budget
+trafficPercent: 10
 
-# Two experiments on different hosts run simultaneously
+# Production keeps 85%. An experiment on another host has a budget of its own.
 ```
 
 **Cluster-Specific Rollout**
@@ -229,7 +230,11 @@ kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager
 # Verify Service exists
 kubectl get svc <name>-svc
 
-# Check Ingress is created
+# Check why: HostBudgetExceeded means the host's traffic budget is used up
+kubectl get experiment <name> \
+  -o jsonpath='{.status.conditions[?(@.type=="TrafficRouted")].message}{"\n"}'
+
+# Check Ingress is created (nginx backend; on a shared host it is expo-split-<hash>)
 kubectl get ingress <name>-canary
 
 # Verify NGINX has canary annotations

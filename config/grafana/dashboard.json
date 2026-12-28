@@ -100,8 +100,8 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 3,
-        "w": 3,
+        "h": 2,
+        "w": 2,
         "x": 0,
         "y": 0
       },
@@ -165,9 +165,9 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 3,
-        "w": 3,
-        "x": 3,
+        "h": 2,
+        "w": 2,
+        "x": 2,
         "y": 0
       },
       "options": {
@@ -229,9 +229,9 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 3,
-        "w": 3,
-        "x": 6,
+        "h": 2,
+        "w": 2,
+        "x": 4,
         "y": 0
       },
       "options": {
@@ -287,16 +287,16 @@
     {
       "id": 4,
       "type": "stat",
-      "title": "Experiment Pods Behind",
+      "title": "Exp Pods Behind",
       "description": "Experiment pods not yet at their desired count (starting, crashlooping, or evicted).",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 3,
+        "h": 2,
         "w": 3,
-        "x": 9,
+        "x": 6,
         "y": 0
       },
       "options": {
@@ -352,16 +352,16 @@
     {
       "id": 5,
       "type": "stat",
-      "title": "Production Pods Ready",
+      "title": "Prod Pods Ready",
       "description": "Ready pods across all non-experiment deployments in the namespace. Requires kube-state-metrics (included in kube-prometheus-stack). Experiment deployments (name matches experiment-dyn-*) are excluded.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 3,
+        "h": 2,
         "w": 3,
-        "x": 12,
+        "x": 9,
         "y": 0
       },
       "options": {
@@ -423,9 +423,9 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 3,
-        "w": 9,
-        "x": 15,
+        "h": 2,
+        "w": 8,
+        "x": 12,
         "y": 0
       },
       "options": {
@@ -532,7 +532,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 3
+        "y": 2
       },
       "id": 7,
       "title": "Experiment Lifetime",
@@ -542,16 +542,16 @@
       "id": 8,
       "type": "state-timeline",
       "title": "Experiment Phase Timeline (Gantt)",
-      "description": "Each row is one Experiment; coloured segments show its phase over time. A row exists only while the Experiment exists, so its horizontal extent is the experiment's lifetime. Pending=yellow, Running=green, Failed=red, Disabled=blue. Widen the dashboard time range (top-right) to see longer histories; gaps mean the experiment did not exist then.",
+      "description": "Each row is one Experiment; coloured segments show its phase over time. A row exists only while the Experiment exists, so its horizontal extent is the experiment's lifetime. Pending=yellow, Running=green, Failed=red, Disabled=blue. Widen the dashboard time range (top-right) to see longer histories; gaps mean the experiment did not exist then. Shows the most recently created Experiments up to Max rows (default 10), filtered by Experiment name, ranked by expo_experiment_created_timestamp_seconds so the rows stay stable. To see every row in a single-panel view, open the panel with var-max=All in the URL, for example ?viewPanel=8&var-max=All.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 3,
+        "h": 7,
         "w": 24,
         "x": 0,
-        "y": 4
+        "y": 3
       },
       "options": {
         "mergeValues": false,
@@ -629,7 +629,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "sum by (experiment, exported_namespace) (\n  (expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", phase=\"Pending\"}  * 1) or\n  (expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", phase=\"Running\"}  * 2) or\n  (expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", phase=\"Failed\"}   * 3) or\n  (expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", phase=\"Disabled\"} * 4)\n)",
+          "expr": "(sum by (experiment, exported_namespace) (\n  (expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", phase=\"Pending\"}  * 1) or\n  (expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", phase=\"Running\"}  * 2) or\n  (expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", phase=\"Failed\"}   * 3) or\n  (expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", phase=\"Disabled\"} * 4)\n)) and on (experiment, exported_namespace) topk($max, max by (experiment, exported_namespace) (expo_experiment_created_timestamp_seconds{exported_namespace=~\"$namespace\", cluster=~\"$cluster\", experiment=~\"$experiment\"}))",
           "legendFormat": "{{experiment}}",
           "refId": "A"
         }
@@ -641,7 +641,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 7
+        "y": 10
       },
       "id": 9,
       "title": "Traffic Splitting",
@@ -651,7 +651,7 @@
       "id": 10,
       "type": "timeseries",
       "title": "Traffic Split %",
-      "description": "Canary share each split experiment serves. Branch label is joined from expo_experiment_info. Use the fullscreen view (panel title \u2192 View) to focus on this during a recording.",
+      "description": "Canary share each split experiment serves. Branch label is joined from expo_experiment_info. Use the fullscreen view (panel title → View) to focus on this during a recording.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -660,7 +660,7 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 8
+        "y": 11
       },
       "options": {
         "legend": {
@@ -751,7 +751,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 8
+        "y": 11
       },
       "options": {
         "legend": {
@@ -846,7 +846,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "expr": "expo_experiment_pods_ready{exported_namespace=~\"$namespace\", cluster=~\"$cluster\"}",
-          "legendFormat": "ready \u2014 {{experiment}}",
+          "legendFormat": "ready — {{experiment}}",
           "refId": "A"
         },
         {
@@ -855,7 +855,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "expr": "expo_experiment_pods_desired{exported_namespace=~\"$namespace\", cluster=~\"$cluster\"}",
-          "legendFormat": "desired \u2014 {{experiment}}",
+          "legendFormat": "desired — {{experiment}}",
           "refId": "B"
         }
       ]
@@ -866,7 +866,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 17
+        "y": 20
       },
       "id": 12,
       "title": "Pod Health",
@@ -885,7 +885,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 18
+        "y": 21
       },
       "options": {
         "legend": {
@@ -980,7 +980,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "expr": "kube_deployment_status_replicas_ready{\n  namespace=~\"$namespace\",\n  cluster=~\"$cluster\",\n  deployment!~\"experiment-dyn-.*\"\n}",
-          "legendFormat": "ready \u2014 {{deployment}}",
+          "legendFormat": "ready — {{deployment}}",
           "refId": "A"
         },
         {
@@ -989,7 +989,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "expr": "kube_deployment_spec_replicas{\n  namespace=~\"$namespace\",\n  cluster=~\"$cluster\",\n  deployment!~\"experiment-dyn-.*\"\n}",
-          "legendFormat": "desired \u2014 {{deployment}}",
+          "legendFormat": "desired — {{deployment}}",
           "refId": "B"
         }
       ]
@@ -997,7 +997,7 @@
     {
       "id": 14,
       "type": "timeseries",
-      "title": "Total Pods \u2014 Production vs Experiment",
+      "title": "Total Pods — Production vs Experiment",
       "description": "Aggregate ready-pod count for production deployments (green) versus experiment pods (orange). An experiment rollout should not reduce the production pool.",
       "datasource": {
         "type": "prometheus",
@@ -1007,7 +1007,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 18
+        "y": 21
       },
       "options": {
         "legend": {
@@ -1130,7 +1130,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 26
+        "y": 29
       },
       "id": 15,
       "title": "Experiment Fleet",
@@ -1140,7 +1140,7 @@
       "id": 16,
       "type": "table",
       "title": "Experiment Fleet",
-      "description": "Current state of every Experiment. Phase is colour-coded. Use the column filter icons to drill down. Cluster column appears only when a cluster label is present.",
+      "description": "Current state of every Experiment. Phase is colour-coded. Use the column filter icons to drill down. Phase since is the first time the current phase was seen in the dashboard time range, and First seen is the first time the Experiment was seen in that range. Both are limited to the time range, so an Experiment that started before it shows the range start. Cluster column appears only when a cluster label is present.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -1149,7 +1149,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 27
+        "y": 30
       },
       "options": {
         "cellHeight": "sm",
@@ -1284,6 +1284,30 @@
                 ]
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Phase since"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsLocalNoDateIfToday"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "First seen"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsLocalNoDateIfToday"
+              }
+            ]
           }
         ]
       },
@@ -1298,15 +1322,42 @@
           "instant": true,
           "legendFormat": "",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "refId": "B",
+          "format": "table",
+          "instant": true,
+          "expr": "min by (experiment, exported_namespace, cluster, phase) (min_over_time(timestamp(expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\"})[$__range:]))"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "refId": "C",
+          "format": "table",
+          "instant": true,
+          "expr": "min by (experiment, exported_namespace, cluster) (min_over_time(timestamp(expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\"})[$__range:]))"
         }
       ],
       "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
         {
           "id": "organize",
           "options": {
             "excludeByName": {
               "Time": true,
-              "Value": true,
+              "Time #A": true,
+              "Time #B": true,
+              "Time #C": true,
+              "Value #A": true,
               "__name__": true,
               "container": true,
               "endpoint": true,
@@ -1324,17 +1375,21 @@
               "workload": "Workload",
               "traffic": "Traffic Mode",
               "phase": "Phase",
-              "group": "Group"
+              "group": "Group",
+              "Value #B": "Phase since",
+              "Value #C": "First seen"
             },
             "indexByName": {
               "cluster": 0,
               "exported_namespace": 1,
               "experiment": 2,
               "phase": 3,
-              "traffic": 4,
-              "branch": 5,
-              "workload": 6,
-              "group": 7
+              "Phase since": 4,
+              "First seen": 5,
+              "traffic": 6,
+              "branch": 7,
+              "workload": 8,
+              "group": 9
             }
           }
         }
@@ -1346,7 +1401,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 35
+        "y": 38
       },
       "id": 17,
       "title": "Active Condition Failures",
@@ -1365,7 +1420,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 36
+        "y": 39
       },
       "options": {
         "cellHeight": "sm",
@@ -1522,7 +1577,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 44
+        "y": 47
       },
       "id": 19,
       "title": "Lifecycle Events",
@@ -1541,7 +1596,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 45
+        "y": 48
       },
       "options": {
         "legend": {
@@ -1631,7 +1686,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 45
+        "y": 48
       },
       "options": {
         "legend": {
@@ -1721,7 +1776,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 45
+        "y": 48
       },
       "options": {
         "legend": {
@@ -1804,7 +1859,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 53
+        "y": 56
       },
       "id": 23,
       "title": "Controller Health",
@@ -1820,10 +1875,10 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 3,
-        "w": 12,
-        "x": 0,
-        "y": 54
+        "h": 2,
+        "w": 2,
+        "x": 20,
+        "y": 0
       },
       "options": {
         "colorMode": "value",
@@ -1872,10 +1927,10 @@
         "uid": "${DS_PROMETHEUS}"
       },
       "gridPos": {
-        "h": 3,
-        "w": 12,
-        "x": 12,
-        "y": 54
+        "h": 2,
+        "w": 2,
+        "x": 22,
+        "y": 0
       },
       "options": {
         "colorMode": "value",
@@ -1927,7 +1982,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 57
+        "y": 60
       },
       "options": {
         "legend": {
@@ -2019,7 +2074,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 57
+        "y": 60
       },
       "options": {
         "legend": {
@@ -2176,6 +2231,87 @@
         "regex": "",
         "sort": 1,
         "type": "query"
+      },
+      {
+        "name": "experiment",
+        "label": "Experiment",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS_PROMETHEUS}"
+        },
+        "query": {
+          "query": "label_values(expo_experiment_info{exported_namespace=~\"$namespace\", cluster=~\"$cluster\"}, experiment)",
+          "refId": "StandardVariableQuery"
+        },
+        "regex": "",
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "refresh": 2,
+        "sort": 1,
+        "hide": 0
+      },
+      {
+        "name": "max",
+        "label": "Max rows",
+        "type": "custom",
+        "query": "5,10,15,20,30,50,All",
+        "multi": false,
+        "includeAll": true,
+        "allValue": "100000",
+        "current": {
+          "selected": true,
+          "text": "10",
+          "value": "10"
+        },
+        "options": [
+          {
+            "selected": false,
+            "text": "5",
+            "value": "5"
+          },
+          {
+            "selected": true,
+            "text": "10",
+            "value": "10"
+          },
+          {
+            "selected": false,
+            "text": "15",
+            "value": "15"
+          },
+          {
+            "selected": false,
+            "text": "20",
+            "value": "20"
+          },
+          {
+            "selected": false,
+            "text": "30",
+            "value": "30"
+          },
+          {
+            "selected": false,
+            "text": "50",
+            "value": "50"
+          },
+          {
+            "selected": false,
+            "text": "All",
+            "value": "100000"
+          }
+        ],
+        "hide": 0
       }
     ]
   },
@@ -2187,5 +2323,5 @@
   "timezone": "browser",
   "title": "Expo Controller",
   "uid": "expo-controller-v1",
-  "version": 8
+  "version": 9
 }

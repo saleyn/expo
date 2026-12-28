@@ -170,6 +170,7 @@ metadata:
 spec:
   branch: feature/test1
   workloadType: Deployment
+  image: rancher/mirrored-pause:3.6
   traffic: split
   trafficPercent: 10
   host: %s
@@ -181,6 +182,17 @@ spec:
 			_, err := utils.Run(cmd)
 			Expect(err).NotTo(HaveOccurred(), "Failed to create first split experiment")
 
+			// An experiment without a ready pod takes no traffic, so it
+			// uses none of the budget. This one then has its split in
+			// place, and lacks only a production Ingress to merge with.
+			By("waiting until the first experiment takes its share of the host")
+			Eventually(func() string {
+				output, _ := utils.Run(exec.Command("kubectl", "get", "experiment", firstExp,
+					"-n", testNamespace,
+					"-o", "jsonpath={.status.conditions[?(@.type==\"TrafficRouted\")].reason}"))
+				return output
+			}, 2*time.Minute, time.Second).Should(Equal("NoMatchingIngress"))
+
 			By("creating second split-mode experiment on same host")
 			secondYaml := fmt.Sprintf(`apiVersion: expo.aleynikov.org/v1
 kind: Experiment
@@ -191,7 +203,7 @@ spec:
   branch: feature/test2
   workloadType: Deployment
   traffic: split
-  trafficPercent: 10
+  trafficPercent: 15
   host: %s
   ttl: "1h"
 `, secondExp, testNamespace, host)
@@ -199,16 +211,16 @@ spec:
 			tmpFile2 := fmt.Sprintf("/tmp/exp-%s.yaml", secondExp)
 			cmd = exec.Command("bash", "-c", fmt.Sprintf("cat > %s << 'EOF'\n%s\nEOF\nkubectl apply -f %s", tmpFile2, secondYaml, tmpFile2))
 			_, err = utils.Run(cmd)
-			Expect(err).NotTo(HaveOccurred(), "Should accept second experiment (conflict detected during reconciliation)")
+			Expect(err).NotTo(HaveOccurred(), "Should accept second experiment (budget checked during reconciliation)")
 
-			By("verifying second experiment has TrafficRouted=false with CanaryConflict reason")
+			By("verifying second experiment has TrafficRouted=false with HostBudgetExceeded reason")
 			Eventually(func() string {
 				cmd := exec.Command("kubectl", "get", "experiment", secondExp,
 					"-n", testNamespace,
 					"-o", "jsonpath={.status.conditions[?(@.type==\"TrafficRouted\")].reason}")
 				output, _ := utils.Run(cmd)
 				return output
-			}, time.Minute, time.Second).Should(Equal("CanaryConflict"), "Should have CanaryConflict reason")
+			}, time.Minute, time.Second).Should(Equal("HostBudgetExceeded"), "Should have HostBudgetExceeded reason")
 		})
 	})
 

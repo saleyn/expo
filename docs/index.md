@@ -16,7 +16,9 @@ and it disables itself when its TTL expires.
 | `split` | Sends a weighted share (`trafficPercent`) of requests to the experiment, through an ingress-nginx canary Ingress or the production Gateway API `HTTPRoute`. | Gradual rollout with a measured, adjustable exposure.   |
 | `all`   | Adds the experiment's pods to the production Service pool, selected by `baselineSelector`. | Load under full production traffic, side by side. |
 
-A `split` experiment defaults to 1% when `trafficPercent` is not set. The split
+A `split` experiment defaults to 1% when `trafficPercent` is not set. Several can
+share a host, and by default they get at most 20% of its traffic together (see
+[Traffic budget of a host](api.md#traffic-budget-of-a-host)). The split
 happens at the edge: the traffic backend decides which external requests go to
 the experiment. Calls that those requests make to other services are not
 weighted. They reach the experiment only if the callee is also serving it, or,

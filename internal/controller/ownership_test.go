@@ -96,17 +96,17 @@ var _ = Describe("Owned resources", func() {
 		}
 		Eventually(canaryWeight, 15*time.Second, 200*time.Millisecond).Should(Equal("10"))
 
-		By("Raising trafficPercent to 40")
+		By("Raising trafficPercent to 20, the most one host can take")
 		Eventually(func() error {
 			current := &experimentalv1.Experiment{}
 			if err := k8sClient.Get(ctx, key, current); err != nil {
 				return err
 			}
-			current.Spec.TrafficPercent = new(int32(40))
+			current.Spec.TrafficPercent = new(int32(20))
 			return k8sClient.Update(ctx, current)
 		}, 10*time.Second, 200*time.Millisecond).Should(Succeed())
 
-		Eventually(canaryWeight, 15*time.Second, 200*time.Millisecond).Should(Equal("40"))
+		Eventually(canaryWeight, 15*time.Second, 200*time.Millisecond).Should(Equal("20"))
 	})
 
 	It("should use a 1% canary weight when split mode sets no trafficPercent", func() {

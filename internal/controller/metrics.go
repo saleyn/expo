@@ -68,6 +68,14 @@ var (
 		"Reason of an Experiment status condition. Always 1; the type, status and reason labels hold the condition.",
 		[]string{labelValueExperiment, labelNamespace, "type", "status", "reason"}, nil)
 
+	// experimentCreatedDesc gives the creation time of each Experiment. It is
+	// stable for the Experiment's life, so dashboards can rank Experiments by
+	// it without the ranking changing on every scrape.
+	experimentCreatedDesc = prometheus.NewDesc(
+		"expo_experiment_created_timestamp_seconds",
+		"Creation time of an Experiment, in Unix seconds. Always set once the Experiment exists.",
+		[]string{labelValueExperiment, labelNamespace}, nil)
+
 	experimentTrafficPercentDesc = prometheus.NewDesc(
 		"expo_experiment_traffic_percent",
 		"Traffic share served by a split Experiment, from 0 to 100.",
@@ -89,6 +97,7 @@ func (c *ExperimentCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- experimentInfoDesc
 	ch <- experimentConditionDesc
 	ch <- experimentConditionReasonDesc
+	ch <- experimentCreatedDesc
 	ch <- experimentTrafficPercentDesc
 	ch <- experimentPodsReadyDesc
 	ch <- experimentPodsDesiredDesc
@@ -132,6 +141,8 @@ func collectExperiment(ch chan<- prometheus.Metric, exp *experimentalv1.Experime
 	}
 	ch <- prometheus.MustNewConstMetric(experimentInfoDesc, prometheus.GaugeValue, 1,
 		name, ns, exp.Spec.Branch, string(exp.Spec.WorkloadType), traffic, string(exp.Status.Phase), group)
+	ch <- prometheus.MustNewConstMetric(experimentCreatedDesc, prometheus.GaugeValue,
+		float64(exp.CreationTimestamp.Unix()), name, ns)
 
 	for _, cond := range exp.Status.Conditions {
 		status := strings.ToLower(string(cond.Status))
@@ -144,7 +155,7 @@ func collectExperiment(ch chan<- prometheus.Metric, exp *experimentalv1.Experime
 	if exp.Spec.Traffic == experimentalv1.TrafficModeSplit {
 		if pct, ok := parseTrafficServing(exp.Status.TrafficServing); ok {
 			ch <- prometheus.MustNewConstMetric(experimentTrafficPercentDesc, prometheus.GaugeValue,
-				pct, name, ns)
+				float64(pct), name, ns)
 		}
 	}
 
@@ -157,16 +168,16 @@ func collectExperiment(ch chan<- prometheus.Metric, exp *experimentalv1.Experime
 }
 
 // parseTrafficServing reads a status.trafficServing value such as "10%".
-func parseTrafficServing(s string) (float64, bool) {
+func parseTrafficServing(s string) (int32, bool) {
 	pct, ok := strings.CutSuffix(s, "%")
 	if !ok {
 		return 0, false
 	}
-	n, err := strconv.Atoi(pct)
+	n, err := strconv.ParseInt(pct, 10, 32)
 	if err != nil {
 		return 0, false
 	}
-	return float64(n), true
+	return int32(n), true
 }
 
 // parsePodsReady reads a status.podsReady value such as "1/2".

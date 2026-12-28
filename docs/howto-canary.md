@@ -97,7 +97,9 @@ kubectl get experiment experiment-dyn-checkout-v2 -n production \
 `trafficServing` shows `5%`, and the `TrafficRouted` condition reads
 `Traffic routing configured for mode: split (backend: nginx)`, or `gateway`. On
 `nginx` the canary Ingress is `experiment-dyn-checkout-v2-canary`; on `gateway`
-the production `HTTPRoute` now lists `experiment-dyn-checkout-v2-svc`.
+the production `HTTPRoute` now lists `experiment-dyn-checkout-v2-svc`. When other
+experiments share the host on `nginx`, one canary Ingress `expo-split-<hash>`
+serves them all instead.
 
 Then wait until the experiment is ready. `Ready` is `True` when the traffic is
 routed and every pod runs the current spec, so a new image that crashes keeps it
@@ -123,13 +125,29 @@ Compare the experiment with production before each step up:
 Raise the share in steps, and watch between them:
 
 ```bash
-expo set-traffic experiment-dyn-checkout-v2 -n production --percent 25
+expo set-traffic experiment-dyn-checkout-v2 -n production --percent 10
+expo set-traffic experiment-dyn-checkout-v2 -n production --percent 20
+```
+
+20% is the default [traffic budget of a host](api.md#traffic-budget-of-a-host),
+for all `split` experiments on it together. To go further, the operator of the
+application first allows more on the production object. This example is for the
+`nginx` backend; on `gateway`, annotate the `HTTPRoute`:
+
+```bash
+kubectl annotate ingress <production-ingress> -n production \
+  expo.aleynikov.org/max-traffic-percent=50
 expo set-traffic experiment-dyn-checkout-v2 -n production --percent 50
 ```
 
+Without that, the 50% step does not leave the experiment at 20%: it is `Failed`
+with reason `HostBudgetExceeded` and gets no traffic until you lower the share.
+On `nginx` a changed annotation takes up to 30 seconds to count.
+
 After a step that changes the image or the replicas, check `Ready` again once the
-new rollout has started; until then it still describes the last one. Each step needs enough replicas to carry its share. Raise `replicas` in the file
-and apply it, or scale before the step.
+new rollout has started; until then it still describes the last one. Each step
+needs enough replicas to carry its share. Raise `replicas` in the file and apply
+it, or scale before the step.
 
 ## 6. Roll back
 
@@ -146,8 +164,9 @@ expo disable experiment-dyn-checkout-v2 -n production
 ```
 
 Either way the controller restores the production routing: it deletes the
-canary Ingress, or puts the `HTTPRoute`'s weights back as they were. The
-`Experiment` stays, with its status, until you delete it.
+canary Ingress, or puts the `HTTPRoute`'s weights back as they were. Other
+experiments on the host keep their shares. The `Experiment` stays, with its
+status, until you delete it.
 
 ## 7. Promote
 
@@ -171,6 +190,10 @@ branch disables the experiment too. Applying the file again does not restart it;
   pods to the production pool, so it serves about `replicas / (production pods +
   replicas)` of the traffic of every production Service. See
   [Mode: all](api.md#mode-all-shared-pool).
+- **Several experiments on one host.** Others in the namespace can use `split` on
+  the same `host`, each with its own `trafficPercent`, within the host's budget.
+  Production keeps the rest. On `nginx`, one of them can set `match`. See
+  [Traffic budget of a host](api.md#traffic-budget-of-a-host).
 - **Several services.** A canary is split at the edge, so the services it calls
   stay on production. To test a change that spans services, see
   [Share an experiment across services](tag-propagation.md).

@@ -12,6 +12,8 @@
 # TRAFFIC_BACKEND=gateway installs Envoy Gateway, runs the controller with
 # --traffic-backend=gateway and runs only the specs labelled gateway. The default,
 # nginx, runs every other spec.
+#
+# E2E_FOCUS, a regular expression, runs only the specs whose text matches it.
 
 set -euo pipefail
 
@@ -167,7 +169,8 @@ run_tests() {
   echo "5️⃣  Running e2e tests against the cluster..."
   local filter='!gateway'
   [ "${TRAFFIC_BACKEND}" = "gateway" ] && filter='gateway'
-  E2E_EXTERNAL_CLUSTER=true go test -v -tags=e2e ./test/e2e/ -ginkgo.v -ginkgo.label-filter="${filter}" -timeout 20m
+  E2E_EXTERNAL_CLUSTER=true go test -v -tags=e2e ./test/e2e/ -ginkgo.v -ginkgo.label-filter="${filter}" \
+    ${E2E_FOCUS:+-ginkgo.focus="${E2E_FOCUS}"} -timeout 20m
 }
 
 cleanup() {

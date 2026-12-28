@@ -100,6 +100,7 @@ type flags struct {
 	experimentImageRepository string
 	allowedImageRegistries    string
 	maxTrafficPercent         int
+	hostTrafficPercent        int
 	dropBaselineSA            bool
 	allowBaselineClaims       bool
 	enableLeaderElection      bool
@@ -148,6 +149,10 @@ func bindFlags(fs *flag.FlagSet) *flags {
 			"ghcr.io/my-org. Empty allows any image.")
 	fs.IntVar(&f.maxTrafficPercent, "max-traffic-percent", 100,
 		"Largest trafficPercent a split experiment may request, from 1 to 100. 100 sets no cap.")
+	fs.IntVar(&f.hostTrafficPercent, "default-host-traffic-percent", int(controller.DefaultHostTrafficPercent),
+		"Largest share of a host's traffic that its split experiments may take together, from 0 to 50. "+
+			"To allow one application more, annotate its production Ingress or HTTPRoute with "+
+			"expo.aleynikov.org/max-traffic-percent.")
 	fs.BoolVar(&f.dropBaselineSA, "drop-baseline-service-account", false,
 		"Run experiment pods copied from a baseline under the namespace's default service account, "+
 			"with no token mounted, instead of the baseline's service account.")
@@ -178,6 +183,11 @@ func main() {
 func validateFlags(f *flags) error {
 	if f.maxTrafficPercent < 1 || f.maxTrafficPercent > 100 {
 		return fmt.Errorf("--max-traffic-percent must be from 1 to 100, got %d", f.maxTrafficPercent)
+	}
+	if f.hostTrafficPercent < 0 || f.hostTrafficPercent > int(controller.MaxDefaultHostTrafficPercent) {
+		return fmt.Errorf("--default-host-traffic-percent must be from 0 to %d, got %d; to allow one application more, "+
+			"annotate its production Ingress or HTTPRoute with expo.aleynikov.org/max-traffic-percent",
+			controller.MaxDefaultHostTrafficPercent, f.hostTrafficPercent)
 	}
 	return nil
 }
@@ -381,6 +391,7 @@ func setupManager(mgr manager.Manager, f *flags, backend string) error {
 		TrafficBackend:             backend,
 		ImageRepository:            f.experimentImageRepository,
 		GroupEdgeIsolation:         f.groupEdgeIsolation,
+		HostTrafficPercent:         new(int32(f.hostTrafficPercent)),
 		DropBaselineServiceAccount: f.dropBaselineSA,
 		AllowBaselineClaims:        f.allowBaselineClaims,
 	}).SetupWithManager(mgr); err != nil {

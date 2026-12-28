@@ -130,8 +130,8 @@ flowchart TD
   wl --> mode{traffic}
   mode -- none --> undo1[Undo split routing]
   mode -- all --> undo2[Undo split routing;<br/>pods carry baseline labels]
-  mode -- split --> conflict{host used by<br/>another split?}
-  conflict -- yes --> cfail[Phase Failed,<br/>CanaryConflict]
+  mode -- split --> conflict{host budget<br/>exceeded?}
+  conflict -- yes --> cfail[Phase Failed,<br/>HostBudgetExceeded]
   conflict -- no --> svc[Apply Service] --> podsq{a pod<br/>ready?}
   podsq -- no --> wait[Undo split routing;<br/>Pending, WorkloadNotReady]
   podsq -- yes --> route[Router: weight the host]
@@ -226,7 +226,7 @@ stateDiagram-v2
 | Deployment or StatefulSet | `NAME` | Always, from `workloadType` |
 | Service | `NAME-svc` | Split mode; port 80 to the container's port |
 | Service | `NAME-headless` | StatefulSet; gives its pods DNS names |
-| Ingress | `NAME-canary` | Split mode on the nginx backend |
+| Ingress | `NAME-canary` | Split mode on the nginx backend, unless a [splitter](#traffic-routing) serves the host |
 
 `NAME` is the Experiment's name, which already starts with `experiment-dyn-`.
 Every owned object has a controller owner reference to the Experiment, so
@@ -334,6 +334,42 @@ manager's cache holds only Expo's own objects. Instead, a split experiment on
 this backend is reconciled at least every 30 seconds, so the canary follows a
 change to a production Ingress within that time.
 
+ingress-nginx sends canary traffic to only one canary Ingress per host, and its
+admission webhook rejects a second one. So when several experiments share a
+host, the controller puts a **splitter** between them:
+
+```mermaid
+flowchart LR
+  c([Requests for the host]) --> n{ingress-nginx}
+  n -- 85% --> p[Production]
+  n -- "15%, canary-weight" --> s[Splitter<br/>expo-split-HASH]
+  s -- 5 of 15 --> a[Experiment A Service<br/>trafficPercent 5]
+  s -- 10 of 15 --> b[Experiment B Service<br/>trafficPercent 10]
+```
+
+- The splitter is an nginx Deployment with two replicas, a Service, a ConfigMap
+  and a canary Ingress in the experiments' namespace. All are named
+  `expo-split-` and a hash of the host, and are labelled
+  `expo.aleynikov.org/split-host`. The canary weight is the sum of the shares.
+  Its image is `nginx:stable-alpine`, which the cluster must be able to pull.
+- It exists only while two or more experiments on the host get requests. One
+  experiment alone keeps the direct `NAME-canary` Ingress, and gets it back when
+  the others leave. The change from one canary to the other leaves a moment in
+  which production serves every request.
+- While no pod of the splitter is ready, one experiment is routed directly: one
+  that already has traffic, else the oldest. The others are `Pending` with
+  reason `SplitterNotReady`, and join when a pod is ready.
+- A new split rolls the splitter's pods. The old ones divide what they get among
+  the experiments they know, so until they are gone the canary weight can fall
+  but not rise, and an experiment that joins is `Pending` with the same reason.
+- A canary Ingress holds one header and cookie rule, so one experiment per
+  shared host can set `match`. The splitter checks the rule again and sends the
+  requests it selects to that experiment. A second experiment with `match` is
+  `Failed` with reason `TrafficConfigError`.
+- No experiment owns these objects, since several share them. Their
+  `expo.aleynikov.org/split-members` annotation lists the experiments, and the
+  controller deletes them when the last one leaves.
+
 **gateway.** Gateway API has no canary merge, and it gives a tie between two
 routes for the same host and path to the older route. A separate experiment
 route would receive nothing. So the gateway router edits the production
@@ -355,11 +391,20 @@ flowchart LR
 - In every rule with backends, each production weight `w` becomes `w × (100 −
   p)` and the experiment Service is added at `p × W`, where `W` is the rule's
   total. The experiment gets `p`% of each rule and production keeps its ratios.
+- Several experiments on one host each add their own backend at their own `p ×
+  W`, and production weights become `w × (100 − S)`, where `S` is the sum of the
+  percentages. With experiments at 5 and 10, a rule with one production backend
+  of weight 1 gets the weights 85, 5 and 10. When one leaves, the others keep
+  their weights and production gets its part back. A request that the `match` of
+  two experiments selects goes to the one whose name sorts first.
 - `match` adds one rule per weighted rule, named `expo-NAME-n`, that copies the
   rule's matches and adds the header (or a `Cookie` regular expression), so
   Gateway API prefers it for matching requests.
 - The original weights go into the route's `expo.aleynikov.org/split`
-  annotation, with a hash of each rule's matches. `CleanupSplit` removes the
+  annotation, with a hash of each rule's matches and the percentage, match and
+  group of each experiment. An annotation that an earlier release wrote is still
+  read; another experiment can join once the one it names has been reconciled,
+  which happens when the new release starts. `CleanupSplit` removes the
   experiment's backends and rules and restores those weights. It finds each rule
   by its hash, so rules that someone adds, removes or reorders meanwhile do not
   shift the weights onto another rule. For a rule whose matches changed, it
@@ -394,22 +439,37 @@ flowchart LR
   i -- no tag --> p2[Production]
 ```
 
-**One experiment per host.** Two split experiments on one host would fight over
-the same weight. The older experiment holds the host, and the reconciler refuses
-the newer one, so a newcomer cannot disturb an experiment that is running. Of
-two created in the same second, the one whose name sorts first holds it. When
-the holder is disabled, deleted, moved to another host or found to have a spec
-error, the refused one is reconciled and takes over. An experiment that targets
-only other clusters does not hold a host in this one. An older experiment that is enabled again, or moved
-to the host, takes it back. The check compares Experiment specs, before any
-router runs, so the rule is the same on every backend. The comparison is safe
+**Shared hosts within a budget.** Several split experiments in one namespace may
+name the same host, each with its own `trafficPercent`. Their shares on one host
+together may not exceed the host's budget, a limit on the harm that a bad version
+can do. It holds for an experiment that is alone on its host too. The budget is
+20%, unless the manager's `--default-host-traffic-percent` sets another default,
+from 0 to 50. Only the operator of the application can allow another limit for
+it, up to 100, with the annotation `expo.aleynikov.org/max-traffic-percent` on
+its production Ingress or `HTTPRoute`; a field or annotation of the Experiment
+has no such effect. See
+[Traffic budget of a host](api.md#traffic-budget-of-a-host). The reconciler
+refuses an experiment whose share would take the host over that budget. The
+refused one does not start routing, and loses the split it had. A peer counts when it is running, has no spec error and targets this
+cluster, and it either routes now or is older than the experiment being checked.
+An experiment refused by the budget counts for nothing, so it never takes budget
+from one that routes. When a peer is disabled, deleted, moved to another host or
+found to have a spec error, the refused experiment is reconciled and takes the
+freed share. An experiment that targets only other clusters adds nothing to this
+cluster's budget. An experiment that waits for the splitter counts, because it
+has its share as soon as the splitter is ready. A share that an experiment asks
+for in a new spec counts once its own pass has accepted it; until then the share
+in effect counts. The check compares Experiments, read from the API server,
+before any router runs, so the rule is the same on every backend. Synced-mode
+experiments have no Experiment object and are not counted. The comparison is safe
 because the controller runs one worker (`MaxConcurrentReconciles: 1`), so two
 experiments are never reconciled at once; raising it would need a lock or an
 index on the host.
 
 **Switching backends.** Each router undoes only its own routing, so when the
 manager starts it runs a sweep, as the leader, of what the other backend left:
-under `gateway` it deletes the canary Ingresses that Experiments control; under
+under `gateway` it deletes the canary Ingresses that Experiments control and the
+splitters of shared hosts; under
 `nginx` it reads HTTPRoutes straight from the API server, once, and undoes every
 experiment's weights, match rules and tag rules on them. A cluster without the
 HTTPRoute kind has nothing to sweep. The sweep retries until it succeeds.
@@ -437,7 +497,7 @@ sequenceDiagram
   Rec->>API: ConfigMap, Deployment, Service
   Rec->>DP: Canary Ingress, or weights on HTTPRoute
   Rec->>API: status Running, Ready once the pods are
-  Dev->>API: expo set-traffic --percent 25
+  Dev->>API: expo set-traffic --percent 15
   API-->>Rec: spec changed
   Rec->>DP: weight 25
   Git->>Hook: pull request merged (signed)
@@ -663,7 +723,8 @@ persistent volume claim is refused, unless the manager runs with
 `--allow-baseline-claims`: the copy would write to production's data. Three more
 flags narrow it: `--allowed-image-registries`, `--max-traffic-percent` and
 `--drop-baseline-service-account`. The reconciler enforces the first two as spec
-errors, and admission refuses them when it is installed. See
+errors, and admission refuses them when it is installed. The budget of each host
+also limits `split` experiments, by 20% unless an operator allows more. See
 [Deployment](deployment.md#4-who-may-create-experiments).
 
 **Owned objects are named from the Experiment.** `<name>-config`, `-svc` and

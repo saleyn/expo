@@ -64,6 +64,15 @@ const (
 	// reasonCRDsMissing means the cluster stopped serving the HTTPRoute kind
 	// after the manager started.
 	reasonCRDsMissing = "CRDsMissing"
+	// reasonHostBudgetExceeded means the split traffic already routed to the
+	// experiment's host, with its own share, would exceed the per-host budget.
+	reasonHostBudgetExceeded = "HostBudgetExceeded"
+	// reasonSplitterNotReady means the experiment shares its host with others,
+	// and the splitter that divides the traffic among them has no ready pod, or
+	// still has pods that do not know the experiment.
+	reasonSplitterNotReady = "SplitterNotReady"
+	// reasonTrafficError means a call to the API server failed.
+	reasonTrafficError = "TrafficError"
 )
 
 // waitingReasons are the reasons that leave an experiment Pending rather than
@@ -73,6 +82,7 @@ var waitingReasons = map[string]bool{
 	reasonWorkloadNotReady:    true,
 	reasonParentNotAccepted:   true,
 	reasonParentNotProgrammed: true,
+	reasonSplitterNotReady:    true,
 }
 
 // nothingToUndoReasons are the reasons of a configuration error that need no

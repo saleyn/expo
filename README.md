@@ -85,7 +85,7 @@ kubectl apply -f https://github.com/saleyn/expo/releases/latest/download/install
 
 The manifest runs the `ghcr.io/saleyn/expo` image for that release in the
 `expo-system` namespace. To pin a version, use the release's own file, for example
-`https://github.com/saleyn/expo/releases/download/0.2.1/install.yaml`.
+`https://github.com/saleyn/expo/releases/download/0.2.2/install.yaml`.
 
 Wait for the controller to start:
 
@@ -243,14 +243,18 @@ kubectl logs -n production -l experiment=true -f
 ```bash
 expo set-traffic experiment-dyn-checkout-v2 -n production --mode split --percent 10
 # later
-expo set-traffic experiment-dyn-checkout-v2 -n production --percent 25
+expo set-traffic experiment-dyn-checkout-v2 -n production --percent 15
 ```
 
 The same with `kubectl`:
 ```bash
 kubectl patch experiment experiment-dyn-checkout-v2 -n production --type merge \
-  -p '{"spec":{"traffic":"split","trafficPercent":25}}'
+  -p '{"spec":{"traffic":"split","trafficPercent":15}}'
 ```
+
+Several experiments can share a host. Together they get at most 20% of its
+traffic, unless the application's operator
+[allows more](docs/api.md#traffic-budget-of-a-host).
 
 [Run a canary](docs/howto-canary.md) covers the whole rollout, from the first
 5% to promotion.
@@ -410,7 +414,7 @@ the `Experiment` `experiment-dyn-checkout-v2`, whose traffic and TTL stay live:
 expo lint experiments/checkout-v2.yaml
 expo apply -f experiments/checkout-v2.yaml --dry-run   # print the Experiment
 expo apply -f experiments/checkout-v2.yaml
-expo set-traffic experiment-dyn-checkout-v2 --mode split --percent 25
+expo set-traffic experiment-dyn-checkout-v2 --mode split --percent 15
 ```
 
 One file can hold synced and dynamic entries side by side, as
@@ -496,7 +500,7 @@ Nearly every difference below follows from that distinction.
 - **Time- and event-driven enforcement** - `ttl: "7d"` auto-disables on a
   schedule the controller owns; Git has no clock. Webhooks can disable an
   experiment when its branch merges.
-- **Frictionless traffic dialing** - `kubectl patch ... trafficPercent=25`
+- **Frictionless traffic dialing** - `kubectl patch ... trafficPercent=15`
   reconciles in seconds, which is the right ergonomics for a human watching a
   manual canary. No commit/push/review/sync round trip.
 - **Typed validation** - the CRD rejects an invalid `traffic` mode or an

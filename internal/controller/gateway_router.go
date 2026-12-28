@@ -28,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -68,22 +69,76 @@ const (
 	tagRoleInternal = "internal"
 )
 
-// splitRecord is the value of annotationSplit.
+// splitRecord is the value of annotationSplit: the weights that the route had
+// before any split, and the experiments that split it now.
 type splitRecord struct {
-	// Experiment names the experiment that weights the route.
+	// Experiment names the first experiment in Splits. Earlier releases,
+	// which split a route for one experiment only, wrote it without Splits.
 	Experiment string `json:"experiment"`
 	// Weights holds, per rule index, the rule's backend weights before the
-	// experiment changed them. A nil entry is a rule the experiment left alone,
-	// and a nil weight is one that was unset.
+	// split changed them. A nil entry is a rule that was left alone, and a
+	// nil weight is one that was unset.
 	Weights [][]*int32 `json:"weights"`
 	// Keys holds, for each weighted rule, a hash of its matches. Cleanup
 	// finds a rule's weights by it, since a rule that someone adds to the
 	// route moves the others to new positions. Earlier releases wrote no
 	// keys.
 	Keys []string `json:"keys,omitempty"`
-	// MovedStrip is true when the experiment moved the tag strip of its
-	// weighted rules onto their production refs, so cleanup moves it back.
+	// MovedStrip is true when the tag strip of the weighted rules was moved
+	// onto their backend refs, so cleanup moves it back.
 	MovedStrip bool `json:"movedStrip,omitempty"`
+	// Splits holds what each experiment on the route has of it, in order of
+	// name. When one changes or leaves, the others are applied again from here.
+	Splits []routeSplit `json:"splits,omitempty"`
+}
+
+// routeSplit is the part of a route that one experiment has.
+type routeSplit struct {
+	Experiment string                       `json:"experiment"`
+	Percent    int32                        `json:"percent"`
+	Match      *experimentalv1.TrafficMatch `json:"match,omitempty"`
+	Group      string                       `json:"group,omitempty"`
+}
+
+// routeSplitOf returns the part of a route that exp's spec asks for.
+func routeSplitOf(exp *experimentalv1.Experiment) routeSplit {
+	s := routeSplit{Experiment: exp.Name, Percent: trafficShare(exp), Match: exp.Spec.Match}
+	if exp.Spec.ExperimentGroup != nil {
+		s.Group = *exp.Spec.ExperimentGroup
+	}
+	return s
+}
+
+// experiment returns a stand-in for the split's experiment, for the functions
+// that need only its name.
+func (s routeSplit) experiment() *experimentalv1.Experiment {
+	return &experimentalv1.Experiment{ObjectMeta: metav1.ObjectMeta{Name: s.Experiment}}
+}
+
+// experiments returns the names of the experiments that split the route.
+func (rec *splitRecord) experiments() []string {
+	if rec == nil {
+		return nil
+	}
+	if len(rec.Splits) == 0 {
+		if rec.Experiment == "" {
+			return nil
+		}
+		return []string{rec.Experiment}
+	}
+	names := make([]string, len(rec.Splits))
+	for i, s := range rec.Splits {
+		names[i] = s.Experiment
+	}
+	return names
+}
+
+// heldByEarlierRelease reports whether the record is that of another experiment
+// than exp in the format of an earlier release. It does not say what share the
+// experiment has, so nothing can be applied next to it until the experiment's
+// own pass has written the record again.
+func (rec *splitRecord) heldByEarlierRelease(exp *experimentalv1.Experiment) bool {
+	return rec != nil && len(rec.Splits) == 0 && rec.Experiment != "" && rec.Experiment != exp.Name
 }
 
 // gatewayRouter realizes split mode on the production Gateway API HTTPRoute for
@@ -91,7 +146,8 @@ type splitRecord struct {
 // same host and path to the older route, so a separate experiment route would
 // get no traffic. The router therefore adds the experiment Service to the
 // production route's rules, records what it changed in annotationSplit, and
-// undoes exactly that on cleanup. It never creates or deletes a route.
+// undoes exactly that on cleanup. Several experiments can split one route; each
+// has its own backend, and production keeps the remainder. It never creates or deletes a route.
 type gatewayRouter struct {
 	r *ExperimentReconciler
 }
@@ -162,24 +218,37 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 		return err
 	}
 
+	members, err := g.r.hostMembers(ctx, exp)
+	if err != nil {
+		return err
+	}
 	if err := g.update(ctx, target, func(rt *gatewayv1.HTTPRoute) error {
-		if rec := readSplitRecord(rt); rec != nil && rec.Experiment != exp.Name {
-			return configErrorf("HTTPRoute %s is already weighted for experiment %s", rt.Name, rec.Experiment)
+		if rec := readSplitRecord(rt); rec.heldByEarlierRelease(exp) {
+			return configErrorf("HTTPRoute %s is already weighted for experiment %s, in the format of an "+
+				"earlier release; it can be shared once that experiment is reconciled", rt.Name, rec.Experiment)
 		}
-		// stripSplit puts back the rule-level strip that an earlier apply moved
-		// onto the backend refs, so the check sees the platform's route.
-		stripSplit(rt, exp)
+		// The others keep the share they have. One that is stopped or gone
+		// may still be on the route until its own pass. The budget no longer
+		// counts it, so it goes now.
+		splits := slices.DeleteFunc(removeSplits(rt, exp), func(s routeSplit) bool {
+			return !slices.ContainsFunc(members, func(m *experimentalv1.Experiment) bool {
+				return m.Name == s.Experiment && holdsShare(m)
+			})
+		})
+		// The splits are off the route, and the rule-level strip that they
+		// moved onto the backend refs is back, so the check sees the
+		// platform's route.
 		if grouped {
 			if err := checkEdgeRoute(rt); err != nil {
 				return err
 			}
 		}
-		if !ready {
-			// No split is applied until it can carry traffic. A
-			// watch reconciles the experiment when that changes.
-			return nil
+		// The split of exp is not applied until it can carry traffic. A
+		// watch reconciles the experiment when that changes.
+		if ready {
+			splits = append(splits, routeSplitOf(exp))
 		}
-		return applySplit(rt, exp)
+		return applySplits(rt, splits)
 	}); err != nil {
 		return err
 	}
@@ -465,7 +534,7 @@ func weightedBy(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) bool
 	if routeRole(route) == tagRoleInternal {
 		return false // An internal route carries tag rules, not weights.
 	}
-	if rec := readSplitRecord(route); rec != nil && rec.Experiment == exp.Name {
+	if slices.Contains(readSplitRecord(route).experiments(), exp.Name) {
 		return true
 	}
 	for _, rule := range route.Spec.Rules {
@@ -521,42 +590,87 @@ func experimentRefIndex(refs []gatewayv1.HTTPBackendRef, service, namespace stri
 	return -1
 }
 
-// stripSplit undoes exp's change to route: it removes the experiment's match
-// rules and backend refs, restores the recorded weights of each rule that still
-// refers to the experiment Service, wherever it is in the route now, moves the
-// tag strip back from the production refs to the rule, and drops the record. A
-// rule another writer rewrote in between keeps what they wrote.
+// stripSplit undoes exp's change to route and leaves the splits of the other
+// experiments on it, whose production backends then share what exp had.
 func stripSplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) {
+	splits := removeSplits(route, exp)
+	if err := applySplits(route, splits); err != nil {
+		// Someone changed the route so that it cannot take the others any
+		// more. It is the platform's route now, and their own passes, which
+		// the change to the route starts, report the error.
+		return
+	}
+}
+
+// removeSplits undoes every split of route and returns those of the experiments
+// other than exp. It removes their match rules and backend refs, and what exp
+// has on the route even if the record does not name it, restores the recorded
+// weights of each rule that still refers to an experiment Service, wherever it
+// is in the route now, moves the tag strip back from the refs to the rule, and
+// drops the record. A rule another writer rewrote in between keeps what they
+// wrote. A record of another experiment in the format of an earlier release is
+// left alone, with what that experiment has on the route.
+func removeSplits(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) []routeSplit {
 	rec := readSplitRecord(route)
-	if rec != nil && rec.Experiment != exp.Name {
+	foreign := rec.heldByEarlierRelease(exp)
+	if foreign {
 		rec = nil
 	}
-	service := serviceNameFor(exp)
-	restorer := newWeightRestorer(rec, route, service)
+	onRoute := []*experimentalv1.Experiment{exp}
+	var others []routeSplit
+	if rec != nil {
+		for _, s := range rec.Splits {
+			if s.Experiment != exp.Name {
+				others = append(others, s)
+				onRoute = append(onRoute, s.experiment())
+			}
+		}
+	}
+	services := make([]string, len(onRoute))
+	for i, e := range onRoute {
+		services[i] = serviceNameFor(e)
+	}
+
+	restorer := newWeightRestorer(rec, route, services)
 	rules := make([]gatewayv1.HTTPRouteRule, 0, len(route.Spec.Rules))
 	for i := range route.Spec.Rules {
 		rule := *route.Spec.Rules[i].DeepCopy()
-		if ownsRule(rule, exp) {
+		if slices.ContainsFunc(onRoute, func(e *experimentalv1.Experiment) bool { return ownsRule(rule, e) }) {
 			continue
 		}
 		if rec != nil && rec.MovedStrip {
 			restoreRuleStrip(&rule)
 		}
-		if idx := experimentRefIndex(rule.BackendRefs, service, route.Namespace); idx >= 0 {
-			share := weightOf(rule.BackendRefs[idx])
-			rule.BackendRefs = slices.Delete(slices.Clone(rule.BackendRefs), idx, idx+1)
+		if refs, share, found := productionRefs(rule.BackendRefs, services, route.Namespace); found {
+			rule.BackendRefs = refs
 			restorer.restore(i, &rule, share)
 		}
 		rules = append(rules, rule)
 	}
 	route.Spec.Rules = rules
 
-	if rec != nil || readSplitRecord(route) == nil {
+	if !foreign {
 		delete(route.Annotations, annotationSplit)
 	}
 	if len(route.Annotations) == 0 {
 		route.Annotations = nil
 	}
+	return others
+}
+
+// productionRefs returns refs without those to the experiment services, and the
+// sum of the weights those had. found is false when there are none.
+func productionRefs(refs []gatewayv1.HTTPBackendRef, services []string,
+	namespace string) (production []gatewayv1.HTTPBackendRef, share int32, found bool) {
+	production = slices.Clone(refs)
+	for _, service := range services {
+		if idx := experimentRefIndex(production, service, namespace); idx >= 0 {
+			share += weightOf(production[idx])
+			production = slices.Delete(production, idx, idx+1)
+			found = true
+		}
+	}
+	return production, share, found
 }
 
 // ruleKey identifies a rule by a hash of its matches, which weighting a rule
@@ -580,12 +694,12 @@ type weightRestorer struct {
 	taken map[int]bool
 }
 
-// newWeightRestorer matches the rules of route that refer to service with the
+// newWeightRestorer matches the rules of route that refer to services with the
 // entries of rec by their keys. Rules can share a key. Each then takes the
 // first free entry whose weights are those that its scaled weights came from,
 // and the first free one of all when none are, since rules mostly keep their
 // order.
-func newWeightRestorer(rec *splitRecord, route *gatewayv1.HTTPRoute, service string) *weightRestorer {
+func newWeightRestorer(rec *splitRecord, route *gatewayv1.HTTPRoute, services []string) *weightRestorer {
 	w := &weightRestorer{rec: rec, entry: map[int]int{}, taken: map[int]bool{}}
 	if rec == nil || len(rec.Keys) != len(rec.Weights) {
 		return w
@@ -593,12 +707,11 @@ func newWeightRestorer(rec *splitRecord, route *gatewayv1.HTTPRoute, service str
 	for _, confirm := range []bool{true, false} {
 		for i := range route.Spec.Rules {
 			rule := &route.Spec.Rules[i]
-			idx := experimentRefIndex(rule.BackendRefs, service, route.Namespace)
-			if _, ok := w.entry[i]; ok || idx < 0 {
+			refs, share, found := productionRefs(rule.BackendRefs, services, route.Namespace)
+			if _, ok := w.entry[i]; ok || !found {
 				continue
 			}
-			refs := slices.Delete(slices.Clone(rule.BackendRefs), idx, idx+1)
-			unscaled := unscaledWeights(refs, weightOf(rule.BackendRefs[idx]))
+			unscaled := unscaledWeights(refs, share)
 			key := ruleKey(rule)
 			for k, saved := range rec.Weights {
 				if w.taken[k] || saved == nil || rec.Keys[k] != key || (confirm && !sameWeights(saved, unscaled)) {
@@ -614,7 +727,7 @@ func newWeightRestorer(rec *splitRecord, route *gatewayv1.HTTPRoute, service str
 
 // restore puts back the weights of rule, which is at position i of the route
 // and holds only its production refs. share is the weight that the experiment
-// ref had.
+// refs had together.
 //
 // A rule that a key identifies takes its recorded weights. For any other, the
 // weights in the route tell what they were, because the split only scaled them;
@@ -652,10 +765,10 @@ func (w *weightRestorer) restore(i int, rule *gatewayv1.HTTPRouteRule, share int
 	}
 }
 
-// unscaledWeights undoes the scaling of applySplit from the route alone, or
-// returns nil when refs and share do not have its form. applySplit turns
-// weights w of total W into w*(100-p) and gives the experiment p*W, so all of
-// them add up to 100*W.
+// unscaledWeights undoes the scaling of applySplits from the route alone, or
+// returns nil when refs and share do not have its form. applySplits turns
+// weights w of total W into w*(100-p) and gives the experiments p*W together,
+// so all of them add up to 100*W.
 func unscaledWeights(refs []gatewayv1.HTTPBackendRef, share int32) []*int32 {
 	sum := int64(share)
 	for _, ref := range refs {
@@ -688,32 +801,59 @@ func sameWeights(saved, want []*int32) bool {
 	})
 }
 
-// applySplit adds exp to a route that holds none of its changes. In each rule
-// with production backends of total weight W, every weight w becomes
-// w*(100-p) and the experiment Service is added at p*W, so the experiment gets
-// p percent of the rule and the production backends keep their ratios. A match
-// block adds, per weighted rule, a copy of its matches that also requires the
-// header or cookie and routes only to the experiment. For a grouped experiment
-// the tag strip of each weighted rule moves to its production refs, and the
-// experiment ref sets the tag; see moveStripToRefs.
+// applySplit adds exp to route, next to the experiments that split it already.
 func applySplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) error {
-	p := experimentalv1.DefaultTrafficPercent
-	if exp.Spec.TrafficPercent != nil {
-		p = *exp.Spec.TrafficPercent
+	desired := route.DeepCopy()
+	if err := applySplits(desired, append(removeSplits(desired, exp), routeSplitOf(exp))); err != nil {
+		return err
 	}
-	service := serviceNameFor(exp)
-	extras := matchExtras(exp.Spec.Match)
-	grouped := exp.Spec.ExperimentGroup != nil && *exp.Spec.ExperimentGroup != ""
+	*route = *desired
+	return nil
+}
 
-	rec := splitRecord{
-		Experiment: exp.Name,
-		Weights:    make([][]*int32, len(route.Spec.Rules)),
-		Keys:       make([]string, len(route.Spec.Rules)),
-		MovedStrip: grouped,
+// applySplits applies splits to a route that holds none. In each rule with
+// production backends of total weight W, every weight w becomes w*(100-S),
+// where S is the sum of the percentages, and each experiment Service is added at
+// p*W for its own percentage p. So each experiment gets p percent of the rule
+// and the production backends keep their ratios. The splits are applied in order
+// of name, so the result does not depend on which experiment is reconciled.
+//
+// A match block adds, per weighted rule, a copy of its matches that also
+// requires the header or cookie and routes only to the experiment. For a grouped
+// experiment the tag strip of each weighted rule moves to its production refs,
+// and the experiment ref sets the tag; see moveStripToRefs. An experiment without
+// a group on such a route strips the tag on its ref, as production does.
+//
+// On an error the route is unchanged.
+func applySplits(route *gatewayv1.HTTPRoute, splits []routeSplit) error {
+	if len(splits) == 0 {
+		return nil
 	}
-	var matchRules []gatewayv1.HTTPRouteRule
+	splits = slices.Clone(splits)
+	slices.SortFunc(splits, func(a, b routeSplit) int { return strings.Compare(a.Experiment, b.Experiment) })
+	var percent int32
+	for _, s := range splits {
+		percent += s.Percent
+	}
+	if percent > 100 {
+		return configErrorf("HTTPRoute %s: the experiments ask for %d%% of its traffic", route.Name, percent)
+	}
+	moved := slices.ContainsFunc(splits, func(s routeSplit) bool { return s.Group != "" })
+
+	rules := make([]gatewayv1.HTTPRouteRule, len(route.Spec.Rules))
 	for i := range route.Spec.Rules {
-		rule := &route.Spec.Rules[i]
+		rules[i] = *route.Spec.Rules[i].DeepCopy()
+	}
+	rec := splitRecord{
+		Experiment: splits[0].Experiment,
+		Weights:    make([][]*int32, len(rules)),
+		Keys:       make([]string, len(rules)),
+		MovedStrip: moved,
+		Splits:     splits,
+	}
+	matchRules := make([][]gatewayv1.HTTPRouteRule, len(splits))
+	for i := range rules {
+		rule := &rules[i]
 		var total int64
 		for _, ref := range rule.BackendRefs {
 			total += int64(weightOf(ref))
@@ -725,9 +865,9 @@ func applySplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) erro
 			return configErrorf("HTTPRoute %s rule %d: backend weights sum to %d; above %d the split weights "+
 				"would pass the Gateway API limit of %d", route.Name, i, total, maxBackendWeight/100, maxBackendWeight)
 		}
-		if len(rule.BackendRefs) >= maxRuleBackends {
-			return configErrorf("HTTPRoute %s rule %d already has %d backends, the Gateway API limit",
-				route.Name, i, len(rule.BackendRefs))
+		if n := len(rule.BackendRefs); n+len(splits) > maxRuleBackends {
+			return configErrorf("HTTPRoute %s rule %d already has %d backends; with %d for experiments it would "+
+				"pass the Gateway API limit of %d", route.Name, i, n, len(splits), maxRuleBackends)
 		}
 
 		saved := make([]*int32, len(rule.BackendRefs))
@@ -735,39 +875,53 @@ func applySplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) erro
 			if ref.Weight != nil {
 				saved[j] = new(*ref.Weight)
 			}
-			rule.BackendRefs[j].Weight = new(weightOf(ref) * (100 - p))
+			rule.BackendRefs[j].Weight = new(weightOf(ref) * (100 - percent))
 		}
 		rec.Weights[i] = saved
 		rec.Keys[i] = ruleKey(rule)
-		if grouped {
+		if moved {
 			if err := moveStripToRefs(route.Name, i, rule); err != nil {
 				return err
 			}
 		}
-		rule.BackendRefs = append(rule.BackendRefs,
-			experimentBackendRef(service, int32(int64(p)*total), exp.Spec.ExperimentGroup))
-
-		if len(extras) > 0 {
-			mr, err := matchRule(route.Name, i, rule, extras, matchRuleNamePrefix(exp), service, exp.Spec.ExperimentGroup)
-			if err != nil {
-				return err
+		for k, s := range splits {
+			service := serviceNameFor(s.experiment())
+			ref := experimentBackendRef(service, int32(int64(s.Percent)*total), &s.Group)
+			// The rule that a match rule copies: with the strip for an
+			// experiment without a group, and without it for a grouped
+			// one, whose ref sets the tag.
+			source := rule
+			if s.Group == "" {
+				source = &route.Spec.Rules[i]
+				if moved {
+					ref.Filters = append(ref.Filters, refStripFilter())
+				}
 			}
-			matchRules = append(matchRules, mr)
+			rule.BackendRefs = append(rule.BackendRefs, ref)
+
+			if extras := matchExtras(s.Match); len(extras) > 0 {
+				mr, err := matchRule(route.Name, i, source, extras, matchRuleNamePrefix(s.experiment()), service, &s.Group)
+				if err != nil {
+					return err
+				}
+				matchRules[k] = append(matchRules[k], mr)
+			}
 		}
 	}
 	if !slices.ContainsFunc(rec.Weights, func(w []*int32) bool { return w != nil }) {
 		return configErrorf("HTTPRoute %s has no rule with backends to weight", route.Name)
 	}
-	if n := len(route.Spec.Rules) + len(matchRules); n > maxRouteRules {
+	rules = slices.Concat(rules, slices.Concat(matchRules...))
+	if n := len(rules); n > maxRouteRules {
 		return configErrorf("HTTPRoute %s would need %d rules for the match block; Gateway API allows %d",
 			route.Name, n, maxRouteRules)
 	}
-	route.Spec.Rules = append(route.Spec.Rules, matchRules...)
 
 	data, err := json.Marshal(rec)
 	if err != nil {
 		return fmt.Errorf("failed to encode %s: %w", annotationSplit, err)
 	}
+	route.Spec.Rules = rules
 	if route.Annotations == nil {
 		route.Annotations = map[string]string{}
 	}
@@ -951,6 +1105,23 @@ func ownsRule(rule gatewayv1.HTTPRouteRule, exp *experimentalv1.Experiment) bool
 	return ok && isDigits(rest)
 }
 
+// ruleExperiment returns the name of the experiment that rule was added for, by
+// its name expo-NAME-N, or "" for a rule of the platform.
+func ruleExperiment(rule gatewayv1.HTTPRouteRule) string {
+	if rule.Name == nil {
+		return ""
+	}
+	rest, ok := strings.CutPrefix(string(*rule.Name), "expo-")
+	if !ok {
+		return ""
+	}
+	cut := strings.LastIndexByte(rest, '-')
+	if cut <= 0 || !isDigits(rest[cut+1:]) {
+		return ""
+	}
+	return rest[:cut]
+}
+
 // hasTagRules reports whether route holds tag rules of exp.
 func hasTagRules(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) bool {
 	return slices.ContainsFunc(route.Spec.Rules, func(r gatewayv1.HTTPRouteRule) bool {
@@ -964,6 +1135,11 @@ func hasTagRules(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) boo
 // without the tag fall through to the route's production rules. The tag is set
 // upstream, at the edge, so the experiment ref sets nothing. Callers remove the
 // old rules first with stripTagRules.
+//
+// Several experiments can have tag rules on the route. They copy the platform's
+// rules only, and follow them in order of the experiments' names. Without a fixed
+// order, each experiment's pass would move its rules to the end, and the write
+// would start the other's pass.
 func applyTagRules(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) error {
 	service := serviceNameFor(exp)
 	prefix := matchRuleNamePrefix(exp)
@@ -972,9 +1148,17 @@ func applyTagRules(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) e
 		Name:  groupHeader,
 		Value: *exp.Spec.ExperimentGroup,
 	}
-	var tagRules []gatewayv1.HTTPRouteRule
-	for i := range route.Spec.Rules {
-		rule := &route.Spec.Rules[i]
+	var platform, tagRules []gatewayv1.HTTPRouteRule
+	for _, rule := range route.Spec.Rules {
+		if ruleExperiment(rule) == "" {
+			platform = append(platform, rule)
+		} else {
+			tagRules = append(tagRules, rule)
+		}
+	}
+	others := len(tagRules)
+	for i := range platform {
+		rule := &platform[i]
 		if len(rule.BackendRefs) == 0 {
 			continue // A redirect has no backend to route tagged requests to.
 		}
@@ -984,14 +1168,17 @@ func applyTagRules(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) e
 		}
 		tagRules = append(tagRules, mr)
 	}
-	if len(tagRules) == 0 {
+	if len(tagRules) == others {
 		return configErrorf("HTTPRoute %s has no rule with backends to route tagged requests to", route.Name)
 	}
-	if n := len(route.Spec.Rules) + len(tagRules); n > maxRouteRules {
+	if n := len(platform) + len(tagRules); n > maxRouteRules {
 		return configErrorf("HTTPRoute %s would need %d rules for the tag rules; Gateway API allows %d",
 			route.Name, n, maxRouteRules)
 	}
-	route.Spec.Rules = append(route.Spec.Rules, tagRules...)
+	slices.SortStableFunc(tagRules, func(a, b gatewayv1.HTTPRouteRule) int {
+		return strings.Compare(ruleExperiment(a), ruleExperiment(b))
+	})
+	route.Spec.Rules = append(platform, tagRules...)
 	return nil
 }
 

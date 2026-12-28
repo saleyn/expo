@@ -94,6 +94,10 @@ test-k3d: ## Run e2e tests on a k3d cluster; the cluster is deleted when the run
 test-k3d-gateway: ## Run the gateway traffic e2e specs on a k3d cluster with Envoy Gateway; the cluster is deleted when the run ends.
 	@TRAFFIC_BACKEND=gateway ./test/run-k3d-tests.sh $(K3D_CLUSTER) $(K3D_IMG) true
 
+.PHONY: test-k3d-shared-host
+test-k3d-shared-host: ## Run only the shared canary host e2e spec on a k3d cluster; the cluster is deleted when the run ends.
+	@E2E_FOCUS="Shared canary host through ingress-nginx" ./test/run-k3d-tests.sh $(K3D_CLUSTER) $(K3D_IMG) true
+
 .PHONY: test-k3d-keep
 test-k3d-keep: ## Run e2e tests on a k3d cluster and keep the cluster for debugging.
 	@./test/run-k3d-tests.sh $(K3D_CLUSTER) $(K3D_IMG) false
@@ -396,6 +400,11 @@ controller-chart-check: ## Lint the controller Helm chart (dist/chart), render i
 	done
 	@if $(HELM) template check $(HELM_CHART_DIR) --set manager.trafficBackend=istio > /dev/null 2>&1; then \
 		echo "an unknown manager.trafficBackend must fail the render"; exit 1; \
+	fi
+	@$(HELM) template check $(HELM_CHART_DIR) --set manager.defaultHostTrafficPercent=0 | \
+		grep -q -- "--default-host-traffic-percent=0" || { echo "manager args lack --default-host-traffic-percent=0"; exit 1; }
+	@if $(HELM) template check $(HELM_CHART_DIR) --set manager.defaultHostTrafficPercent=51 > /dev/null 2>&1; then \
+		echo "a manager.defaultHostTrafficPercent over 50 must fail the render"; exit 1; \
 	fi
 
 ##@ Helm Deployment

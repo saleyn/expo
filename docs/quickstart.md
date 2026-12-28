@@ -67,11 +67,14 @@ expo create feature/payment-v2 \
   --host api.example.com
 
 # Monitor for issues
-# Increase traffic
-expo set-traffic experiment-dyn-payment-v2 --percent 50
+# Increase traffic; more than 20% needs a higher traffic budget of the host
+expo set-traffic experiment-dyn-payment-v2 --percent 20
 
 # After validation, merge to main
 ```
+
+By default the canaries on one host get at most 20% of its traffic together. See
+[Traffic budget of a host](api.md#traffic-budget-of-a-host).
 
 ### Load Testing
 ```bash

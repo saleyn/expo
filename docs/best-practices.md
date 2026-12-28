@@ -73,7 +73,8 @@ expo create feature/checkout-v2 --traffic none
 
 **TTL:** 3-7 days (staging validation period)
 
-**Traffic:** `none` or `split` with 100% (all staging users)
+**Traffic:** `none` or `split` with 100% (all staging users). For 100%, set the
+[traffic budget](api.md#traffic-budget-of-a-host) of the staging host to 100.
 
 ### Phase 3: Canary (Production)
 
@@ -92,9 +93,14 @@ expo create feature/checkout-v2 --traffic split --percent 5 --host api.example.c
 
 **Increase progression:**
 - 5% (baseline, monitor 1-2 hours)
-- 25% (confidence building, 4-8 hours)
+- 20% (confidence building, 4-8 hours)
 - 50% (significant exposure, 8+ hours)
 - 100% (production ready, merge to main)
+
+By default, all `split` experiments on a host get at most 20% of its traffic
+together. Before the 50% step, the application's operator
+[raises the budget](api.md#traffic-budget-of-a-host). An experiment that asks for
+more than the budget is not capped: it gets no traffic at all.
 
 **Abort criteria:**
 - Error rate > 1% above baseline
@@ -131,7 +137,7 @@ traffic: none or split(10%)
 **Canary phase:**
 ```yaml
 replicas: 2-3
-traffic: split(5-25%)
+traffic: split(5-20%)
 ```
 
 **Rules:**
@@ -320,7 +326,7 @@ For zero-downtime releases:
 Recommended progression:
 
 ```
-Canary(5%) → Canary(25%) → Canary(50%) → Canary(100%) → Merge
+Canary(5%) → Canary(20%) → Canary(50%) → Canary(100%) → Merge
    1-2h       4-8h        8h+         cleanup
 ```
 
@@ -420,6 +426,7 @@ This ensures:
 - [ ] Resource usage baseline established
 - [ ] Business metric baseline established
 - [ ] Traffic starting at < 10%
+- [ ] [Traffic budget](api.md#traffic-budget-of-a-host) of the host covers the planned steps
 - [ ] Continuous monitoring active
 - [ ] Team members aware and monitoring
 
@@ -513,7 +520,7 @@ config:
    `experiment-dyn-checkout-v2`. The chart creates the same object for an
    entry with `mode: dynamic`.
 2. The controller creates the Deployment, Service and routing for it.
-3. `expo set-traffic experiment-dyn-checkout-v2 --mode split --percent 50`
+3. `expo set-traffic experiment-dyn-checkout-v2 --mode split --percent 10`
    changes the share live, without a Git commit.
 4. When the TTL expires the controller disables the experiment.
 

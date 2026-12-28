@@ -20,6 +20,8 @@ import (
 	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -72,10 +74,7 @@ func (r *ExperimentReconciler) sweepCanaryIngresses(ctx context.Context) error {
 	}
 	for i := range list.Items {
 		ing := &list.Items[i]
-		owner := metav1.GetControllerOf(ing)
-		if owner == nil || owner.Kind != "Experiment" ||
-			!strings.HasPrefix(owner.APIVersion, experimentalv1.GroupVersion.Group+"/") ||
-			!strings.HasSuffix(ing.Name, "-canary") {
+		if _, ok := canaryOwner(ing); !ok {
 			continue
 		}
 		if err := r.Delete(ctx, ing); err != nil && !apierrors.IsNotFound(err) {
@@ -83,6 +82,52 @@ func (r *ExperimentReconciler) sweepCanaryIngresses(ctx context.Context) error {
 		}
 		logf.FromContext(ctx).Info("Deleted canary Ingress left by the nginx backend",
 			"ingress", ing.Name, "namespace", ing.Namespace)
+	}
+	return r.sweepSplitters(ctx)
+}
+
+// canaryOwner returns the name of the experiment that ing is the canary of. ok is
+// false for any other Ingress, such as a canary of synced mode, which Git owns.
+func canaryOwner(ing *networkingv1.Ingress) (name string, ok bool) {
+	owner := metav1.GetControllerOf(ing)
+	if owner == nil || owner.Kind != "Experiment" ||
+		!strings.HasPrefix(owner.APIVersion, experimentalv1.GroupVersion.Group+"/") ||
+		!strings.HasSuffix(ing.Name, "-canary") {
+		return "", false
+	}
+	return owner.Name, true
+}
+
+// sweepSplitters deletes the splitters of shared hosts. No experiment owns them,
+// so nothing else would remove them. The Ingress of a splitter goes before its
+// pods.
+func (r *ExperimentReconciler) sweepSplitters(ctx context.Context) error {
+	n := &nginxRouter{r: r}
+	lists := []client.ObjectList{&networkingv1.IngressList{}, &appsv1.DeploymentList{},
+		&corev1.ServiceList{}, &corev1.ConfigMapList{}}
+	for _, list := range lists {
+		if err := r.List(ctx, list, client.HasLabels{labelSplitHost}); err != nil {
+			return err
+		}
+		items, err := meta.ExtractList(list)
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			obj, ok := item.(client.Object)
+			if !ok {
+				continue
+			}
+			host := obj.GetAnnotations()[annotationSplitHost]
+			if !isSplitterObject(host, obj) {
+				continue
+			}
+			if err := n.deleteShared(ctx, obj.GetNamespace(), host); err != nil {
+				return err
+			}
+			logf.FromContext(ctx).Info("Deleted splitter left by the nginx backend",
+				"host", host, "namespace", obj.GetNamespace())
+		}
 	}
 	return nil
 }
@@ -125,26 +170,13 @@ func (r *ExperimentReconciler) sweepRouteSplits(ctx context.Context) error {
 }
 
 // splitExperimentsOn returns the names of the experiments that changed route:
-// the one its split record names, and those whose rules it carries, named
-// expo-NAME-N.
+// those its split record names, and those whose rules it carries.
 func splitExperimentsOn(route *gatewayv1.HTTPRoute) []string {
-	var names []string
-	if rec := readSplitRecord(route); rec != nil && rec.Experiment != "" {
-		names = append(names, rec.Experiment)
-	}
+	names := readSplitRecord(route).experiments()
 	for _, rule := range route.Spec.Rules {
-		if rule.Name == nil {
-			continue
+		if name := ruleExperiment(rule); name != "" {
+			names = append(names, name)
 		}
-		rest, ok := strings.CutPrefix(string(*rule.Name), "expo-")
-		if !ok {
-			continue
-		}
-		cut := strings.LastIndexByte(rest, '-')
-		if cut <= 0 || !isDigits(rest[cut+1:]) {
-			continue
-		}
-		names = append(names, rest[:cut])
 	}
 	return names
 }

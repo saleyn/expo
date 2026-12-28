@@ -147,7 +147,10 @@ func measureShare(client *http.Client, baseURL, expName string, low, high float6
 
 // prodBackendYAML is the production Deployment and Service that both traffic
 // backends route to. Experiments copy its pod template through baselineSelector.
-func prodBackendYAML() string {
+func prodBackendYAML() string { return backendYAML(trafficProdName, trafficNamespace) }
+
+// backendYAML is a Deployment and Service of the pod that names itself.
+func backendYAML(name, namespace string) string {
 	return fmt.Sprintf(`
 apiVersion: apps/v1
 kind: Deployment
@@ -186,7 +189,7 @@ spec:
   ports:
   - port: 80
     targetPort: 8080
-`, trafficProdName, trafficNamespace, agnhostImage)
+`, name, namespace, agnhostImage)
 }
 
 // waitForExperimentDeployment waits until the experiment's Deployment rolls out.
@@ -197,6 +200,52 @@ func waitForExperimentDeployment(name string) {
 			"deployment/"+name, "--timeout=10s"))
 		return err
 	}, 300*time.Second, 5*time.Second).Should(Succeed())
+}
+
+// installIngressNginx installs ingress-nginx and makes it the default class.
+func installIngressNginx() {
+	GinkgoHelper()
+	kubectl := func(args ...string) {
+		GinkgoHelper()
+		_, err := utils.Run(exec.Command("kubectl", args...))
+		Expect(err).NotTo(HaveOccurred())
+	}
+	By("installing ingress-nginx")
+	kubectl("apply", "-f", ingressNginxManifest)
+	kubectl("rollout", "status", "-n", ingressNginxNS, "deployment/ingress-nginx-controller", "--timeout=300s")
+	// The admission jobs set ttlSecondsAfterFinished: 0, so they are deleted as
+	// soon as they finish and cannot be waited on by name. The patch job's result
+	// is the webhook's CA bundle, which the API server needs before it accepts
+	// Ingress changes (failurePolicy: Fail), so wait for that instead.
+	Eventually(func() string {
+		out, _ := utils.Run(exec.Command("kubectl", "get", "validatingwebhookconfiguration",
+			"ingress-nginx-admission", "-o", "jsonpath={.webhooks[0].clientConfig.caBundle}"))
+		return strings.TrimSpace(out)
+	}, 300*time.Second, 2*time.Second).ShouldNot(BeEmpty(), "ingress-nginx admission CA bundle")
+	// Expo's canary Ingress names no class, so nginx must be the default
+	// class when the experiments below create theirs. The test clusters run
+	// without Traefik, so no other class competes.
+	kubectl("annotate", "ingressclass", "nginx", "--overwrite",
+		"ingressclass.kubernetes.io/is-default-class=true")
+}
+
+// forwardIngressNginx forwards a local port to the ingress-nginx controller and
+// returns the running command and the URL of the port.
+func forwardIngressNginx() (*exec.Cmd, string) {
+	GinkgoHelper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	Expect(err).NotTo(HaveOccurred())
+	port := listener.Addr().(*net.TCPAddr).Port
+	Expect(listener.Close()).To(Succeed())
+	portForward := exec.Command("kubectl", "port-forward", "-n", ingressNginxNS,
+		"svc/ingress-nginx-controller", strconv.Itoa(port)+":80")
+	portForward.Env = os.Environ()
+	// kubectl writes a line for every connection to stdout, which floods the log
+	// under -ginkgo.v. Errors on stderr still reach the log.
+	portForward.Stdout = io.Discard
+	portForward.Stderr = GinkgoWriter
+	Expect(portForward.Start()).To(Succeed())
+	return portForward, "http://127.0.0.1:" + strconv.Itoa(port)
 }
 
 var _ = Describe("Traffic distribution through ingress-nginx", Ordered, func() {
@@ -233,23 +282,7 @@ var _ = Describe("Traffic distribution through ingress-nginx", Ordered, func() {
 	}
 
 	BeforeAll(func() {
-		By("installing ingress-nginx")
-		kubectl("apply", "-f", ingressNginxManifest)
-		kubectl("rollout", "status", "-n", ingressNginxNS, "deployment/ingress-nginx-controller", "--timeout=300s")
-		// The admission jobs set ttlSecondsAfterFinished: 0, so they are deleted as
-		// soon as they finish and cannot be waited on by name. The patch job's result
-		// is the webhook's CA bundle, which the API server needs before it accepts
-		// Ingress changes (failurePolicy: Fail), so wait for that instead.
-		Eventually(func() string {
-			out, _ := utils.Run(exec.Command("kubectl", "get", "validatingwebhookconfiguration",
-				"ingress-nginx-admission", "-o", "jsonpath={.webhooks[0].clientConfig.caBundle}"))
-			return strings.TrimSpace(out)
-		}, 300*time.Second, 2*time.Second).ShouldNot(BeEmpty(), "ingress-nginx admission CA bundle")
-		// Expo's canary Ingress names no class, so nginx must be the default
-		// class when the experiments below create theirs. The test clusters run
-		// without Traefik, so no other class competes.
-		kubectl("annotate", "ingressclass", "nginx", "--overwrite",
-			"ingressclass.kubernetes.io/is-default-class=true")
+		installIngressNginx()
 
 		By("deploying the production backend, Service and Ingress")
 		kubectl("create", "ns", trafficNamespace)
@@ -260,6 +293,8 @@ kind: Ingress
 metadata:
   name: %[1]s
   namespace: %[2]s
+  annotations:
+    expo.aleynikov.org/max-traffic-percent: "50"
 spec:
   ingressClassName: nginx
   rules:
@@ -277,19 +312,7 @@ spec:
 		kubectl("rollout", "status", "-n", trafficNamespace, "deployment/"+trafficProdName, "--timeout=300s")
 
 		By("forwarding a local port to the ingress-nginx controller")
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		Expect(err).NotTo(HaveOccurred())
-		port := listener.Addr().(*net.TCPAddr).Port
-		Expect(listener.Close()).To(Succeed())
-		portForward = exec.Command("kubectl", "port-forward", "-n", ingressNginxNS,
-			"svc/ingress-nginx-controller", strconv.Itoa(port)+":80")
-		portForward.Env = os.Environ()
-		// kubectl writes a line for every connection to stdout, which floods the log
-		// under -ginkgo.v. Errors on stderr still reach the log.
-		portForward.Stdout = io.Discard
-		portForward.Stderr = GinkgoWriter
-		Expect(portForward.Start()).To(Succeed())
-		baseURL = "http://127.0.0.1:" + strconv.Itoa(port)
+		portForward, baseURL = forwardIngressNginx()
 
 		By("waiting for the production Ingress to answer")
 		Eventually(func(g Gomega) {

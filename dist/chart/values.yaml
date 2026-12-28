@@ -41,6 +41,13 @@ manager:
   ## every rule. See docs/tag-propagation.md.
   groupEdgeIsolation: false
 
+  ## Largest share of a host's traffic that its split experiments may take
+  ## together, from 0 to 50. To allow one application more, annotate its
+  ## production Ingress or HTTPRoute with
+  ## expo.aleynikov.org/max-traffic-percent. See
+  ## docs/api.md#traffic-budget-of-a-host.
+  defaultHostTrafficPercent: 20
+
   ## Health probes.
   ## The manager serves the liveness (/healthz) and readiness (/readyz) endpoints on this port.
   ##

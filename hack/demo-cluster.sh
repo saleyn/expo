@@ -16,6 +16,8 @@
 #   hack/demo-cluster.sh
 #   hack/demo-cluster.sh --scrape-interval 10s
 #   hack/demo-cluster.sh --teardown
+#   hack/demo-cluster.sh --add-experiment <name>
+#   hack/demo-cluster.sh --delete-experiment <name>
 #
 # Variables:
 #   CLUSTER_NAME     k3d cluster name         (default: expo-demo)
@@ -26,6 +28,13 @@
 #   --scrape-interval <duration>  how often Prometheus scrapes the metrics,
 #                                 e.g. 5s, 10s or 1m; overrides SCRAPE_INTERVAL
 #   --teardown                    remove the cluster
+#   --add-experiment <name>       add a 5% canary Experiment named
+#                                 experiment-dyn-<name>, with 1 pod by default
+#   --replicas <n>                pods of the added Experiment (default: 1);
+#                                 needs --add-experiment
+#   --delete-experiment <name>    delete experiment-dyn-<name>; the controller
+#                                 cleans up
+#   -h, --help                    show this usage and exit
 #
 # Prerequisites: k3d, helm, kubectl, podman or docker, make
 
@@ -39,6 +48,8 @@ INGRESS_NGINX_VERSION="4.10.1"
 # --- config -----------------------------------------------------------------
 CLUSTER_NAME="${CLUSTER_NAME:-expo-demo}"
 IMG="${IMG:-localhost/expo:demo}"
+NAMESPACE="${NAMESPACE:-expo-demo}"
+APP_HOST_HEADER="${APP_HOST_HEADER:-demo.example.com}"
 SCRAPE_INTERVAL="${SCRAPE_INTERVAL:-5s}"
 KUBECONFIG_DIR="${KUBECONFIG_DIR:-/tmp}"
 KUBECONFIG="${KUBECONFIG_DIR}/kubeconfig-${CLUSTER_NAME}"
@@ -309,6 +320,8 @@ metadata:
   namespace: expo-demo
   annotations:
     nginx.ingress.kubernetes.io/rewrite-target: /
+    # demo-traffic-split.sh goes to 30%, above the default budget of 20%.
+    expo.aleynikov.org/max-traffic-percent: "30"
 spec:
   ingressClassName: nginx
   rules:
@@ -422,7 +435,7 @@ cleanup_workdir() { rm -rf "${WORKDIR}"; }
 print_instructions() {
   echo
   echo "${BOLD}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}"
-  echo "${BOLD}  Expo demo cluster is ready                          ${RESET}"
+  echo "${BOLD}>>>  Expo demo cluster is ready  <<<                 ${RESET}"
   echo "${BOLD}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}"
   echo
   echo "  ${BOLD}1. Export KUBECONFIG${RESET}"
@@ -449,9 +462,120 @@ print_instructions() {
 # Main
 # ---------------------------------------------------------------------------
 
+usage() {
+  cat <<'USAGE'
+Usage: hack/demo-cluster.sh [--scrape-interval <duration>] [--teardown]
+                            [-a|--add-experiment <name> [--replicas <n>]]
+                            [-d|--delete-experiment <name>]
+                            [-h|--help]
+
+Bootstraps a k3d cluster for the Expo traffic-split demo: nginx ingress on
+host port 8080, kube-prometheus-stack with Grafana, the Expo controller, the
+production baseline app, and the Grafana dashboard.
+
+Options:
+  --scrape-interval <duration>    how often Prometheus scrapes the metrics,
+                                  e.g. 5s, 10s or 1m (default: 5s)
+  --teardown                      remove the cluster
+  -a|--add-experiment <name>      add a canary Experiment named
+                                  experiment-dyn-<name> with 5% traffic, a 1h TTL
+                                  and branch feature/<name>
+  --replicas <n>                  pods of the added Experiment (default: 1);
+                                  needs --add-experiment
+  -d|--delete-experiment <name>   delete experiment-dyn-<name>; the controller
+                                  removes its resources
+
+  A name that already starts with experiment-dyn- is used as given.
+  -h, --help                      show this usage and exit
+
+Variables:
+  CLUSTER_NAME      k3d cluster name         (default: expo-demo)
+  IMG               controller image tag     (default: localhost/expo:demo)
+  SCRAPE_INTERVAL   Prometheus scrape period (default: 5s)
+  NAMESPACE         namespace of the demo    (default: expo-demo)
+  APP_HOST_HEADER   host of the canary       (default: demo.example.com)
+USAGE
+}
+
+# add_experiment creates the canary Experiment <name> with the demo's spec.
+# Its host is the demo host, which the production Ingress serves, so only one
+# Experiment can route to it at a time.
+add_experiment() {
+  local name="$1" branch="$2" replicas="$3"
+  step "Adding Experiment ${name} in ${NAMESPACE}"
+  kubectl create namespace "${NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f -
+  kubectl apply -f - <<EOF
+apiVersion: expo.aleynikov.org/v1
+kind: Experiment
+metadata:
+  name: ${name}
+  namespace: ${NAMESPACE}
+spec:
+  branch: feature/${branch}
+  workloadType: Deployment
+  replicas: ${replicas}
+  image: nginx:stable-alpine
+  traffic: split
+  trafficPercent: 5
+  host: ${APP_HOST_HEADER}
+  ttl: "1h"
+  config:
+    LOG_LEVEL: info
+  enabled: true
+EOF
+  ok "added ${name}; watch it with: kubectl get experiment ${name} -n ${NAMESPACE}"
+}
+
+# delete_experiment removes the Experiment <name>. The controller removes the
+# resources it created, and the Experiment waits for that before it goes.
+delete_experiment() {
+  local name="$1"
+  step "Deleting Experiment ${name} in ${NAMESPACE}"
+  kubectl delete experiment "${name}" -n "${NAMESPACE}" --ignore-not-found
+  ok "deleted ${name}"
+}
+
+# check_experiment_name accepts a Kubernetes object name: lowercase letters,
+# digits and '-', starting and ending with a letter or digit, at most 63 long.
+check_experiment_name() {
+  local name="$1"
+  [[ "${name}" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ && ${#name} -le 63 ]] \
+    || die "Experiment name must be a lowercase DNS label up to 63 characters, got '${name}'"
+}
+
+# experiment_name returns the Experiment name for an argument: the argument with
+# the experiment-dyn- prefix, added when it is missing.
+experiment_name() {
+  case "$1" in
+    experiment-dyn-*) printf '%s\n' "$1" ;;
+    *) printf 'experiment-dyn-%s\n' "$1" ;;
+  esac
+}
+
 main() {
+  local add_name="" delete_name="" replicas="1" replicas_given=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      -h|--help)
+        usage
+        exit 0
+        ;;
+      -a|--add-experiment)
+        [[ $# -ge 2 ]] || die "--add-experiment needs an Experiment name"
+        add_name="$2"
+        shift
+        ;;
+      -d|--delete-experiment)
+        [[ $# -ge 2 ]] || die "--delete-experiment needs an Experiment name"
+        delete_name="$2"
+        shift
+        ;;
+      --replicas)
+        [[ $# -ge 2 ]] || die "--replicas needs a number of pods"
+        replicas="$2"
+        replicas_given=1
+        shift
+        ;;
       --teardown)
         check_deps
         teardown
@@ -463,7 +587,8 @@ main() {
         shift
         ;;
       *)
-        die "Unknown option: $1 (see the usage at the top of this script)"
+        usage >&2
+        die "Unknown option: $1"
         ;;
     esac
     shift
@@ -471,6 +596,30 @@ main() {
 
   [[ "${SCRAPE_INTERVAL}" =~ ^[0-9]+(ms|s|m|h)$ ]] \
     || die "SCRAPE_INTERVAL must be a Prometheus duration such as 5s, got ${SCRAPE_INTERVAL}"
+
+  if [[ -n "${add_name}" && -n "${delete_name}" ]]; then
+    die "Give either --add-experiment or --delete-experiment, not both"
+  fi
+  [[ "${replicas}" =~ ^[1-9][0-9]*$ ]] \
+    || die "--replicas must be a positive whole number, got ${replicas}"
+  if [[ -n "${replicas_given}" && -z "${add_name}" ]]; then
+    die "--replicas needs --add-experiment"
+  fi
+  if [[ -n "${add_name}" || -n "${delete_name}" ]]; then
+    [[ -f "${KUBECONFIG}" ]] || die "No kubeconfig at ${KUBECONFIG}; run hack/demo-cluster.sh first"
+    command -v kubectl &>/dev/null || die "kubectl not found"
+    local full
+    if [[ -n "${add_name}" ]]; then
+      full="$(experiment_name "${add_name}")"
+      check_experiment_name "${full}"
+      add_experiment "${full}" "${full#experiment-dyn-}" "${replicas}"
+    else
+      full="$(experiment_name "${delete_name}")"
+      check_experiment_name "${full}"
+      delete_experiment "${full}"
+    fi
+    exit 0
+  fi
 
   echo
   echo "${BOLD}Expo Demo Cluster Setup${RESET}"

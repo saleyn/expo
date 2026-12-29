@@ -20,7 +20,6 @@ import (
 	"errors"
 	"testing"
 
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -145,58 +144,6 @@ func TestWithdrawReturnsFailedRouteCleanup(t *testing.T) {
 	})
 	if err := f.pass(); !errors.Is(err, errAPI) {
 		t.Errorf("pass = %v, want the route list error", err)
-	}
-}
-
-// pooledFixture runs an all-mode experiment of the given workload type until
-// its workload exists, then removes its baseline pods, so the next pass finds
-// the spec invalid. deleteErr fails the delete of the workload.
-func pooledFixture(t *testing.T, name string, workload experimentalv1.WorkloadType,
-	deleteErr *error) *safetyFixture {
-	t.Helper()
-	selector := map[string]string{testLabelKey: name}
-	exp := splitExperiment(name, statusHost, 10)
-	exp.Spec.Traffic = experimentalv1.TrafficModeAll
-	exp.Spec.WorkloadType = workload
-	exp.Spec.BaselineSelector = selector
-	baseline := newBaselinePod(name+"-0", selector)
-	f := newSafetyFixture(t, TrafficBackendGateway, exp, interceptor.Funcs{
-		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
-			if _, ok := obj.(*corev1.Pod); !ok && *deleteErr != nil {
-				return *deleteErr
-			}
-			return c.Delete(ctx, obj, opts...)
-		},
-	}, baseline)
-	if err := f.pass(); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.c.Delete(context.Background(), baseline); err != nil {
-		t.Fatal(err)
-	}
-	return f
-}
-
-func TestSpecErrorRemovesPooledStatefulSet(t *testing.T) {
-	var deleteErr error
-	f := pooledFixture(t, "experiment-dyn-pooled-sts", experimentalv1.WorkloadTypeStatefulSet, &deleteErr)
-	if !f.exists(&appsv1.StatefulSet{}, f.key.Name) {
-		t.Fatal("no StatefulSet for the all-mode experiment")
-	}
-	if err := f.pass(); err != nil {
-		t.Fatal(err)
-	}
-	if f.exists(&appsv1.StatefulSet{}, f.key.Name) {
-		t.Error("the StatefulSet in the production pool was kept")
-	}
-}
-
-func TestFailedPooledWorkloadDeleteIsRetried(t *testing.T) {
-	var deleteErr error
-	f := pooledFixture(t, "experiment-dyn-pooled-fail", experimentalv1.WorkloadTypeDeployment, &deleteErr)
-	deleteErr = errAPI
-	if err := f.pass(); !errors.Is(err, errAPI) {
-		t.Errorf("pass = %v, want the workload delete error", err)
 	}
 }
 

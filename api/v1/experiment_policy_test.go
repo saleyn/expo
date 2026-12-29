@@ -74,7 +74,7 @@ func TestTrafficPercentOverLimit(t *testing.T) {
 		{"default over", split(nil), DefaultTrafficPercent - 1, DefaultTrafficPercent > 1},
 		{"no cap at 100", split(new(int32(100))), 100, false},
 		{"no cap at 0", split(new(int32(100))), 0, false},
-		{"not split", &ExperimentSpec{Traffic: TrafficModeAll, TrafficPercent: new(int32(90))}, 20, false},
+		{"not split", &ExperimentSpec{Traffic: TrafficModeNone, TrafficPercent: new(int32(90))}, 20, false},
 	} {
 		msg := TrafficPercentOverLimit(tc.spec, tc.limit)
 		if (msg != "") != tc.over {

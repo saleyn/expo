@@ -16,18 +16,13 @@ specific language governing permissions and limitations under the License.
 package controller
 
 import (
-	"context"
-	"fmt"
-	"maps"
 	"path"
 	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/selection"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	experimentalv1 "github.com/saleyn/expo/api/v1"
 )
@@ -37,8 +32,8 @@ import (
 const serviceAccountVolumePrefix = "kube-api-access-"
 
 // baselineLabelSelector returns the selector for an Experiment's baseline pods.
-// It excludes pods with the experiment label: in all mode, experiment pods carry
-// the baseline labels too, and must not be picked as their own baseline.
+// It excludes pods with the experiment label, so a selector that also matches
+// experiment pods never picks one as the baseline.
 func baselineLabelSelector(exp *experimentalv1.Experiment) (labels.Selector, error) {
 	selector := labels.SelectorFromSet(labels.Set(exp.Spec.BaselineSelector))
 	notExperiment, err := labels.NewRequirement(experimentLabelKey, selection.DoesNotExist, nil)
@@ -46,20 +41,6 @@ func baselineLabelSelector(exp *experimentalv1.Experiment) (labels.Selector, err
 		return nil, err
 	}
 	return selector.Add(*notExperiment), nil
-}
-
-// countBaselinePods counts the baseline pods, reading only their metadata.
-func (r *ExperimentReconciler) countBaselinePods(ctx context.Context, exp *experimentalv1.Experiment) (int, error) {
-	selector, err := baselineLabelSelector(exp)
-	if err != nil {
-		return 0, err
-	}
-	list := &metav1.PartialObjectMetadataList{}
-	list.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("PodList"))
-	if err := r.reader().List(ctx, list, client.InNamespace(exp.Namespace), client.MatchingLabelsSelector{Selector: selector}); err != nil {
-		return 0, fmt.Errorf("failed to count baseline pods: %w", err)
-	}
-	return len(list.Items), nil
 }
 
 // sanitizeBaselinePodSpec clears the fields Kubernetes fills in on a running pod
@@ -180,26 +161,6 @@ func dropServiceAccount(spec *corev1.PodSpec) {
 	spec.ServiceAccountName = ""
 	spec.DeprecatedServiceAccount = ""
 	spec.AutomountServiceAccountToken = new(false)
-}
-
-// podTemplateLabels returns the labels for experiment pods. In all mode they
-// also carry the baseline labels, so Services that select production pods by
-// those labels route to the experiment pods too. A baseline label overrides one
-// of the controller's own labels, except the experiment and experiment-name
-// labels, which the controller's selectors and cache depend on, and the
-// managed-by label, which marks the pods as Expo's.
-func podTemplateLabels(exp *experimentalv1.Experiment, base map[string]string) map[string]string {
-	out := maps.Clone(base)
-	if exp.Spec.Traffic != experimentalv1.TrafficModeAll {
-		return out
-	}
-	for key, value := range exp.Spec.BaselineSelector {
-		if key == experimentLabelKey || key == experimentNameLabelKey || key == labelManagedBy {
-			continue
-		}
-		out[key] = value
-	}
-	return out
 }
 
 // ownedLabels returns the labels on every object the controller creates for an

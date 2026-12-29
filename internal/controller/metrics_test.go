@@ -70,17 +70,14 @@ func TestExperimentCollectorFleetSeries(t *testing.T) {
 	}
 	failed := newCollectorExperiment("experiment-dyn-none", experimentalv1.TrafficModeNone)
 	failed.Status = experimentalv1.ExperimentStatus{Phase: experimentalv1.PhaseFailed}
-	all := newCollectorExperiment("experiment-dyn-all", experimentalv1.TrafficModeAll)
-	all.Status = experimentalv1.ExperimentStatus{Phase: experimentalv1.PhaseRunning, TrafficServing: "3%"}
 
-	c := &ExperimentCollector{Reader: newFakeCache(t, split, failed, all)}
+	c := &ExperimentCollector{Reader: newFakeCache(t, split, failed)}
 
 	const info = `
 # HELP expo_experiment_info Experiment inventory. Always 1; the labels hold the Experiment's facts.
 # TYPE expo_experiment_info gauge
 expo_experiment_info{branch="feature/experiment-dyn-split",experiment="experiment-dyn-split",group="",namespace="default",phase="Running",traffic="split",workload="Deployment"} 1
 expo_experiment_info{branch="feature/experiment-dyn-none",experiment="experiment-dyn-none",group="",namespace="default",phase="Failed",traffic="none",workload="Deployment"} 1
-expo_experiment_info{branch="feature/experiment-dyn-all",experiment="experiment-dyn-all",group="",namespace="default",phase="Running",traffic="all",workload="Deployment"} 1
 `
 	if err := testutil.CollectAndCompare(c, strings.NewReader(info), "expo_experiment_info"); err != nil {
 		t.Fatal(err)
@@ -123,17 +120,14 @@ expo_experiment_pods_desired{experiment="experiment-dyn-split",namespace="defaul
 	}
 }
 
-// TestExperimentCollectorNoTrafficPercentForNoneOrAll checks that only split
+// TestExperimentCollectorNoTrafficPercentForNone checks that only split
 // experiments get a traffic percent series.
-func TestExperimentCollectorNoTrafficPercentForNoneOrAll(t *testing.T) {
+func TestExperimentCollectorNoTrafficPercentForNone(t *testing.T) {
 	none := newCollectorExperiment("experiment-dyn-none", experimentalv1.TrafficModeNone)
 	none.Status = experimentalv1.ExperimentStatus{TrafficServing: "0%"}
-	all := newCollectorExperiment("experiment-dyn-all", experimentalv1.TrafficModeAll)
-	all.Status = experimentalv1.ExperimentStatus{TrafficServing: "5%"}
-
-	c := &ExperimentCollector{Reader: newFakeCache(t, none, all)}
+	c := &ExperimentCollector{Reader: newFakeCache(t, none)}
 	if got := testutil.CollectAndCount(c, "expo_experiment_traffic_percent"); got != 0 {
-		t.Fatalf("expo_experiment_traffic_percent series = %d, want 0 for none and all modes", got)
+		t.Fatalf("expo_experiment_traffic_percent series = %d, want 0 for none mode", got)
 	}
 }
 

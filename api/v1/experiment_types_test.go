@@ -82,16 +82,16 @@ func TestExperimentValidation(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name: "valid experiment with traffic all",
+			name: "valid experiment with traffic none",
 			exp: &Experiment{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-exp-all",
+					Name:      "test-exp-none",
 					Namespace: defaultNamespace,
 				},
 				Spec: ExperimentSpec{
 					Branch:       testBranch,
 					WorkloadType: WorkloadTypeDeployment,
-					Traffic:      TrafficModeAll,
+					Traffic:      TrafficModeNone,
 				},
 			},
 			wantErr: false,

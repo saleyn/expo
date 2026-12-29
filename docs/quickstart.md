@@ -76,17 +76,6 @@ expo set-traffic experiment-dyn-payment-v2 --percent 20
 By default the canaries on one host get at most 20% of its traffic together. See
 [Traffic budget of a host](api.md#traffic-budget-of-a-host).
 
-### Load Testing
-```bash
-# Experiment joins production pool
-expo create feature/db-opt \
-  --traffic all \
-  --replicas 2
-
-# Monitor performance
-# After validation, cleanup
-```
-
 ## Next Steps
 
 - Read [CLI Reference](cli.md) for all commands

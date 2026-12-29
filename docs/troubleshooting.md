@@ -67,7 +67,7 @@ kubectl get configmap <name>-config
 **Traffic routing failed**
 - Verify NGINX Ingress is installed: `kubectl get deployment -n ingress-nginx`
 - Check if host is already in use: `kubectl get ingress | grep <host>`
-- Verify traffic mode is valid (none/split/all)
+- Verify traffic mode is valid (none/split)
 
 ### Pods not getting ready
 
@@ -199,30 +199,6 @@ service, but production of the next one.
 outgoing calls, or let the mesh do it. Check the
 [propagation coverage](metrics.md#propagation-coverage-emitted-by-the-app-or-the-mesh)
 to find the hop that drops the tag.
-
-### "all" mode not load balancing
-
-**Symptom:** Only production pods get traffic, experiment pods ignored
-
-**Check Service selector**
-```bash
-# Get production service selector
-kubectl get svc -n <namespace> -o jsonpath='{.items[0].spec.selector}'
-
-# Check if experiment pods have matching labels
-kubectl get pod -l experiment-name=<experiment-name> -o jsonpath='{.items[0].metadata.labels}'
-```
-
-**Check Service endpoints**
-```bash
-# Should include both production and experiment pods
-kubectl get endpoints -n <namespace> <service-name>
-```
-
-**Solution:**
-- Make sure `spec.baselineSelector` matches the production pods; experiment pods take their labels from the first matching pod
-- Check `status.trafficServing`: `0%` means no replicas are running or no baseline pods were found
-- Check if Pod Disruption Budgets are limiting pods
 
 ## Cleanup and TTL Issues
 
@@ -574,9 +550,8 @@ no pods found matching baseline selector: map[app:nonexistent]
 **Root cause:** The `baselineSelector` label selector doesn't match any existing pods in the cluster.
 
 A running experiment that hits this error, for example because the production
-pods were relabelled or scaled to zero, loses its split routing; in `all` mode
-its workload is deleted, since its pods would be all that the production
-Service selects. It is checked again every 30 seconds and recovers by itself
+pods were relabelled or scaled to zero, loses its split routing,
+and its workload keeps running. It is checked again every 30 seconds and recovers by itself
 when matching pods are back.
 
 **Solution 1: Verify production pods exist with matching labels**

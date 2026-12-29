@@ -82,8 +82,8 @@ deliveries.
 |---|---|---|
 | `allowed` | `none` | The Experiment passed every check, or the update needs none: the experiment is being deleted, its spec is unchanged, or the update only disables it. |
 | `denied` | `name` | The name does not start with `experiment-dyn-`, or, on create, is longer than 59 characters (52 for a StatefulSet). |
-| `denied` | `traffic_mode` | The traffic mode is not `none`, `split` or `all`. |
-| `denied` | `traffic_prereq` | A `split` Experiment has no `host`, or an `all` Experiment has no `baselineSelector`. |
+| `denied` | `traffic_mode` | The traffic mode is not `none` or `split`. |
+| `denied` | `traffic_prereq` | A `split` Experiment has no `host`. |
 | `denied` | `unsupported_field` | A split field is not supported by the active traffic backend. |
 | `denied` | `policy` | `spec.image` is outside `--allowed-image-registries`, or `trafficPercent` is above `--max-traffic-percent`. |
 | `denied` | `ttl` | `spec.ttl` is not a positive duration. |

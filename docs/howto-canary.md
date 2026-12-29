@@ -186,10 +186,6 @@ branch disables the experiment too. Applying the file again does not restart it;
 
 ## Variations
 
-- **Load instead of a share of one host.** `traffic: all` adds the experiment's
-  pods to the production pool, so it serves about `replicas / (production pods +
-  replicas)` of the traffic of every production Service. See
-  [Mode: all](api.md#mode-all-shared-pool).
 - **Several experiments on one host.** Others in the namespace can use `split` on
   the same `host`, each with its own `trafficPercent`, within the host's budget.
   Production keeps the rest. On `nginx`, one of them can set `match`. See

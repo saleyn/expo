@@ -18,8 +18,8 @@ experiment-syn-<name>, and ttl does not apply, because Git owns the lifetime.
 {{- $kind := $e.workloadType | default "Deployment" -}}
 {{- $traffic := $e.traffic | default "none" -}}
 {{- $image := include "expo.image" (dict "entry" $e "globals" $globals "name" $short) -}}
-{{- if and (eq $traffic "all") (not $e.baselineSelector) -}}
-{{- fail (printf "experiment %q: traffic all needs a baselineSelector" $short) -}}
+{{- if and (ne $traffic "none") (ne $traffic "split") -}}
+{{- fail (printf "experiment %q: traffic must be none or split, got %q" $short $traffic) -}}
 {{- end -}}
 {{- if and (eq $traffic "split") (not $e.host) -}}
 {{- fail (printf "experiment %q: traffic split needs a host" $short) -}}
@@ -47,11 +47,6 @@ spec:
       labels:
         experiment: "true"
         experiment-name: {{ $full }}
-{{- if eq $traffic "all" }}
-{{- range $k, $v := $e.baselineSelector }}
-        {{ $k }}: {{ $v | quote }}
-{{- end }}
-{{- end }}
     spec:
       containers:
       - name: experiment

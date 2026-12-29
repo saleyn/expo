@@ -7,8 +7,8 @@ validation rejects.
 
 You normally write the short experiment file instead, and `expo apply` or the
 `expo-experiments` chart adds the rest. [`../apply/`](../apply/) has the same
-scenarios in that format: `isolated.yaml`, `canary.yaml`, `pinned-canary.yaml`,
-`shared-pool.yaml` and `multi-cluster.yaml`. The two dual-mode files here are
+scenarios in that format: `isolated.yaml`, `canary.yaml`, `pinned-canary.yaml`
+and `multi-cluster.yaml`. The two dual-mode files here are
 experiment files too, in the list form that the chart reads.
 
 ## Examples
@@ -61,21 +61,6 @@ Features:
   production HTTPRoute; the client, gateway or application must set the header
   or cookie
 
-### [shared-pool-experiment.yaml](shared-pool-experiment.yaml)
-**New code integrated with production pool**
-
-Best for:
-- Testing code that must coexist with existing code
-- Load balancing experimental pods equally
-- Features that need production traffic patterns
-- Simple deployment with automatic distribution
-
-Features:
-- `traffic: all` mode
-- Automatic load balancing by replica count
-- No separate routing configuration
-- Straightforward failure modes
-
 ### [multi-cluster-experiment.yaml](multi-cluster-experiment.yaml)
 **Testing across multiple clusters**
 
@@ -98,7 +83,6 @@ Features:
 1. **Choose Traffic Mode**
    - `none` for safe testing
    - `split` for canary rollout
-   - `all` for load balancing
 
 2. **Set TTL** (Time-To-Live)
    - `7d` for typical feature branches
@@ -110,7 +94,6 @@ Features:
    - Start with 1-2 replicas
    - Increase with confidence
    - For `split` mode: start conservative
-   - For `all` mode: match production replicas initially
 
 4. **Add Configuration**
    - Use `config` section for feature flags
@@ -162,8 +145,9 @@ targetClusters: ["eu-central-1"]
 **Long-Running Validation**
 ```yaml
 # Run for extended period
-traffic: all
-baselineSelector: {app: api}  # required in all mode
+traffic: split
+host: api.example.com
+trafficPercent: 1
 replicas: 1
 ttl: "30d"  # Long TTL
 
@@ -207,10 +191,10 @@ traffic: split
 trafficPercent: 10
 ttl: "14d"
 
-# Production-like (full load testing)
-replicas: match-production
-traffic: all
-baselineSelector: {app: api}
+# Wider exposure (20% is the default budget of a host)
+replicas: 3-5
+traffic: split
+trafficPercent: 20
 ttl: "21d"
 ```
 

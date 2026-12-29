@@ -36,15 +36,14 @@ import (
 )
 
 // The traffic specs send real HTTP requests through ingress-nginx and count
-// which pods answer, to check that Expo's canary Ingress and shared-pool labels
-// divide traffic as configured. Every backend runs agnhost netexec, whose
+// which pods answer, to check that Expo's canary Ingress divides traffic as
+// configured. Every backend runs agnhost netexec, whose
 // /hostname endpoint returns the pod name, so each response names its pod.
 const (
 	trafficNamespace     = "traffic-test"
 	trafficHost          = "traffic.example.test"
 	trafficProdName      = "traffic-prod"
 	trafficCanaryExpName = "canary-exp"
-	trafficPoolExpName   = "pool-exp"
 	trafficMatchExpName  = "match-exp"
 	ingressNginxManifest = "test/e2e/testdata/ingress-nginx-baremetal-v1.15.1.yaml"
 	ingressNginxNS       = "ingress-nginx"
@@ -447,47 +446,5 @@ spec:
 
 		By("deleting the experiment")
 		kubectl("delete", "experiment", trafficMatchExpName, "-n", trafficNamespace)
-	})
-
-	It("should spread requests across production and experiment pods in all mode", func() {
-		By("creating an all-mode experiment with 2 replicas next to 1 production pod")
-		apply(fmt.Sprintf(`
-apiVersion: expo.aleynikov.org/v1
-kind: Experiment
-metadata:
-  name: %s
-  namespace: %s
-spec:
-  branch: main
-  workloadType: Deployment
-  replicas: 2
-  traffic: all
-  baselineSelector:
-    app: %s
-`, trafficPoolExpName, trafficNamespace, trafficProdName))
-		Eventually(func() error {
-			_, err := utils.Run(exec.Command("kubectl", "rollout", "status", "-n", trafficNamespace,
-				"deployment/"+trafficPoolExpName, "--timeout=10s"))
-			return err
-		}, 300*time.Second, 5*time.Second).Should(Succeed())
-
-		By("checking the reported share")
-		Eventually(func() string {
-			out, _ := utils.Run(exec.Command("kubectl", "get", "experiment", trafficPoolExpName,
-				"-n", trafficNamespace, "-o", "jsonpath={.status.trafficServing}"))
-			return strings.TrimSpace(out)
-		}, 60*time.Second, 2*time.Second).Should(Equal("67%"))
-
-		// ingress-nginx balances each request round-robin over the Service's
-		// endpoints, so 2 of the 3 pods should take close to two thirds.
-		By("measuring the share of requests the experiment pods answer")
-		measure(trafficPoolExpName, 0.60, 0.73)
-
-		By("deleting the experiment and checking that production takes all traffic again")
-		kubectl("delete", "experiment", trafficPoolExpName, "-n", trafficNamespace)
-		Eventually(func(g Gomega) {
-			c := sample(100, trafficPoolExpName)
-			g.Expect(c.prod).To(Equal(100), c.String())
-		}, 90*time.Second, 2*time.Second).Should(Succeed())
 	})
 })

@@ -134,10 +134,10 @@ match the CRD exactly.
 | `workloadType` | `Deployment` or `StatefulSet` | `Deployment` | no | `expo apply` sets the default. |
 | `image` | string | see [Image](#image) | no | Full image reference. |
 | `replicas` | integer, 0 or more | `1` | no | Number of pods. |
-| `traffic` | `none`, `split` or `all` | `none` | no | See [Traffic Modes](#traffic-modes). |
+| `traffic` | `none` or `split` | `none` | no | See [Traffic Modes](#traffic-modes). |
 | `trafficPercent` | integer, 0 to 100 | `1` in split mode | no | Canary weight for split mode, within the [traffic budget of the host](api.md#traffic-budget-of-a-host), 20% by default. Other modes ignore it. |
 | `host` | string | none | required for `split` | Hostname that split mode weights. The production Ingress or `HTTPRoute` must serve it. |
-| `baselineSelector` | map of label to value | none | required for `all` | Labels that select the production pods to join. |
+| `baselineSelector` | map of label to value | none | no | Labels that select the production pods whose pod template the experiment copies. |
 | `match` | object | none | no | Header or cookie rule, split mode only. See [Match Rules](#match-rules). |
 | `experimentGroup` | string, kebab-case, up to 63 characters | none | no | Gateway backend and split mode only. Experiments in one group share a membership tag across services. See [tag propagation](tag-propagation.md). |
 | `config` | map of string to string | none | no | Settings for the experiment. Dynamic mode mounts them as files under `/etc/config`; synced mode sets them as environment variables. See [Experiment Configuration](config-overrides.md). |
@@ -157,8 +157,6 @@ match the CRD exactly.
   `match` can route matching requests to it instead. With `experimentGroup`, the
   membership is carried on to the group's other services; see
   [tag propagation](tag-propagation.md).
-- **`all`**: the experiment pods join the production Service pool. They are
-  selected by `baselineSelector`.
 
 `trafficPercent` applies only to split mode, and `match` applies only to split
 mode too. Lint warns when `match` is set outside split mode.
@@ -238,8 +236,8 @@ in the table below.
 | `mode: synced` | refused by `expo apply`. Render it with the chart. |
 | `clusters` and `targetClusters` together | `expo apply` |
 | `traffic: split` without `host` | `expo lint`, admission webhook, chart |
-| `traffic: all` without `baselineSelector` | `expo lint`, admission webhook, chart |
-| Invalid `traffic` or `workloadType` | admission webhook |
+| Invalid `traffic` | `expo lint`, the API server, chart |
+| Invalid `workloadType` | admission webhook |
 | `ttl` not a positive duration | `expo lint`, admission webhook, reconciler (`TTLError`) |
 | Rendered dynamic name over 59 characters, or 52 for a StatefulSet | `expo lint`, admission webhook, reconciler (`NameError`) |
 | `ttl` on a synced entry | `expo lint` warning. The chart ignores it. |

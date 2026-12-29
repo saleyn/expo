@@ -28,7 +28,7 @@ import (
 // TestSortItemsMissingValues sorts by columns that some experiments have no
 // value for. Those go last in both directions, ordered by name.
 func TestSortItemsMissingValues(t *testing.T) {
-	const soon, late, noTTLAll, noTTLNone = "b-soon", "a-late", "c-no-ttl", "d-no-ttl"
+	const soon, late, noTTLUnset, noTTLNone = "b-soon", "a-late", "c-no-ttl", "d-no-ttl"
 	now := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 	item := func(name, ttl string, age time.Duration, traffic experimentalv1.TrafficMode) experimentalv1.Experiment {
 		e := experimentalv1.Experiment{ObjectMeta: metav1.ObjectMeta{
@@ -43,16 +43,16 @@ func TestSortItemsMissingValues(t *testing.T) {
 	items := []experimentalv1.Experiment{
 		item(noTTLNone, "", time.Hour, experimentalv1.TrafficModeNone),
 		item(late, "48h", time.Hour, experimentalv1.TrafficModeNone),
-		item(noTTLAll, "", time.Hour, experimentalv1.TrafficModeAll),
+		item(noTTLUnset, "", time.Hour, ""),
 		item(soon, "24h", 20*time.Hour, experimentalv1.TrafficModeNone),
 	}
 	for _, tc := range []struct {
 		key  sortKey
 		want []string
 	}{
-		{sortKey{column: "expires"}, []string{soon, late, noTTLAll, noTTLNone}},
-		{sortKey{column: "expires", desc: true}, []string{late, soon, noTTLAll, noTTLNone}},
-		{sortKey{column: "traffic"}, []string{noTTLAll, late, soon, noTTLNone}},
+		{sortKey{column: "expires"}, []string{soon, late, noTTLUnset, noTTLNone}},
+		{sortKey{column: "expires", desc: true}, []string{late, soon, noTTLUnset, noTTLNone}},
+		{sortKey{column: "traffic"}, []string{noTTLUnset, late, soon, noTTLNone}},
 	} {
 		got := slices.Clone(items)
 		sortItems(got, []sortKey{tc.key}, now)

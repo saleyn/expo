@@ -19,7 +19,6 @@ const (
 	defaultNamespace = "default"
 	trafficNone      = "none"
 	trafficSplit     = "split"
-	trafficAll       = "all"
 
 	outputTable = "table"
 	outputJSON  = "json"

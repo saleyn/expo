@@ -62,11 +62,11 @@ Each experiment in an `experiments/*.yaml` file MUST include:
 
 - **`replicas`** (integer, default: from globals): Number of pod replicas
 - **`workloadType`** (enum: `Deployment`, `StatefulSet`, default: from globals): Workload type to create
-- **`traffic`** (enum: `none`, `split`, `all`, default: from globals): Traffic routing mode
+- **`traffic`** (enum: `none`, `split`, default: from globals): Traffic routing mode
 - **`trafficPercent`** (integer, 0-100, default: from globals): Traffic percentage for split mode
 - **`host`** (string, required if traffic=split): Hostname that split mode weights; the production Ingress or HTTPRoute serves it
 - **`match`** (object, optional, split only): Header or cookie rule that pins requests to the experiment. See [Match Rules](experiment-file.md#match-rules)
-- **`baselineSelector`** (object, required if traffic=all): Labels of the production pods whose template the experiment copies
+- **`baselineSelector`** (object, optional): Labels of the production pods whose template the experiment copies
 - **`experimentGroup`** (string, optional, dynamic mode and the gateway backend only): Experiments in one group share a membership tag across services. See [Tag Propagation](tag-propagation.md)
 - **`config`** (object, optional): Key-value configuration pairs as a ConfigMap
 - **`enabled`** (boolean, default: true): Whether the experiment is active
@@ -266,7 +266,7 @@ Teams can add JSON schema validation to their Helm chart to validate the mode fi
           },
           "traffic": {
             "type": "string",
-            "enum": ["none", "split", "all"]
+            "enum": ["none", "split"]
           },
           "trafficPercent": {
             "type": "integer",

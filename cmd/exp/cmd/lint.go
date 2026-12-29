@@ -695,9 +695,9 @@ func validateSpecValues(exp *experimentalv1.Experiment) []string {
 
 	// spec.traffic: optional enum (defaults to none).
 	switch exp.Spec.Traffic {
-	case "", experimentalv1.TrafficModeNone, experimentalv1.TrafficModeSplit, experimentalv1.TrafficModeAll:
+	case "", experimentalv1.TrafficModeNone, experimentalv1.TrafficModeSplit:
 	default:
-		issues = append(issues, fmt.Sprintf("spec.traffic must be none, split, or all, got %q", exp.Spec.Traffic))
+		issues = append(issues, fmt.Sprintf("spec.traffic must be none or split, got %q", exp.Spec.Traffic))
 	}
 
 	// spec.trafficPercent: 0-100 when set. Only split mode uses it.
@@ -735,10 +735,6 @@ func validateSpecValues(exp *experimentalv1.Experiment) []string {
 	// Semantic rule: split mode needs a host for the canary Ingress.
 	if exp.Spec.Traffic == experimentalv1.TrafficModeSplit && (exp.Spec.Host == nil || *exp.Spec.Host == "") {
 		issues = append(issues, "spec.host is required when spec.traffic is \"split\"")
-	}
-	// Semantic rule: all mode joins the production pool chosen by baselineSelector.
-	if exp.Spec.Traffic == experimentalv1.TrafficModeAll && len(exp.Spec.BaselineSelector) == 0 {
-		issues = append(issues, "spec.baselineSelector is required when spec.traffic is \"all\"")
 	}
 
 	// spec.ttl: must be a parseable duration when set.

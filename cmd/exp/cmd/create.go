@@ -61,7 +61,7 @@ func NewCreateCmd() *cobra.Command {
 Example:
   expo create feature/checkout-v2
   expo create feature/payment-retry -r 2 --traffic split --percent 10
-  expo create feature/cache-v2 --traffic all --baseline app=checkout`,
+  expo create feature/cache-v2 --traffic split --host cache.example.com --baseline app=checkout`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runCreate(args[0], opts)
@@ -71,14 +71,14 @@ Example:
 	cmd.Flags().StringVarP(&opts.Namespace, "namespace", "n", opts.Namespace, "Kubernetes namespace")
 	cmd.Flags().StringVarP(&opts.Workload, "workload", "w", opts.Workload, "Workload type (Deployment or StatefulSet)")
 	cmd.Flags().Int32VarP(&opts.Replicas, "replicas", "r", opts.Replicas, "Number of pod replicas")
-	cmd.Flags().StringVar(&opts.Traffic, "traffic", opts.Traffic, "Traffic mode (none, split, or all)")
+	cmd.Flags().StringVar(&opts.Traffic, "traffic", opts.Traffic, "Traffic mode (none or split)")
 	cmd.Flags().Int32Var(&opts.TrafficPercent, "percent", opts.TrafficPercent, "Traffic percentage for split mode (0-100)")
 	cmd.Flags().StringVar(&opts.Host, "host", opts.Host, "Hostname for canary ingress (required for split mode)")
 	cmd.Flags().StringVar(&opts.TTL, "ttl", opts.TTL, "Time-to-live for experiment (e.g., 7d, 48h)")
 	cmd.Flags().BoolVar(&opts.Enabled, "enabled", opts.Enabled, "Whether the experiment starts enabled")
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", opts.DryRun, "Validate the experiment and print it without creating it")
 	cmd.Flags().StringToStringVar(&opts.Baseline, "baseline", opts.Baseline,
-		"Labels of the production pods to copy the template from, and to join in all mode (key=value,...)")
+		"Labels of the production pods to copy the pod template from (key=value,...)")
 
 	return cmd
 }
@@ -97,8 +97,6 @@ func runCreate(branch string, opts *CreateOptions) error {
 		trafficMode = experimentalv1.TrafficModeNone
 	case trafficSplit:
 		trafficMode = experimentalv1.TrafficModeSplit
-	case trafficAll:
-		trafficMode = experimentalv1.TrafficModeAll
 	default:
 		return fmt.Errorf("invalid traffic mode: %s", opts.Traffic)
 	}
@@ -140,9 +138,6 @@ func runCreate(branch string, opts *CreateOptions) error {
 
 	if len(opts.Baseline) > 0 {
 		exp.Spec.BaselineSelector = opts.Baseline
-	}
-	if opts.Traffic == trafficAll && len(opts.Baseline) == 0 {
-		return fmt.Errorf("--baseline is required for all traffic mode")
 	}
 
 	// Add TTL if specified

@@ -41,8 +41,6 @@ routing and automatic cleanup.
   - `split`: Manual canary through the cluster's traffic backend, an
     ingress-nginx canary Ingress or a Gateway API `HTTPRoute` (requires `host`;
     see [traffic backends](#traffic-backends))
-  - `all`: Experiment pods join production Service pool (requires
-    `baselineSelector`)
 - **experimentGroup** (string, kebab-case, up to 63 characters; gateway backend,
   split mode only): Experiments with the same group share one membership tag, so
   a request selected at the edge reaches the matching variant of every service it
@@ -69,9 +67,10 @@ routing and automatic cleanup.
   fields (`nodeName`, `priority`, ephemeral containers, the injected
   `kube-api-access-*` token volume) are dropped, and `image`, when set, replaces
   the image of the main container: the one that the pod's
-  `kubectl.kubernetes.io/default-container` annotation names, else the first. In `all` mode the experiment pods also carry
-  the baseline pod's labels, so the production Service selects them. Pods
-  labelled `experiment` are never treated as baseline pods
+  `kubectl.kubernetes.io/default-container` annotation names, else the first.
+  The baseline pod's labels are not copied, so production Services never select
+  the experiment's pods. Pods labelled `experiment` are never treated as baseline
+  pods
 - **targetClusters** ([]string): Clusters where experiment runs (empty = all
   clusters)
 - **host** (string): Hostname that split mode weights; the production Ingress or `HTTPRoute` must serve it
@@ -174,17 +173,15 @@ validation rules.
 |-------|-------|
 | **True** | Experiment name, cluster targeting, baseline selector, and traffic configuration are all valid |
 | **False** | One or more validation checks failed |
-| **Reason** | One of: `Valid`, `NamingConventionError`, `NameError`, `TTLError`, `ClusterTargetingError`, `BaselineSelectorError`, `BaselineVolumeError`, `TrafficModeError`, `ImagePolicyError`, `TrafficLimitError` |
+| **Reason** | One of: `Valid`, `NamingConventionError`, `NameError`, `TTLError`, `ClusterTargetingError`, `BaselineSelectorError`, `BaselineVolumeError`, `ImagePolicyError`, `TrafficLimitError` |
 | **Watch For** | SpecValid=false with reason `BaselineSelectorError` means no pods match the selector; `BaselineVolumeError` means the baseline pod mounts a writable persistent volume claim and the manager runs without `--allow-baseline-claims`, or it mounts a volume at `/etc/config` while `config` is set; `ClusterTargetingError` means experiment targets different cluster; `ImagePolicyError` means `image` is outside `--allowed-image-registries`; `TrafficLimitError` means `trafficPercent` is above `--max-traffic-percent`; `TTLError` means `ttl` is not a positive duration; `NameError` means the name is longer than 59 characters (52 for a StatefulSet), so the experiment Service or the StatefulSet's pod names would exceed 63 |
 
 A spec error takes the experiment out of production traffic: its split routing
-is removed, and in `all` mode its workload is deleted, because its pods are in
-the production pool. Other workloads keep running without traffic. A failure to
-list the baseline pods is not a spec error; the pass is retried and the
-experiment keeps running. The controller does not watch the baseline pods, so
-it reconciles an `all`-mode experiment at least every 30 seconds to notice
-when the baseline is gone. An experiment that failed because of its baseline
-is checked every 30 seconds too, so it recovers when the baseline is back. A
+is removed. Its workload keeps running without traffic. A failure to list the
+baseline pods is not a spec error; the pass is retried and the experiment keeps
+running. The controller does not watch the baseline pods, so an experiment that
+failed because of its baseline is checked every 30 seconds, and recovers when
+the baseline is back. A
 `Failed` experiment still expires at the end of its `ttl`.
 
 ### ResourcesCreated
@@ -208,7 +205,7 @@ experiment's traffic mode.
 | Field | Value |
 |-------|-------|
 | **True (none mode)** | No routing needed; condition satisfied immediately |
-| **True (split/all)** | Service and routing in place. In split mode the message names the backend, for example `(backend: gateway)`, and True means that at least one pod of the experiment is ready. Under the gateway backend, True also means that a parent Gateway accepted the `HTTPRoute` and is `Programmed` for it, and that the listener the route names is `Programmed` too. A parent Gateway object that cannot be found is not `Programmed`, so the experiment waits |
+| **True (split)** | Service and routing in place. In split mode the message names the backend, for example `(backend: gateway)`, and True means that at least one pod of the experiment is ready. Under the gateway backend, True also means that a parent Gateway accepted the `HTTPRoute` and is `Programmed` for it, and that the listener the route names is `Programmed` too. A parent Gateway object that cannot be found is not `Programmed`, so the experiment waits |
 | **False (pending)** | Waiting for routing configuration to complete |
 | **False (error)** | Traffic routing failed or conflicts detected |
 | **Reason** | One of: `NoTrafficMode`, `SpecInvalid`, `HostBudgetExceeded`, `WorkloadNotReady`, `SplitterNotReady`, `NoMatchingIngress`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
@@ -496,8 +493,7 @@ is staging-eu or staging-us. See
   [tag propagation](tag-propagation.md). A contract
   change (for example, a new response schema) therefore reaches a downstream
   caller only for the share of requests that happened to hit the experiment at
-  the edge. Test such changes with the downstream service in the same experiment
-  or with `traffic: all`.
+  the edge. Test such changes with the downstream service in the same experiment.
 - Use for: Gradual traffic exposure, manual monitoring before full rollout
 
 ```bash
@@ -511,8 +507,7 @@ kubectl patch experiment experiment-dyn-checkout-v2 --type merge -p '{"spec":{"t
 kubectl patch experiment experiment-dyn-checkout-v2 --type merge -p '{"spec":{"traffic":"none"}}'
 ```
 
-Switching away from split, to `none` or `all`, removes the experiment's
-routing: the canary Ingress is deleted, or the `HTTPRoute` is restored.
+Switching from `split` to `none` removes the experiment's routing: the canary Ingress is deleted, or the `HTTPRoute` is restored.
 
 #### Traffic budget of a host
 
@@ -660,81 +655,6 @@ Under `nginx` it produces the Ingress `experiment-dyn-checkout-v2-canary` with
 `canary-weight: "10"`. Under `gateway`, with a production route that sends
 `api.example.com` to one Service, that rule becomes the production Service at
 weight 90 and `experiment-dyn-checkout-v2-svc` at weight 10.
-
-### Mode: `all` (Shared Pool)
-
-The experiment's pods join the production pods behind the same Services and take
-their share of normal production traffic. "All" refers to the traffic source:
-the experiment serves the same production traffic as every other pod in the
-pool. It does **not** send all traffic to the experiment. There is no Ingress
-and no weight to set; the share follows from the pod counts.
-
-**How the controller sets it up**
-
-1. `baselineSelector` names the production pods to join, for example `app:
-   checkout`. It is required in this mode: the admission webhook, `expo lint`
-   and `expo create --traffic all` reject an experiment without it, and the
-   controller marks such an experiment `Failed` with `SpecValid=False` (reason
-   `TrafficModeError`).
-2. The first matching production pod becomes the template for the experiment's
-   pods, without the fields that belong to that one pod (`nodeName`, `priority`,
-   ephemeral containers, the injected `kube-api-access-*` token volume). If
-   `image` is set, it replaces the image of the main container; otherwise the
-   experiment runs the production image. Pods labelled `experiment` are never
-   used as the template.
-3. The experiment's pods get the labels in `baselineSelector`, so every Service
-   that selects production pods by those labels also selects them. They keep
-   their own `experiment`, `experiment-name` and `app.kubernetes.io/managed-by:
-   expo` labels. The experiment's Deployment selects its pods by
-   `experiment-name` only, so the production Deployment never adopts them, and
-   scaling either one leaves the other alone.
-
-**How much traffic the experiment gets**
-
-Each pod in the pool gets about the same share, so with `N` production pods and
-`M` experiment replicas the experiment serves about `M / (N + M)` of the
-requests. `status.trafficServing` reports this share, rounded to a whole
-percent.
-
-| Production pods (N) | Experiment replicas (M) | Experiment share | `trafficServing` |
-|---|---|---|---|
-| 100 | 1 | 1/101 = 0.99% | `1%` |
-| 100 | 5 | 5/105 = 4.8% | `5%` |
-| 4 | 2 | 2/6 = 33.3% | `33%` |
-| 1 | 2 | 2/3 = 66.7% | `67%` |
-| 3 | 3 | 3/6 = 50% | `50%` |
-
-So yes: next to 100 production pods, one experiment pod gets about 1% of the
-traffic, the same as any single production pod. To change the share, change
-`replicas` (or scale production). Adding replicas raises the share, never to
-100%: production keeps serving alongside the experiment.
-
-The table assumes the pool is balanced per request, as ingress-nginx does for
-the Services behind its Ingresses. Traffic that reaches the Service directly is
-balanced by kube-proxy per connection, so long-lived connections (HTTP
-keep-alive, gRPC, WebSockets) can give one pod more or less than its share.
-`trafficServing` is computed from the pod counts the controller sees; it is not
-a measurement.
-
-**Example**
-
-```yaml
-spec:
-  branch: feature/cache-v2
-  image: ghcr.io/mycompany/checkout:feature-cache-v2
-  traffic: all
-  replicas: 1
-  baselineSelector:
-    app: checkout   # the label the production Service selects on
-```
-
-- Use for: testing under real production load, side-by-side comparison with
-  production pods on the same requests
-- **Warning:** nothing filters or limits the requests an experiment pod gets in
-  this mode. A broken pod serves real users until its readiness probe (copied
-  from production) fails. For risky changes start with `split` at a low weight.
-  Stateful workloads need the experiment to share production's state; use with
-  caution
 
 ## Lifecycle
 

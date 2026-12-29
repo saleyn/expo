@@ -21,7 +21,7 @@ import (
 )
 
 // TrafficMode defines how traffic is routed to experiment pods
-// +kubebuilder:validation:Enum=none;split;all
+// +kubebuilder:validation:Enum=none;split
 type TrafficMode string
 
 const (
@@ -29,8 +29,6 @@ const (
 	TrafficModeNone TrafficMode = "none"
 	// TrafficModeSplit: Manual canary via weighted Ingress
 	TrafficModeSplit TrafficMode = "split"
-	// TrafficModeAll: Experiment pods join production Service pool
-	TrafficModeAll TrafficMode = "all"
 )
 
 // DefaultTrafficPercent is the canary weight a split experiment gets when

@@ -106,22 +106,6 @@ HTTPRoute for the host. See
     --8<-- "examples/experiments/pinned-canary-experiment.yaml"
     ```
 
-## Shared pool
-
-`traffic: all`: the experiment's pods join the production Service pool. The
-`baselineSelector` names the production pods; the share comes from the replica
-counts. See [how all mode works](api.md#mode-all-shared-pool).
-
-```yaml
---8<-- "examples/apply/shared-pool.yaml"
-```
-
-??? example "As a full Experiment manifest (shared-pool-experiment.yaml)"
-
-    ```yaml
-    --8<-- "examples/experiments/shared-pool-experiment.yaml"
-    ```
-
 ## Multi-cluster
 
 `clusters` (the short name for `targetClusters`) limits the experiment to the

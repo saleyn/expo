@@ -82,26 +82,19 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 
 	// 2. Validate traffic mode
 	if exp.Spec.Traffic != "" && exp.Spec.Traffic != experimentalv1.TrafficModeNone &&
-		exp.Spec.Traffic != experimentalv1.TrafficModeSplit && exp.Spec.Traffic != experimentalv1.TrafficModeAll {
+		exp.Spec.Traffic != experimentalv1.TrafficModeSplit {
 		allErrors = append(allErrors, fmt.Sprintf(
-			"Invalid traffic mode '%s': must be 'none', 'split', or 'all'",
+			"Invalid traffic mode '%s': must be 'none' or 'split'",
 			exp.Spec.Traffic,
 		))
 		reason = firstReason(reason, expometrics.AdmissionReasonMode)
 	}
 
 	// 3. Validate traffic mode prerequisites. Split mode routes by host through a
-	// canary Ingress; all mode joins the production pool chosen by baselineSelector.
+	// canary Ingress.
 	if exp.Spec.Traffic == experimentalv1.TrafficModeSplit && (exp.Spec.Host == nil || *exp.Spec.Host == "") {
 		allErrors = append(allErrors, fmt.Sprintf(
 			"host field is required when traffic mode is '%s'",
-			exp.Spec.Traffic,
-		))
-		reason = firstReason(reason, expometrics.AdmissionReasonPrereq)
-	}
-	if exp.Spec.Traffic == experimentalv1.TrafficModeAll && len(exp.Spec.BaselineSelector) == 0 {
-		allErrors = append(allErrors, fmt.Sprintf(
-			"baselineSelector is required when traffic mode is '%s'",
 			exp.Spec.Traffic,
 		))
 		reason = firstReason(reason, expometrics.AdmissionReasonPrereq)

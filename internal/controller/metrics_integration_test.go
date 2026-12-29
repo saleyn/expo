@@ -62,9 +62,6 @@ func seriesLines(body, metric string) []string {
 	return lines
 }
 
-// metricsBaselineApp is the baselineSelector value of the all-mode experiment.
-const metricsBaselineApp = "production"
-
 // The suite runs the reconciler in the background. A disabled experiment only
 // has its phase patched by the reconciler, so the status values the test sets
 // stay as written. The TTL experiment stays enabled until the test disables it.
@@ -97,20 +94,18 @@ var _ = Describe("Expo metrics against the API server", func() {
 		}
 
 		none := newExp("test-61-none", experimentalv1.TrafficModeNone, false)
-		all := newExp("test-61-all", experimentalv1.TrafficModeAll, false)
-		all.Spec.BaselineSelector = map[string]string{"app": metricsBaselineApp}
 		split := newExp("test-61-split", experimentalv1.TrafficModeSplit, false)
 		split.Spec.Host = new("checkout.example.com")
 		ttlMode := "1h"
 		ttl := newExp("test-61-ttl", experimentalv1.TrafficModeNone, true)
 		ttl.Spec.TTL = &ttlMode
-		for _, exp := range []*experimentalv1.Experiment{none, all, split, ttl} {
+		for _, exp := range []*experimentalv1.Experiment{none, split, ttl} {
 			Expect(k8sClient.Create(ctx, exp)).To(Succeed())
 		}
 		// The background reconciler records Disabled once and reports 0% for
 		// a disabled experiment. Status writes do not start a pass, so after
 		// that it leaves the statuses below alone.
-		for _, exp := range []*experimentalv1.Experiment{none, all, split} {
+		for _, exp := range []*experimentalv1.Experiment{none, split} {
 			Eventually(func() (experimentalv1.ExperimentPhase, error) {
 				err := k8sClient.Get(ctx, client.ObjectKeyFromObject(exp), exp)
 				return exp.Status.Phase, err
@@ -118,7 +113,6 @@ var _ = Describe("Expo metrics against the API server", func() {
 		}
 
 		setStatus(none, experimentalv1.ExperimentStatus{Phase: experimentalv1.PhaseRunning, TrafficServing: "0%"})
-		setStatus(all, experimentalv1.ExperimentStatus{Phase: experimentalv1.PhaseRunning, TrafficServing: "2%"})
 		setStatus(split, experimentalv1.ExperimentStatus{Phase: experimentalv1.PhaseRunning, TrafficServing: "10%"})
 		setStatus(ttl, experimentalv1.ExperimentStatus{Phase: experimentalv1.PhaseRunning})
 
@@ -153,7 +147,7 @@ var _ = Describe("Expo metrics against the API server", func() {
 		body := scrapeCollector(&ExperimentCollector{Reader: k8sClient})
 
 		info := seriesLines(body, "expo_experiment_info")
-		Expect(info).To(HaveLen(4))
+		Expect(info).To(HaveLen(3))
 		Expect(strings.Join(info, "\n")).To(ContainSubstring(`experiment="test-61-ttl"`))
 		var ttlInfo string
 		for _, line := range info {

@@ -105,8 +105,7 @@ kubectl get experiments -A \
 expo disable <name> -n <namespace>
 ```
 
-Experiments in `none` or `all` mode do not depend on the backend and can keep
-running.
+Experiments in `none` mode do not depend on the backend and can keep running.
 
 ## 4. Set the backend
 

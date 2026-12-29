@@ -82,23 +82,26 @@ func TestReadyFollowsRouteAcceptance(t *testing.T) {
 // TestReadyFalseWhenSpecBecomesInvalid covers the validation failures, which
 // end the pass without an error.
 func TestReadyFalseWhenSpecBecomesInvalid(t *testing.T) {
+	experimentalv1.SetMaxTrafficPercent(50)
+	t.Cleanup(func() { experimentalv1.SetMaxTrafficPercent(0) })
 	f := newTransitionFixture(t, interceptor.Funcs{})
 	f.runPods()
 	f.accept(metav1.ConditionTrue)
 	_, exp := f.reconcile("")
 	wantReady(t, exp, metav1.ConditionTrue)
 
-	exp.Spec.Traffic = experimentalv1.TrafficModeAll // Needs a baselineSelector.
+	valid := exp.Spec.TrafficPercent
+	exp.Spec.TrafficPercent = new(int32(90)) // Over the limit.
 	if err := f.c.Update(context.Background(), exp); err != nil {
 		t.Fatal(err)
 	}
 	_, exp = f.reconcile("")
 	if !meta.IsStatusConditionFalse(exp.Status.Conditions, experimentalv1.ConditionSpecValid) {
-		t.Fatal("SpecValid is not False for traffic all without a baselineSelector")
+		t.Fatal("SpecValid is not False for a traffic percent over the limit")
 	}
 	wantReady(t, exp, metav1.ConditionFalse)
 
-	exp.Spec.Traffic = experimentalv1.TrafficModeSplit
+	exp.Spec.TrafficPercent = valid
 	if err := f.c.Update(context.Background(), exp); err != nil {
 		t.Fatal(err)
 	}

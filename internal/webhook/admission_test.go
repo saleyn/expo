@@ -132,17 +132,11 @@ func TestAdmissionValidator_ValidateTrafficMode(t *testing.T) {
 			allowed:   false,
 			msgSubstr: "host field is required",
 		}, {
-			name:      "all mode with baselineSelector and no host",
-			traffic:   experimentalv1.TrafficModeAll,
+			name:      "all mode is refused",
+			traffic:   "all",
 			baseline:  map[string]string{"app": "checkout"},
-			allowed:   true,
-			msgSubstr: testValidationPassed,
-		},
-		{
-			name:      "all mode without baselineSelector",
-			traffic:   experimentalv1.TrafficModeAll,
 			allowed:   false,
-			msgSubstr: "baselineSelector is required",
+			msgSubstr: "must be 'none' or 'split'",
 		},
 	}
 

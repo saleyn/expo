@@ -225,7 +225,7 @@ spec:
 	}
 
 	BeforeAll(func() {
-		By("creating the namespace and a production Deployment for the all-mode experiment")
+		By("creating the namespace and a production Deployment for the split experiment")
 		_, err := utils.Run(exec.Command("kubectl", "create", "ns", metricsTestNamespace))
 		Expect(err).NotTo(HaveOccurred())
 		apply(fmt.Sprintf(`
@@ -334,8 +334,6 @@ spec:
 		apply(experiment("experiment-dyn-m-split", fmt.Sprintf(
 			"  image: rancher/mirrored-pause:3.6\n  traffic: split\n  trafficPercent: %d\n"+
 				"  host: metrics-split.example.test\n", metricsSplitPercent)))
-		apply(experiment("experiment-dyn-m-all",
-			"  traffic: all\n  baselineSelector:\n    app: "+metricsProdName+"\n"))
 		apply(experiment("experiment-dyn-m-ttl", "  traffic: none\n  ttl: 1m\n"))
 
 		By("scraping until one pod, the leader, exports every experiment with its traffic mode")
@@ -350,7 +348,6 @@ spec:
 			g.Expect(traffic).To(Equal(map[string]string{
 				"experiment-dyn-m-none":  "none",
 				"experiment-dyn-m-split": "split",
-				"experiment-dyn-m-all":   "all",
 				"experiment-dyn-m-ttl":   "none",
 			}))
 		}, 120*time.Second, 3*time.Second).Should(Succeed())

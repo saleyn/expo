@@ -48,8 +48,9 @@ An `Experiment` resource MUST include the following spec fields:
   `48h`).
 - `targetClusters` ([]string, optional): List of cluster names where the
   experiment runs. If empty, runs on all clusters.
-- `host` (string, optional): Hostname for `split` mode canary Ingress. Required
-  if multiple experiments use `split` on the same hostname.
+- `host` (string, optional): Hostname whose traffic `split` mode divides. Required
+  for `split`. Several experiments in a namespace can name the same one, within
+  its traffic budget.
 
 #### Scenario: Experiment resource is valid
 - **WHEN** a user creates an `Experiment` with required fields (branch,

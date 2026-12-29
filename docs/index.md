@@ -76,6 +76,7 @@ also takes that resource in full; the [API reference](api.md) lists its fields.
 - **[Quick start](quickstart.md)**: a first experiment, step by step.
 - **How-to guides**: [run a canary](howto-canary.md),
   [switch to the Gateway API backend](howto-gateway-backend.md),
+  [keep users on one side of a split](howto-pin-users.md),
   [run experiments across several clusters](howto-multi-cluster.md),
   [monitor experiments and set up alerts](howto-monitoring.md),
   [clean up experiments when a branch merges](webhook-setup.md).

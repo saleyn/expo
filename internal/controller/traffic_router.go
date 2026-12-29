@@ -67,6 +67,9 @@ const (
 	// reasonHostBudgetExceeded means the split traffic already routed to the
 	// experiment's host, with its own share, would exceed the per-host budget.
 	reasonHostBudgetExceeded = "HostBudgetExceeded"
+	// reasonSplitByConflict means another experiment divides the host by user
+	// while this one divides it by request, or the other way round.
+	reasonSplitByConflict = "SplitByConflict"
 	// reasonSplitterNotReady means the experiment shares its host with others,
 	// and the splitter that divides the traffic among them has no ready pod, or
 	// still has pods that do not know the experiment.

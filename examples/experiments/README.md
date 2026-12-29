@@ -8,7 +8,8 @@ validation rejects.
 You normally write the short experiment file instead, and `expo apply` or the
 `expo-experiments` chart adds the rest. [`../apply/`](../apply/) has the same
 scenarios in that format: `isolated.yaml`, `canary.yaml`, `pinned-canary.yaml`
-and `multi-cluster.yaml`. The two dual-mode files here are
+and `multi-cluster.yaml`. It also has `sticky-canary.yaml`, which keeps each user on
+one side, and `select-by-header.yaml`. The two dual-mode files here are
 experiment files too, in the list form that the chart reads.
 
 ## Examples

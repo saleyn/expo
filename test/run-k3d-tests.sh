@@ -128,12 +128,14 @@ build_and_import_image() {
 }
 
 # The gateway backend needs the HTTPRoute kind before the controller starts, so
-# Envoy Gateway, which brings the Gateway API CRDs, is installed first.
+# Envoy Gateway, which brings the Gateway API CRDs, is installed first. The filter
+# of charts/expo-edge-buckets needs Lua, which is off by default.
 install_gateway() {
   [ "${TRAFFIC_BACKEND}" = "gateway" ] || return 0
   echo ""
   echo "🌐 Installing Envoy Gateway ${ENVOY_GATEWAY_VERSION}..."
   helm install eg oci://docker.io/envoyproxy/gateway-helm --version "${ENVOY_GATEWAY_VERSION}" \
+    --set config.envoyGateway.extensionApis.enableLua=true \
     --namespace envoy-gateway-system --create-namespace --wait --timeout 10m
   kubectl wait --for=condition=Available deployment/envoy-gateway -n envoy-gateway-system --timeout=300s
 }

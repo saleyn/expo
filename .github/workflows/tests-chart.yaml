@@ -1,12 +1,14 @@
 name: Test Chart
 
 # Checks the controller's Helm chart (dist/chart): lint, render for every traffic
-# backend, and validate the rendered objects. Deploying the controller on a
+# backend, and validate the rendered objects. Also lints and renders the chart of
+# the edge filter (charts/expo-edge-buckets). Deploying the controller on a
 # cluster is covered by the k3d integration tests.
 on:
   push:
     paths:
       - 'dist/chart/**'
+      - 'charts/expo-edge-buckets/**'
       - 'Makefile'
       - '.github/actions/**'
       - '.github/ci-versions.env'
@@ -14,6 +16,7 @@ on:
   pull_request:
     paths:
       - 'dist/chart/**'
+      - 'charts/expo-edge-buckets/**'
       - 'Makefile'
       - '.github/actions/**'
       - '.github/ci-versions.env'
@@ -46,3 +49,6 @@ jobs:
 
       - name: Lint, render and validate the chart for each traffic backend
         run: make controller-chart-check
+
+      - name: Lint and render the edge filter's chart
+        run: make edge-buckets-chart-check

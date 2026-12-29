@@ -12,6 +12,7 @@ on:
       - 'Dockerfile'
       - 'Makefile'
       - 'test/**'
+      - 'charts/expo-edge-buckets/files/**'
       - 'VERSION'
       - '.github/workflows/tests-unit.yaml'
   pull_request:
@@ -27,6 +28,7 @@ on:
       - 'Dockerfile'
       - 'Makefile'
       - 'test/**'
+      - 'charts/expo-edge-buckets/files/**'
       - 'VERSION'
       - '.github/workflows/tests-unit.yaml'
 

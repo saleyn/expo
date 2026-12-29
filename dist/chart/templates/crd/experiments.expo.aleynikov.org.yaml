@@ -145,6 +145,27 @@ spec:
                   works too. Unset, an event for the branch from any repository applies.
                 maxLength: 512
                 type: string
+              selectByHeader:
+                description: |-
+                  SelectByHeader lets a request to spec.host choose this experiment by
+                  name, with the header x-expo-experiment, in split mode under the gateway
+                  backend. The value is the experiment's name, with or without the
+                  experiment-dyn- prefix. Such requests are outside the traffic budget, and
+                  anyone who can send the header reaches the experiment, so it is off by
+                  default.
+                type: boolean
+              splitBy:
+                default: request
+                description: |-
+                  SplitBy says what trafficPercent is a share of, in split mode under the
+                  gateway backend. "request" sends each request to a side on its own.
+                  "user" keeps a user on one side: the experiment gets every request of its
+                  share of the users, by the bucket that the edge sets in the header
+                  x-expo-bucket, and none of the others.
+                enum:
+                - request
+                - user
+                type: string
               targetClusters:
                 description: TargetClusters specifies which clusters run this experiment
                 items:
@@ -210,6 +231,15 @@ spec:
                 - reason
                 - time
                 type: object
+              buckets:
+                description: |-
+                  Buckets lists the user buckets, 0 to 99, that an experiment with
+                  splitBy: user owns on its host, in the order in which it took them.
+                items:
+                  format: int32
+                  type: integer
+                type: array
+                x-kubernetes-list-type: atomic
               conditions:
                 description: Conditions represent the current state of the Experiment
                   resource

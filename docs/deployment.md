@@ -473,7 +473,8 @@ Creating an Experiment amounts to deploying to production in its namespace:
   runs the copy under the default service account instead; the environment and
   Secret volumes stay, because the application usually needs them to start.
 - A split experiment can take up to `trafficPercent` of a host's requests,
-  plus every request that matches `match`. All of them on one host together stay
+  plus every request that matches `match` or, with `selectByHeader`, names it.
+  All of them on one host together stay
   within its [traffic budget](api.md#traffic-budget-of-a-host), 20% by default
   (`--default-host-traffic-percent`). `--max-traffic-percent` also caps the
   percentage of each one. Whoever can edit production Ingresses or `HTTPRoute`s

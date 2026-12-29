@@ -2,9 +2,9 @@
 
 ## Purpose
 
-Defines the three traffic modes that control how much user traffic reaches
-experiment pods: `none` (isolated, no user traffic), `split` (manual canary with
-weighted Ingress), and `all` (experiment pods join the production Service pool).
+Defines the two traffic modes that control how much user traffic reaches
+experiment pods: `none` (isolated, no user traffic) and `split` (manual canary
+with weighted routing).
 
 ## Requirements
 
@@ -65,33 +65,11 @@ capability.
   is deleted, or the production `HTTPRoute` is restored)
 - **AND** all traffic flows to the production Service
 
-### Requirement: Traffic mode `all` (shared Service pool)
-
-When `traffic: all`, experiment pods are added to the production Service
-endpoint pool. Requests load-balance across stable and experiment pods together.
-If there are `N` production replicas and `M` experiment replicas, roughly
-`M/(N+M)` of traffic hits experiment pods.
-
-#### Scenario: Experiment pods share production Service pool
-- **WHEN** an Experiment with `traffic: all` has 2 replicas and production has 2
-  replicas
-- **THEN** `kubectl get endpoints <production-service>` lists all 4 pod IPs (2
-  production + 2 experiment)
-- **AND** traffic is roughly balanced 50/50 between production and experiment
-  pods
-
-#### Scenario: Traffic returns to production only on disablement
-- **WHEN** an Experiment with `traffic: all` is disabled (enabled: false)
-- **THEN** experiment pod IPs are removed from the production Service endpoint
-  pool within 5 seconds
-- **AND** all traffic flows to production pods only
-
 ### Requirement: Traffic modes require readiness probes to match
 
 Experiment pods MUST pass the same readiness probe as production pods before
-receiving traffic (in `split` and `all` modes). If an experiment pod fails the
-readiness probe, it is removed from the Service (or canary Ingress) endpoint
-pool.
+receiving traffic (in `split` mode). If an experiment pod fails the readiness
+probe, it is removed from the canary Ingress endpoint pool.
 
 #### Scenario: Experiment pod must pass readiness probe to receive traffic
 - **WHEN** an Experiment with `traffic: split` is created
@@ -100,8 +78,8 @@ pool.
 
 #### Scenario: Failed probe removes experiment from routing
 - **WHEN** an experiment pod's readiness probe fails
-- **THEN** it is removed from the Service endpoint pool (for `all` mode) or
-  canary Ingress endpoints (for `split` mode) within the probe grace period
+- **THEN** it is removed from the canary Ingress endpoints within the probe
+  grace period
 
 ### Requirement: Traffic mode `none` is the default and safest starting point
 
@@ -116,14 +94,13 @@ Experiments start isolated with no user traffic.
 ### Requirement: Outbound traffic from experiment pods is unrestricted
 
 Experiment pods MAY call databases, queues, and external APIs. The traffic modes
-control inbound user traffic only, not outbound connections. Teams using `all`
-or `split` modes MUST ensure experiments do not corrupt shared state (via
-feature flags, staging databases, or other isolation mechanisms).
+control inbound user traffic only, not outbound connections. Teams using `split`
+mode MUST ensure experiments do not corrupt shared state (via feature flags,
+staging databases, or other isolation mechanisms).
 
 #### Scenario: Experiment pod makes database call
 - **WHEN** an experiment pod queries a database
 - **THEN** the call succeeds and reaches the database regardless of traffic mode
-  (this is unrestricted)
 
 ### Requirement: Split Experiments declare a host and may share it
 

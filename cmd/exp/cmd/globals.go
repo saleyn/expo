@@ -47,8 +47,9 @@ var chartOnlyGlobals = map[string]bool{
 	"ingressPaths":     true,
 }
 
-// identityKeys identify one experiment, so globals cannot set them.
-var identityKeys = map[string]bool{keyName: true, keyBranch: true}
+// identityKeys belong to one experiment, so globals cannot set them: its name and
+// branch, and selectByHeader, which each experiment allows for itself.
+var identityKeys = map[string]bool{keyName: true, keyBranch: true, "selectByHeader": true}
 
 // findGlobalsFile returns the config/globals.yaml nearest to the experiment
 // file. It walks up from the file's directory, or from the working directory

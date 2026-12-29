@@ -450,6 +450,7 @@ jobs:
         run: |
           . .github/ci-versions.env
           helm install eg oci://docker.io/envoyproxy/gateway-helm --version "$ENVOY_GATEWAY_VERSION" \
+            --set config.envoyGateway.extensionApis.enableLua=true \
             --namespace envoy-gateway-system --create-namespace --wait --timeout 10m
           kubectl wait --for=condition=Available deployment/envoy-gateway -n envoy-gateway-system --timeout=300s
 

@@ -126,6 +126,11 @@ func (av *AdmissionValidator) ValidateExperiment(ar *admissionv1.AdmissionReview
 		}
 	}
 
+	if msg := experimentalv1.SelectionNameReserved(&exp); msg != "" {
+		allErrors = append(allErrors, msg)
+		reason = firstReason(reason, expometrics.AdmissionReasonField)
+	}
+
 	// The cluster's policy for experiments: where their images may come
 	// from, and how much of a host's traffic one may take.
 	if msg := experimentalv1.ImageNotAllowed(&exp.Spec,

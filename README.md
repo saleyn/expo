@@ -36,9 +36,10 @@ In **dynamic** mode (`mode: dynamic`), the experiment is an `Experiment`
 resource that Expo reconciles and manages end to end. Both modes can be used
 side by side from one Helm values file, with chart templates that branch on
 `mode` as shown in the [Dual-Mode Guide](docs/helm-templating-dual-mode.md).
-The repository ships two charts: `dist/chart` installs the controller, and
-`charts/expo-experiments` renders experiment files in either mode. You can also
-copy its templates into your own chart.
+The repository ships three charts: `dist/chart` installs the controller,
+`charts/expo-experiments` renders experiment files in either mode, and the optional
+`charts/expo-edge-buckets` adds the Envoy Gateway filter for user pinning. You can
+also copy the templates of `charts/expo-experiments` into your own chart.
 
 ## Features
 
@@ -49,6 +50,9 @@ copy its templates into your own chart.
   canary). Split runs on ingress-nginx canary Ingresses or on Gateway
   API HTTPRoutes, picked by the manager's `--traffic-backend`, and the same
   experiment file works on both
+- **User Pinning** - `splitBy: user` keeps each user on one side of a split, and
+  `selectByHeader` lets a tester choose an experiment by name (gateway backend).
+  See [Keep users on one side of a split](docs/howto-pin-users.md)
 - **Multi-Service Experiments** - Experiments that share an `experimentGroup`
   decide membership once at the edge and carry it through the services a
   request calls (gateway backend, opt-in)
@@ -438,6 +442,8 @@ Practices](docs/best-practices.md#dual-mode-experiments-synced-vs-dynamic).
   promotion or rollback
 - **[Switch to the Gateway API backend](docs/howto-gateway-backend.md)** -
   Split traffic on `HTTPRoute`s instead of ingress-nginx
+- **[Keep users on one side of a split](docs/howto-pin-users.md)** - Pin users by
+  ID or cookie, or let a request choose an experiment by name
 - **[Run experiments across several clusters](docs/howto-multi-cluster.md)** -
   Cluster names, `targetClusters` and the allowed-names list
 - **[Monitor experiments and set up alerts](docs/howto-monitoring.md)** -
@@ -464,12 +470,12 @@ Practices](docs/best-practices.md#dual-mode-experiments-synced-vs-dynamic).
   reaches the pods, shared defaults, and starting from production settings
 - **[Helm Values Schema](docs/helm-values-schema.md)** - Every key of the
   experiments chart's values
+- **[Specifications](openspec/specs/)** - Requirements
 
-**Examples & Design:**
+**Examples & Testing:**
 - **[Examples](docs/examples.md)** - Every example file, rendered
 - **[Example Experiments](examples/experiments/README.md)** - YAML patterns
 - **[Testing Guide](test/README.md)** - Run tests with k3d and podman
-- **[Specifications](openspec/specs/)** - Requirements
 
 ## Contributing
 

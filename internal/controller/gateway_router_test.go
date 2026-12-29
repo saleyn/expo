@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,6 +95,11 @@ func pathRule(path string, refs ...gatewayv1.HTTPBackendRef) gatewayv1.HTTPRoute
 	}
 }
 
+const (
+	testGatewayController = "example.com/gateway-controller"
+	testReason            = "Test"
+)
+
 // testGateway is the parent Gateway of the routes the tests create.
 const testGateway = "shared-gw"
 
@@ -108,11 +114,11 @@ func setAccepted(ctx context.Context, name string, status metav1.ConditionStatus
 	route := getRoute(ctx, name)
 	route.Status.Parents = []gatewayv1.RouteParentStatus{{
 		ParentRef:      route.Spec.ParentRefs[0],
-		ControllerName: "example.com/gateway-controller",
+		ControllerName: testGatewayController,
 		Conditions: []metav1.Condition{{
 			Type:               string(gatewayv1.RouteConditionAccepted),
 			Status:             status,
-			Reason:             "Test",
+			Reason:             testReason,
 			LastTransitionTime: metav1.Now(),
 		}},
 	}}
@@ -195,8 +201,11 @@ var _ = Describe("Gateway traffic router", func() {
 	})
 
 	It("should weight every rule of the production route, re-weight it, and restore it", func() {
+		// A timeout on one rule keeps the match rules from being merged.
+		api := pathRule("/api", prodRef("prod-a", nil), prodRef("prod-b", new(int32(3))))
+		api.Timeouts = &gatewayv1.HTTPRouteTimeouts{Request: new(gatewayv1.Duration("5s"))}
 		original := createRoute(ctx, "gw-weights", "gw-weights.example.com",
-			pathRule("/api", prodRef("prod-a", nil), prodRef("prod-b", new(int32(3)))),
+			api,
 			pathRule("/", prodRef("prod-c", nil)),
 		)
 		exp := splitExperiment("experiment-dyn-gw-weights", "gw-weights.example.com", 10)
@@ -410,8 +419,11 @@ func TestApplySplitLimits(t *testing.T) {
 	exp.Spec.Match = &experimentalv1.TrafficMatch{Header: &experimentalv1.HeaderMatch{Name: "X-Canary", Value: "1"}}
 
 	rules := make([]gatewayv1.HTTPRouteRule, 0, 9)
-	for range 9 {
-		rules = append(rules, pathRule("/", prodRef("prod", nil)))
+	for i := range 9 {
+		// Different timeouts keep the match rules from being merged.
+		rule := pathRule("/", prodRef("prod", nil))
+		rule.Timeouts = &gatewayv1.HTTPRouteTimeouts{Request: new(gatewayv1.Duration(fmt.Sprintf("%ds", i+1)))}
+		rules = append(rules, rule)
 	}
 	route := &gatewayv1.HTTPRoute{Spec: gatewayv1.HTTPRouteSpec{Rules: rules}}
 	if err := applySplit(route, exp); err == nil || !strings.Contains(err.Error(), "would need 18 rules") {

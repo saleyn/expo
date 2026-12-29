@@ -398,3 +398,31 @@ func TestAdmissionValidator_RejectsBackendSpecificFields(t *testing.T) {
 		}
 	}
 }
+
+// TestAdmissionValidator_SelectByHeader checks the backend and the reserved name.
+func TestAdmissionValidator_SelectByHeader(t *testing.T) {
+	t.Cleanup(func() { experimentalv1.SetTrafficBackend("") })
+	for _, tc := range []struct{ name, backend, want string }{
+		{testExperimentName, experimentalv1.TrafficBackendGateway, ""},
+		{testExperimentName, experimentalv1.TrafficBackendNginx, "spec.selectByHeader is not supported by the nginx"},
+		{"experiment-dyn-production", experimentalv1.TrafficBackendGateway, "chooses production"},
+	} {
+		experimentalv1.SetTrafficBackend(tc.backend)
+		expJSON, _ := json.Marshal(&experimentalv1.Experiment{
+			ObjectMeta: metav1.ObjectMeta{Name: tc.name, Namespace: testNamespace},
+			Spec: experimentalv1.ExperimentSpec{
+				Branch: testBranch, WorkloadType: experimentalv1.WorkloadTypeDeployment,
+				Traffic: experimentalv1.TrafficModeSplit, Host: new("api.example.com"), SelectByHeader: true,
+			},
+		})
+		resp := NewAdmissionValidator(nil).ValidateExperiment(&admissionv1.AdmissionReview{
+			Request: &admissionv1.AdmissionRequest{Operation: admissionv1.Create, Name: tc.name,
+				Namespace: testNamespace, Object: runtime.RawExtension{Raw: expJSON}},
+		})
+		if resp.Allowed != (tc.want == "") {
+			t.Errorf("%s on %s: allowed = %v", tc.name, tc.backend, resp.Allowed)
+		} else if tc.want != "" && !strings.Contains(resp.Result.Message, tc.want) {
+			t.Errorf("%s on %s: message = %q, want %q", tc.name, tc.backend, resp.Result.Message, tc.want)
+		}
+	}
+}

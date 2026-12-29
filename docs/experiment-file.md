@@ -139,6 +139,8 @@ match the CRD exactly.
 | `host` | string | none | required for `split` | Hostname that split mode weights. The production Ingress or `HTTPRoute` must serve it. |
 | `baselineSelector` | map of label to value | none | no | Labels that select the production pods whose pod template the experiment copies. |
 | `match` | object | none | no | Header or cookie rule, split mode only. See [Match Rules](#match-rules). |
+| `splitBy` | `request` or `user` | `request` | no | Split mode; `user` needs the gateway backend and dynamic mode. With `user`, `trafficPercent` is a share of the users, who each stay on one side. See [Keep users on one side of a split](howto-pin-users.md). |
+| `selectByHeader` | boolean | `false` | no | Gateway backend, dynamic mode and split mode only. Requests can choose the experiment with the header `x-expo-experiment: <name>`. `globals` cannot set it. |
 | `experimentGroup` | string, kebab-case, up to 63 characters | none | no | Gateway backend and split mode only. Experiments in one group share a membership tag across services. See [tag propagation](tag-propagation.md). |
 | `config` | map of string to string | none | no | Settings for the experiment. Dynamic mode mounts them as files under `/etc/config`; synced mode sets them as environment variables. See [Experiment Configuration](config-overrides.md). |
 | `enabled` | boolean | `true` | no | `false` disables the experiment without deleting it. `true` does not restart one whose TTL ended or whose branch was merged or deleted; see [the API reference](api.md#cleanup). |
@@ -157,6 +159,10 @@ match the CRD exactly.
   `match` can route matching requests to it instead. With `experimentGroup`, the
   membership is carried on to the group's other services; see
   [tag propagation](tag-propagation.md).
+
+With `splitBy: user`, `trafficPercent` is a share of the users instead of the
+requests, and `selectByHeader` lets a request choose the experiment by name. See
+[Keep users on one side of a split](howto-pin-users.md).
 
 `trafficPercent` applies only to split mode, and `match` applies only to split
 mode too. Lint warns when `match` is set outside split mode.
@@ -241,7 +247,12 @@ in the table below.
 | `ttl` not a positive duration | `expo lint`, admission webhook, reconciler (`TTLError`) |
 | Rendered dynamic name over 59 characters, or 52 for a StatefulSet | `expo lint`, admission webhook, reconciler (`NameError`) |
 | `ttl` on a synced entry | `expo lint` warning. The chart ignores it. |
-| `match` outside split | `expo lint` warning |
+| `match`, `selectByHeader` or `splitBy: user` outside split | `expo lint` warning |
+| `selectByHeader` or `splitBy: user` under the nginx backend | `expo lint --traffic-backend nginx`, admission webhook, reconciler. A warning in `expo lint` without `--traffic-backend` |
+| `selectByHeader` or `splitBy: user` on a synced entry | `expo lint`, chart |
+| `selectByHeader` in `globals` | `expo apply`, `expo lint`, chart |
+| `selectByHeader` on an experiment named `production` | `expo lint`, admission webhook, reconciler |
+| `splitBy` not `request` or `user` | `expo lint`, the API server |
 | `trafficPercent` set to a non-default value on a synced entry | `expo lint` warning |
 | `experimentGroup` not kebab-case, or over 63 characters | API server (CRD validation) |
 | `experimentGroup` under the nginx backend | `expo lint --traffic-backend nginx`, admission webhook, reconciler. A warning in `expo lint` without `--traffic-backend` |

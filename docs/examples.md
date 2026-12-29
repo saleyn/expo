@@ -106,6 +106,27 @@ HTTPRoute for the host. See
     --8<-- "examples/experiments/pinned-canary-experiment.yaml"
     ```
 
+## Sticky canary
+
+`splitBy: user`: a share of the users gets the experiment on every request, and the
+others never do. It needs the gateway backend and an edge that sets a bucket for
+each user. See [Keep users on one side of a split](howto-pin-users.md).
+
+```yaml
+--8<-- "examples/apply/sticky-canary.yaml"
+```
+
+## Choose an experiment by name
+
+`selectByHeader: true`: a request with the header
+`x-expo-experiment: checkout-v3` reaches the experiment. With `trafficPercent: 0`
+nobody else does. It needs the gateway backend. See
+[Choose an experiment by name](howto-pin-users.md#choose-an-experiment-by-name).
+
+```yaml
+--8<-- "examples/apply/select-by-header.yaml"
+```
+
 ## Multi-cluster
 
 `clusters` (the short name for `targetClusters`) limits the experiment to the

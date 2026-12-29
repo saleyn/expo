@@ -131,9 +131,42 @@ type BackendSpecificField struct {
 	IsSet func(spec *ExperimentSpec) bool
 }
 
+// DynamicNamePrefix starts the name of every Experiment that admission accepts.
+const DynamicNamePrefix = "experiment-dyn-"
+
+// SelectProduction is the value of the x-expo-experiment header that chooses
+// production, so no experiment can be chosen by it.
+const SelectProduction = "production"
+
+// SelectionNames returns the values of the x-expo-experiment header that choose
+// the experiment called name: the name, and the name without its prefix.
+func SelectionNames(name string) []string {
+	if short, ok := strings.CutPrefix(name, DynamicNamePrefix); ok && short != "" {
+		return []string{name, short}
+	}
+	return []string{name}
+}
+
+// SelectionNameReserved returns a message when exp sets selectByHeader and would
+// be chosen by the value that means production, and "" otherwise.
+func SelectionNameReserved(exp *Experiment) string {
+	if !exp.Spec.SelectByHeader || exp.Spec.Traffic != TrafficModeSplit ||
+		!slices.Contains(SelectionNames(exp.Name), SelectProduction) {
+		return ""
+	}
+	return fmt.Sprintf("spec.selectByHeader cannot be set on %s: the name %q chooses production", exp.Name, SelectProduction)
+}
+
+// SplitsByUser reports whether spec asks for a sticky split, whose
+// trafficPercent is a share of the users.
+func SplitsByUser(spec *ExperimentSpec) bool {
+	return spec.Traffic == TrafficModeSplit && spec.SplitBy == SplitByUser
+}
+
 // BackendSpecificFields lists the split-mode fields that not every backend
 // honors. experimentGroup is honored only by gateway, where it shares a
-// membership tag across services; nginx cannot route on that tag.
+// membership tag across services; nginx cannot route on that tag. Nor can it
+// choose one of several experiments by a header, or give one a set of buckets.
 var BackendSpecificFields = []BackendSpecificField{
 	{
 		Path:     "spec.experimentGroup",
@@ -141,6 +174,16 @@ var BackendSpecificFields = []BackendSpecificField{
 		IsSet: func(spec *ExperimentSpec) bool {
 			return spec.ExperimentGroup != nil && *spec.ExperimentGroup != ""
 		},
+	},
+	{
+		Path:     "spec.selectByHeader",
+		Backends: []string{TrafficBackendGateway},
+		IsSet:    func(spec *ExperimentSpec) bool { return spec.SelectByHeader },
+	},
+	{
+		Path:     "spec.splitBy: user",
+		Backends: []string{TrafficBackendGateway},
+		IsSet:    func(spec *ExperimentSpec) bool { return spec.SplitBy == SplitByUser },
 	},
 }
 

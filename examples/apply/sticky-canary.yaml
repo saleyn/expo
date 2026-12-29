@@ -1,0 +1,11 @@
+# Sticky canary: 10% of the users get every request from the experiment, and the
+# others get none. Needs the gateway backend, and an edge that sets the header
+# x-expo-bucket; see docs/howto-pin-users.md.
+# Apply with: expo apply -f sticky-canary.yaml
+branch: feature/checkout-v4
+replicas: 2
+traffic: split
+trafficPercent: 10
+splitBy: user
+host: api.example.com
+ttl: 14d

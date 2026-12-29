@@ -529,6 +529,8 @@ func mapToExperiment(m map[string]any, globalMode string) (experimentalv1.Experi
 	exp.Spec.BaselineSelector = rest.BaselineSelector
 	exp.Spec.Config = rest.Config
 	exp.Spec.Match = rest.Match
+	exp.Spec.SelectByHeader = rest.SelectByHeader
+	exp.Spec.SplitBy = rest.SplitBy
 	exp.Spec.Enabled = rest.Enabled
 	exp.Spec.DisableOnMerge = rest.DisableOnMerge
 	exp.Spec.GitProvider = rest.GitProvider
@@ -631,6 +633,14 @@ func validateModeRules(exp *experimentalv1.Experiment, mode string) []string {
 			issues = append(issues, warningPrefix+
 				"spec.experimentGroup is ignored in synced mode (tag propagation needs the controller); use mode: dynamic")
 		}
+		if exp.Spec.SelectByHeader {
+			issues = append(issues, "spec.selectByHeader is not supported in synced mode "+
+				"(it needs the controller); use mode: dynamic")
+		}
+		if exp.Spec.SplitBy == experimentalv1.SplitByUser {
+			issues = append(issues, "spec.splitBy: user is not supported in synced mode "+
+				"(it needs the controller); use mode: dynamic")
+		}
 		// Warn if trafficPercent is set to a non-default value (indicates intent for dynamic control)
 		if exp.Spec.TrafficPercent != nil && *exp.Spec.TrafficPercent != experimentalv1.DefaultTrafficPercent {
 			issues = append(issues,
@@ -725,6 +735,22 @@ func validateSpecValues(exp *experimentalv1.Experiment) []string {
 		issues = append(issues, fmt.Sprintf(
 			"%sspec.match is ignored when spec.traffic is %q; only split mode uses it",
 			warningPrefix, traffic))
+	}
+
+	// spec.selectByHeader: only split mode has a host to choose it on.
+	if exp.Spec.SelectByHeader && exp.Spec.Traffic != experimentalv1.TrafficModeSplit {
+		issues = append(issues, warningPrefix+"spec.selectByHeader is ignored unless spec.traffic is \"split\"")
+	}
+	switch exp.Spec.SplitBy {
+	case "", experimentalv1.SplitByRequest, experimentalv1.SplitByUser:
+	default:
+		issues = append(issues, fmt.Sprintf("spec.splitBy must be request or user, got %q", exp.Spec.SplitBy))
+	}
+	if exp.Spec.SplitBy == experimentalv1.SplitByUser && exp.Spec.Traffic != experimentalv1.TrafficModeSplit {
+		issues = append(issues, warningPrefix+"spec.splitBy is ignored unless spec.traffic is \"split\"")
+	}
+	if msg := experimentalv1.SelectionNameReserved(exp); msg != "" {
+		issues = append(issues, msg)
 	}
 
 	// spec.replicas: minimum 0 when set.

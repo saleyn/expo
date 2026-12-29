@@ -1,0 +1,10 @@
+# Choose by name: no share of the traffic, only the requests that ask for it with
+# the header x-expo-experiment: checkout-v3. Needs the gateway backend.
+# Apply with: expo apply -f select-by-header.yaml
+branch: feature/checkout-v3
+replicas: 1
+traffic: split
+trafficPercent: 0
+host: api.example.com
+selectByHeader: true
+ttl: 7d

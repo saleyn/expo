@@ -865,6 +865,24 @@ expo lint examples/experiments/
 # "spec.ttl is ignored in synced mode (Git owns expiry, not Expo)"
 ```
 
+### Sticky split not routed
+
+**Symptom:** An experiment with `splitBy: user` has `TrafficRouted=false`.
+
+| Reason and message | Fix |
+|---|---|
+| `TrafficConfigError`, `needs the annotation expo.aleynikov.org/edge-buckets` | Set up the edge, then annotate the route. See [Split by user](howto-pin-users.md#split-by-user) |
+| `SplitByConflict`, `experiment ... divides host ... by request` | Use the same `splitBy` on the host, set `trafficPercent: 0`, or wait until the other one ends |
+| `TrafficConfigError`, `only N of the M user buckets ... are free` | Lower the percentage, or stop an experiment that waits for its pods and holds buckets |
+
+**It is routed, but every user gets production:** the edge sets no bucket. Send a
+request with `Sec-Fetch-Mode: navigate` and check that the response sets the cookie
+`expo-bucket`.
+
+**The host answers every request with status 500** after you installed
+`expo-edge-buckets`: Envoy Gateway does not allow Lua. Uninstall the chart, then
+follow [the steps](howto-pin-users.md#set-it-up-with-envoy-gateway) in order.
+
 ### experimentGroup ignored in synced mode
 
 **Symptom:** A synced experiment sets `experimentGroup`, but no tag routing

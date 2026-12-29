@@ -197,3 +197,75 @@ func TestGroupNeedsEdgeIsolation(t *testing.T) {
 		t.Fatalf("traffic none: unexpected message %q", msg)
 	}
 }
+
+// TestSelectByHeaderIsGatewayOnly checks that selectByHeader is off by default,
+// and that a split experiment can set it only on the gateway backend.
+func TestSelectByHeaderIsGatewayOnly(t *testing.T) {
+	spec := &ExperimentSpec{Traffic: TrafficModeSplit}
+	if got := UnsupportedSplitFields(spec, TrafficBackendNginx); spec.SelectByHeader || len(got) != 0 {
+		t.Fatalf("default: selectByHeader=%v, messages %v", spec.SelectByHeader, got)
+	}
+	spec.SelectByHeader = true
+	want := []string{"spec.selectByHeader is not supported by the nginx traffic backend (supported by: gateway)"}
+	if got := UnsupportedSplitFields(spec, TrafficBackendNginx); !slices.Equal(got, want) {
+		t.Errorf("nginx: got %v, want %v", got, want)
+	}
+	if got := UnsupportedSplitFields(spec, TrafficBackendGateway); len(got) != 0 {
+		t.Errorf("gateway: got %v", got)
+	}
+}
+
+func TestSelectionNames(t *testing.T) {
+	for name, want := range map[string][]string{
+		"experiment-dyn-cart": {"experiment-dyn-cart", "cart"},
+		"other":               {"other"},
+		DynamicNamePrefix:     {DynamicNamePrefix},
+	} {
+		if got := SelectionNames(name); !slices.Equal(got, want) {
+			t.Errorf("SelectionNames(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestSelectionNameReserved(t *testing.T) {
+	exp := &Experiment{Spec: ExperimentSpec{Traffic: TrafficModeSplit, SelectByHeader: true}}
+	exp.Name = "experiment-dyn-production"
+	if got := SelectionNameReserved(exp); !strings.Contains(got, "spec.selectByHeader") {
+		t.Errorf("the reserved name: message = %q", got)
+	}
+	exp.Name = "experiment-dyn-production-v2"
+	if got := SelectionNameReserved(exp); got != "" {
+		t.Errorf("a longer name: message = %q", got)
+	}
+	exp.Name, exp.Spec.SelectByHeader = "experiment-dyn-production", false
+	if got := SelectionNameReserved(exp); got != "" {
+		t.Errorf("without the field: message = %q", got)
+	}
+}
+
+// TestSplitByUserIsGatewayOnly checks that only splitBy: user needs the gateway
+// backend, and only in split mode.
+func TestSplitByUserIsGatewayOnly(t *testing.T) {
+	for _, tc := range []struct {
+		traffic TrafficMode
+		splitBy SplitBy
+		byUser  bool
+	}{
+		{TrafficModeSplit, "", false},
+		{TrafficModeSplit, SplitByRequest, false},
+		{TrafficModeSplit, SplitByUser, true},
+		{TrafficModeNone, SplitByUser, false},
+	} {
+		spec := &ExperimentSpec{Traffic: tc.traffic, SplitBy: tc.splitBy}
+		if got := SplitsByUser(spec); got != tc.byUser {
+			t.Errorf("%s, %q: SplitsByUser = %v", tc.traffic, tc.splitBy, got)
+		}
+		msgs := UnsupportedSplitFields(spec, TrafficBackendNginx)
+		if tc.byUser != (len(msgs) == 1 && strings.Contains(msgs[0], "spec.splitBy")) {
+			t.Errorf("%s, %q on nginx: messages = %v", tc.traffic, tc.splitBy, msgs)
+		}
+		if msgs := UnsupportedSplitFields(spec, TrafficBackendGateway); len(msgs) != 0 {
+			t.Errorf("%s, %q on gateway: messages = %v", tc.traffic, tc.splitBy, msgs)
+		}
+	}
+}

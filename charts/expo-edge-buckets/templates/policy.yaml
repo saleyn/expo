@@ -1,0 +1,49 @@
+{{- if not .Values.targetRefs -}}
+{{- fail "set targetRefs to the routes that get buckets, for example: targetRefs: [{kind: HTTPRoute, name: shop}]" -}}
+{{- end -}}
+{{- /* With Lua off, Envoy Gateway answers every request of the targets with
+500, and the policy can still say Accepted. */ -}}
+{{- $config := lookup "v1" "ConfigMap" .Values.envoyGateway.namespace .Values.envoyGateway.configMap -}}
+{{- if $config -}}
+{{- $eg := index ($config.data | default dict) "envoy-gateway.yaml" | default "" | fromYaml -}}
+{{- if not (dig "extensionApis" "enableLua" false $eg) -}}
+{{- fail (printf "Envoy Gateway does not allow Lua, so every request of the targets would fail with status 500; set config.envoyGateway.extensionApis.enableLua=true in its chart first (read from ConfigMap %s/%s)" .Values.envoyGateway.namespace .Values.envoyGateway.configMap) -}}
+{{- end -}}
+{{- end -}}
+{{- $header := .Values.userIdHeader | default "" | lower -}}
+{{- if not (regexMatch "^[a-z0-9_-]*$" $header) -}}
+{{- fail (printf "userIdHeader %q is not a header name" $header) -}}
+{{- end -}}
+{{- $domain := .Values.cookie.domain | default "" -}}
+{{- if not (regexMatch "^[A-Za-z0-9.-]*$" $domain) -}}
+{{- fail (printf "cookie.domain %q is not a domain" $domain) -}}
+{{- end -}}
+{{- $maxAge := int64 .Values.cookie.maxAge -}}
+{{- if lt $maxAge 1 -}}
+{{- fail "cookie.maxAge must be a number of seconds above 0" -}}
+{{- end -}}
+{{- $attributes := printf "; Path=/; Max-Age=%d; Secure; HttpOnly; SameSite=Lax" $maxAge -}}
+{{- if $domain -}}{{- $attributes = printf "%s; Domain=%s" $attributes $domain -}}{{- end -}}
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyExtensionPolicy
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+spec:
+  targetRefs:
+  {{- range .Values.targetRefs }}
+  - group: gateway.networking.k8s.io
+    kind: {{ .kind | default "HTTPRoute" }}
+    name: {{ required "every entry of targetRefs needs a name" .name }}
+  {{- end }}
+  lua:
+  - type: Inline
+    inline: |
+      local USER_ID_HEADER = {{ $header | quote }}
+      local COOKIE_ATTRIBUTES = {{ $attributes | quote }}
+{{ .Files.Get "files/filter.lua" | indent 6 }}

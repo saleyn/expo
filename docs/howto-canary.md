@@ -81,6 +81,10 @@ testers still reach it every time:
 expo set-traffic experiment-dyn-checkout-v2 -n production --mode split --percent 5
 ```
 
+Each request is chosen independently, so one user can get both versions. On the
+gateway backend, `splitBy: user` prevents that; see
+[Keep users on one side of a split](howto-pin-users.md).
+
 `expo set-traffic` changes the live object. If you keep the file as the source
 of truth instead, set `trafficPercent: 5` and run `expo apply` again. A later
 `expo apply` sets the share back to what the file says, so pick one way and

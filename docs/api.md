@@ -49,6 +49,15 @@ routing and automatic cleanup.
   mode. When unset, split mode uses 1%, so an experiment that names no weight
   exposes as few users as possible. Other modes ignore it, and `expo lint` warns
   when it is set outside split mode
+- **splitBy** (`request` or `user`, default: `request`; split mode only; `user`
+  needs the gateway backend): What `trafficPercent` is a share of. With `user`, each
+  user stays on one side. It needs an edge that sets the header `x-expo-bucket`, and
+  the annotation `expo.aleynikov.org/edge-buckets: "true"` on the production
+  `HTTPRoute`. See [Keep users on one side of a split](howto-pin-users.md)
+- **selectByHeader** (boolean, default: `false`; gateway backend, split mode only):
+  Lets a request choose this experiment with the header
+  `x-expo-experiment: <name>`. Anyone who can send the header can use it. See
+  [Choose an experiment by name](howto-pin-users.md#choose-an-experiment-by-name)
 - **match** (object, split mode only): Routes requests to the experiment before
   the `trafficPercent` weight applies. Requests that match neither rule still
   follow the weight. The two combine; they do not add up as one percentage. See
@@ -127,6 +136,8 @@ routing and automatic cleanup.
   the experiment is disabled, because it has no pods then
 - **trafficServing** (string): Actual traffic percentage being served (e.g.,
   `10%`)
+- **buckets** ([]integer): The user buckets, 0 to 99, that an experiment with
+  `splitBy: user` owns on its host
 - **conditions** ([]Condition): Detailed status conditions (see Status
   Conditions section below)
 - **traffic** (object): Observed traffic routing facts
@@ -208,8 +219,8 @@ experiment's traffic mode.
 | **True (split)** | Service and routing in place. In split mode the message names the backend, for example `(backend: gateway)`, and True means that at least one pod of the experiment is ready. Under the gateway backend, True also means that a parent Gateway accepted the `HTTPRoute` and is `Programmed` for it, and that the listener the route names is `Programmed` too. A parent Gateway object that cannot be found is not `Programmed`, so the experiment waits |
 | **False (pending)** | Waiting for routing configuration to complete |
 | **False (error)** | Traffic routing failed or conflicts detected |
-| **Reason** | One of: `NoTrafficMode`, `SpecInvalid`, `HostBudgetExceeded`, `WorkloadNotReady`, `SplitterNotReady`, `NoMatchingIngress`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
-| **Watch For** | TrafficRouted=false with reason `HostBudgetExceeded` → the split shares of the experiments on this host, with this one's, exceed the [budget of the host](#traffic-budget-of-a-host), 20% by default. Reason `SpecInvalid` → a spec error took the experiment out of traffic; see `SpecValid`. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example several `HTTPRoute`s list its host under the gateway backend |
+| **Reason** | One of: `NoTrafficMode`, `SpecInvalid`, `HostBudgetExceeded`, `SplitByConflict`, `WorkloadNotReady`, `SplitterNotReady`, `NoMatchingIngress`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
+| **Watch For** | TrafficRouted=false with reason `HostBudgetExceeded` → the split shares of the experiments on this host, with this one's, exceed the [budget of the host](#traffic-budget-of-a-host), 20% by default. Reason `SplitByConflict` → another experiment on the host has a different `splitBy`; see [the limits](howto-pin-users.md#limits). Reason `SpecInvalid` → a spec error took the experiment out of traffic; see `SpecValid`. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example several `HTTPRoute`s list its host under the gateway backend |
 
 In split mode on either backend, `WorkloadNotReady` means that no pod of the
 experiment is ready. A Service without a ready pod would fail every request it
@@ -481,10 +492,14 @@ is staging-eu or staging-us. See
   `expo lint --traffic-backend nginx` would reject it on ingress-nginx clusters
   rather than ignore it, as they already do for `experimentGroup`.
 
-  Deterministic per-user routing is a separate question. Neither ingress-nginx
-  nor Gateway API weights are sticky: each request is chosen independently. A
-  user-stable split needs a consistent hash on a stable key, such as a user or
-  session header, which Envoy-based gateways support and ingress-nginx does not.
+- **One user, one side.** By default each request is chosen independently, so a
+  user can get both versions. With `splitBy: user`, on the gateway backend,
+  `trafficPercent` is a share of the users instead, and each of them stays on one
+  side. See [Keep users on one side of a split](howto-pin-users.md).
+- **Choosing by name.** With `selectByHeader: true`, on the gateway backend, a
+  request with the header `x-expo-experiment: <name>` reaches the experiment, and
+  `x-expo-experiment: production` reaches production. The name comes before `match`,
+  and `match` before the buckets or the weight.
 - **The split happens at the edge.** The traffic backend weights requests that
   enter through `host`. Calls the experiment makes to other services, and calls
   other services make to the experiment, are not weighted: they go to production
@@ -552,7 +567,8 @@ annotation on the other kind too.
 - A change takes effect within 30 seconds under `nginx`, and at once under
   `gateway`. When the budget is lowered below what an experiment has, that
   experiment is taken out of traffic.
-- Requests that a `match` rule selects do not count.
+- Requests that a `match` rule or the header `x-expo-experiment` selects do not
+  count. With `splitBy: user`, each percent is one of the 100 user buckets.
 
 A cluster can have another default than 20%. Set the manager flag
 `--default-host-traffic-percent`, or the chart value
@@ -600,24 +616,31 @@ would get no traffic. The controller edits the production route instead:
   `trafficPercent × W`, and production weights become `w × (100 − S)`, where `S`
   is the sum of the percentages. For example, experiments at 5 and 10 turn a
   production weight of 1 into 85, next to 5 and 10.
-- `match` adds, for each weighted rule, a rule named `expo-<name>-<n>` that
-  copies the rule's matches with the header added and routes only to the
-  experiment. The copy has one more header match, so Gateway API prefers it for
-  matching requests.
+- `match` adds a rule named `expo-<name>-<n>` that copies the matches of the
+  weighted rules with the header added and routes only to the experiment. The copy
+  has one more header match, so Gateway API prefers it for matching requests. One
+  added rule covers all production rules with the same filters and timeouts, up to
+  64 matches.
+- `selectByHeader` adds such a rule for the header `x-expo-experiment`, and one named
+  `expo--production-<n>` for each production rule, for requests that choose
+  production.
+- `splitBy: user` adds such a rule for the buckets of the experiment, and leaves the
+  weights of the production rules as they are.
 - The original weights are recorded in the route's
   `expo.aleynikov.org/split` annotation. When the experiment is disabled,
   expires, is deleted or leaves split mode, the controller removes its backends
   and rules and restores those weights. A rule that someone else rewrote in the
   meantime keeps their version.
 
-Gateway API caps a weight at 1,000,000 and a route at 16 rules. A rule whose
-weights already sum above 10,000, or a match block that would need more than 16
-rules, is reported as `TrafficConfigError` and the route is not changed.
+Gateway API caps a weight at 1,000,000, and a route at 16 rules with fewer than 128
+matches in total. A rule whose weights already sum above 10,000, or an experiment
+that would need more rules or matches, is reported as `TrafficConfigError` and the
+route is not changed.
 
 The cookie rule becomes a `Cookie` header match with a regular expression for
 `<cookie>=always`. Regular-expression header matching is Extended support in
 Gateway API, so check that your implementation supports it before relying on
-`match.cookie`. Exact header matches and weights are Core support.
+`match.cookie` or `splitBy: user`. Exact header matches and weights are Core support.
 
 **GitOps.** The controller edits a route it does not own. A GitOps tool that
 manages the production route with self-heal reverts the experiment's weights,
@@ -749,6 +772,10 @@ Common causes:
   rule count are past Gateway API limits.
   List the candidates with
   `kubectl get httproute -n <namespace> -o custom-columns=NAME:.metadata.name,HOSTS:.spec.hostnames`
+- With `splitBy: user`, `TrafficConfigError` can also mean that the route lacks the
+  annotation `expo.aleynikov.org/edge-buckets`, and `SplitByConflict` that another
+  experiment divides the host by request. See
+  [Keep users on one side of a split](howto-pin-users.md)
 - With `experimentGroup`, the error can also name the manager flag, a missing
   `expo.aleynikov.org/tag-role` annotation, a missing edge strip, or the internal
   route. The [tag propagation guide](tag-propagation.md#troubleshooting) lists

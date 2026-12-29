@@ -73,6 +73,7 @@ flowchart LR
 | Git webhook server | `internal/webhook` | Disables experiments when their branch is deleted or merged |
 | `expo` CLI | `cmd/exp` | Lints and applies experiment files, and drives running experiments |
 | `expo-experiments` chart | `charts/expo-experiments` | Renders experiment files for GitOps |
+| `expo-edge-buckets` chart | `charts/expo-edge-buckets` | Optional Envoy Gateway filter that gives each user a bucket, for `splitBy: user` |
 | Controller packaging | `config/` (kustomize), `dist/chart` (Helm) | Installs the CRD, RBAC and manager |
 
 The controller is one Go binary (`cmd/main.go`) built on controller-runtime. It
@@ -394,12 +395,18 @@ flowchart LR
   of weight 1 gets the weights 85, 5 and 10. When one leaves, the others keep
   their weights and production gets its part back. A request that the `match` of
   two experiments selects goes to the one whose name sorts first.
-- `match` adds one rule per weighted rule, named `expo-NAME-n`, that copies the
-  rule's matches and adds the header (or a `Cookie` regular expression), so
-  Gateway API prefers it for matching requests.
+- `match` adds a rule named `expo-NAME-n` that copies the matches of the weighted
+  rules and adds the header (or a `Cookie` regular expression), so Gateway API
+  prefers it for matching requests. Rules with the same filters and timeouts share
+  one copy, because a route holds 16 rules.
+- `selectByHeader` adds such a rule for the header `x-expo-experiment`, and one per
+  production rule for the value `production`. `splitBy: user` adds one for the
+  buckets in `status.buckets`, and no weight.
+- Copies of one rule tie, and the first in the route wins, so they stand in the
+  order names, `match`, buckets. They follow the platform's rules.
 - The original weights go into the route's `expo.aleynikov.org/split`
-  annotation, with a hash of each rule's matches and the percentage, match and
-  group of each experiment. An annotation that an earlier release wrote is still
+  annotation, with a hash of each rule's matches and the percentage, match, group
+  and buckets of each experiment. An annotation that an earlier release wrote is still
   read; another experiment can join once the one it names has been reconciled,
   which happens when the new release starts. `CleanupSplit` removes the
   experiment's backends and rules and restores those weights. It finds each rule
@@ -475,7 +482,7 @@ HTTPRoute kind has nothing to sweep. The sweep retries until it succeeds.
 supports is listed in `api/v1.BackendSpecificFields`. The reconciler, the
 admission validator and `expo lint --traffic-backend` reject it on the other
 backend, instead of silently ignoring it. The list holds `experimentGroup`,
-which only the gateway backend honors.
+`selectByHeader` and `splitBy: user`, which only the gateway backend honors.
 
 ## Experiment lifecycle
 
@@ -629,7 +636,7 @@ Kustomize and Helm are alternatives for the same job: turning base Kubernetes
 YAML into the manifests a cluster applies. Kustomize overlays patches on plain
 YAML with no templating language; Helm renders Go templates against a
 `values.yaml` and packages the result as a versioned, redistributable chart. A
-project usually picks one. Expo uses both, for three artifacts that do not
+project usually picks one. Expo uses both, for four artifacts that do not
 overlap:
 
 | Artifact | Tool | Purpose |
@@ -637,10 +644,11 @@ overlap:
 | `config/` | kustomize | Source of truth for the controller's manifests, the kubebuilder scaffold that `make install`, `make deploy` and `make build-installer` operate on. For contributors running against a dev cluster, not for end users. |
 | `dist/chart`, `dist/install.yaml` | Helm, flat YAML | The controller packaged for end users. Both come from the `config/` kustomize output: `make build-installer` generates the flat `install.yaml`, and the kubebuilder Helm plugin scaffolded the chart, which is maintained by hand since. |
 | `charts/expo-experiments` | Helm | For users to author their own `Experiment` resources, not to install the controller. Helm fits that GitOps flow: many experiments from one `values.yaml`, synced by a tool such as Argo CD, as in [Dual-mode templating](helm-templating-dual-mode.md). |
+| `charts/expo-edge-buckets` | Helm | An optional Envoy Gateway policy that users install next to their routes. See [Keep users on one side of a split](howto-pin-users.md). |
 
-So kustomize is the authoring form for the controller, and Helm serves the two
+So kustomize is the authoring form for the controller, and Helm serves the
 jobs kustomize does not: a packaged controller install for the Helm ecosystem,
-and a templating front end for users' experiment files. The controller's Helm
+a templating front end for users' experiment files, and the optional edge filter. The controller's Helm
 chart was scaffolded from the kustomize tree by the kubebuilder Helm plugin, but
 `make build-installer` does not regenerate it. A change to `config/` must be
 carried over to `dist/chart`, by hand or by running the plugin again.
@@ -660,8 +668,10 @@ kustomize setup rather than of Helm.
 | `cmd/main.go` | Manager entry point and flags |
 | `cmd/exp` | `expo` CLI |
 | `charts/expo-experiments` | Chart that renders experiment files |
+| `charts/expo-edge-buckets` | Optional chart with the Envoy Gateway filter for `splitBy: user` |
 | `dist/chart` | Chart that installs the controller |
 | `config/` | Kustomize configuration: CRD, RBAC, manager, samples |
+| `test/edgebuckets` | Unit tests of that filter |
 | `test/e2e` | End-to-end specs that run on a k3d cluster, on either traffic backend |
 | `openspec/` | Specifications and change proposals |
 
@@ -749,8 +759,10 @@ other registries need no code change.
 
 ## Known limitations
 
-- **Stickiness.** Neither backend keeps a user on one side of a split; each
-  request is chosen independently. Use `match` to pin known clients.
+- **Stickiness needs the gateway backend.** By default each request is chosen
+  independently. `splitBy: user` keeps a user on one side; it needs the gateway
+  backend and an edge that sets a bucket. The nginx backend can only pin known
+  clients, with `match`. See [Keep users on one side of a split](howto-pin-users.md).
 - **Edge only, unless grouped.** The split weights requests entering through
   `host`. Calls between services are weighted only when the experiments share an
   `experimentGroup`, which needs the gateway backend and the edge and internal
@@ -770,8 +782,8 @@ other registries need no code change.
 - **Deletion needs the controller.** A split experiment's finalizer is removed
   only by the controller. With the controller gone, remove it by hand after
   restoring the route.
-- **The traffic cap counts the percentage only.** Requests that match `match`
-  reach the experiment whatever the cap.
+- **The traffic cap counts the percentage only.** Requests that match `match`,
+  or name the experiment with `selectByHeader`, reach it whatever the cap.
 - **No grace period for a missing baseline.** When a check finds no pod that
   matches `baselineSelector`, the experiment is withdrawn at once, even if the
   pods are only being replaced. It is routed again within 30 seconds of the

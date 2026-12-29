@@ -4,7 +4,7 @@
 # Copyright The Kubernetes Authors, Apache License 2.0.
 #
 # The traffic e2e specs (test/e2e/traffic_test.go) install it to measure how
-# Expo's canary Ingress and shared-pool labels divide real requests. It is
+# Expo's canary Ingress divides real requests. It is
 # vendored so the run needs no GitHub fetch; all its images are on registry.k8s.io.
 apiVersion: v1
 kind: Namespace

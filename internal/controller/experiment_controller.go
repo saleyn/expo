@@ -448,11 +448,6 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 		return r.failSpec(ctx, exp, "NameError", "Name", errors.New(msg))
 	}
 
-	if exp.Spec.Traffic == experimentalv1.TrafficModeAll && len(exp.Spec.BaselineSelector) == 0 {
-		err := errors.New("traffic mode 'all' requires baselineSelector to choose the production pods the experiment joins")
-		return r.failSpec(ctx, exp, "TrafficModeError", "Traffic mode", err)
-	}
-
 	if msg := experimentalv1.ImageNotAllowed(&exp.Spec, experimentalv1.GetAllowedImageRegistries()); msg != "" {
 		return r.failSpec(ctx, exp, "ImagePolicyError", "Image policy", errors.New(msg))
 	}
@@ -513,10 +508,9 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 	return r.nextCheck(ctx, exp)
 }
 
-// baselineRecheckInterval is how often an all-mode experiment is reconciled
-// while nothing else changes. Its pods join the production pool, and the
-// controller does not watch the baseline pods, so this is how it learns that
-// the baseline is gone and withdraws the experiment.
+// baselineRecheckInterval is how often an experiment whose baseline selector
+// failed is reconciled while nothing else changes. The controller does not
+// watch the baseline pods, so this is how it learns that they came back.
 const baselineRecheckInterval = 30 * time.Second
 
 // ingressRecheckInterval is how often a split experiment on the nginx backend
@@ -529,10 +523,7 @@ const ingressRecheckInterval = 30 * time.Second
 // experiment that depends on objects the controller does not watch.
 func (r *ExperimentReconciler) nextCheck(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
 	result, err := r.requeueIfTTLSet(ctx, exp)
-	switch {
-	case exp.Spec.Traffic == experimentalv1.TrafficModeAll:
-		result = within(result, baselineRecheckInterval)
-	case exp.Spec.Traffic == experimentalv1.TrafficModeSplit && r.trafficRouter().Name() == TrafficBackendNginx:
+	if exp.Spec.Traffic == experimentalv1.TrafficModeSplit && r.trafficRouter().Name() == TrafficBackendNginx {
 		result = within(result, ingressRecheckInterval)
 	}
 	return result, err
@@ -593,43 +584,15 @@ func (r *ExperimentReconciler) failBaseline(ctx context.Context, exp *experiment
 	return within(result, baselineRecheckInterval), nil
 }
 
-// withdrawTraffic undoes the experiment's split routing and, when its pods
-// are in the production pool because they carry baseline labels, deletes its
-// workload. Other pods keep running without traffic, so a spec error does not
-// throw away a running workload that someone may be inspecting.
+// withdrawTraffic undoes the experiment's split routing. Its pods keep running
+// without traffic, so a spec error does not throw away a running workload that
+// someone may be inspecting.
 func (r *ExperimentReconciler) withdrawTraffic(ctx context.Context, exp *experimentalv1.Experiment) error {
 	router := r.trafficRouter()
 	if err := router.CleanupSplit(ctx, exp); err != nil {
 		return fmt.Errorf("%s backend: %w", router.Name(), err)
 	}
-	workload, inPool := r.pooledWorkload(ctx, exp)
-	if !inPool {
-		return nil
-	}
-	if err := r.Delete(ctx, workload); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("failed to delete workload in the production pool: %w", err)
-	}
-	logf.FromContext(ctx).Info("Deleted workload of invalid experiment from the production pool",
-		"experiment", exp.Name)
 	return nil
-}
-
-// pooledWorkload returns the experiment's workload and whether its pod
-// template carries a label beyond the controller's own, which only the
-// baseline labels of all mode add. Such pods are selected by production
-// Services. The workload is read from the cache.
-func (r *ExperimentReconciler) pooledWorkload(ctx context.Context, exp *experimentalv1.Experiment) (client.Object, bool) {
-	obj, template := r.workloadTemplate(ctx, exp)
-	if obj == nil || !ownsObject(exp, obj) {
-		return nil, false
-	}
-	own := ownedLabels(exp)
-	for k := range template.Labels {
-		if _, ok := own[k]; !ok {
-			return obj, true
-		}
-	}
-	return obj, false
 }
 
 // workloadTemplate returns the experiment's workload and its pod template from
@@ -866,7 +829,7 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		return nil
 	}
 
-	// For split and all modes, traffic routing is required
+	// For split mode, traffic routing is required
 	if traffic == experimentalv1.TrafficModeSplit && exp.Spec.Host != nil {
 		used, err := r.checkHostBudget(ctx, exp)
 		if err != nil {
@@ -1687,7 +1650,7 @@ func (r *ExperimentReconciler) getPodTemplateFromBaseline(ctx context.Context, e
 // main container.
 func (r *ExperimentReconciler) podTemplate(ctx context.Context, exp *experimentalv1.Experiment,
 	baselinePods []corev1.Pod) (corev1.PodTemplateSpec, error) {
-	template := corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: podTemplateLabels(exp, ownedLabels(exp))}}
+	template := corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: ownedLabels(exp)}}
 	spec, err := r.getPodTemplateFromBaseline(ctx, exp, baselinePods)
 	if err != nil {
 		logf.FromContext(ctx).Error(err, "Failed to get baseline pod template")
@@ -1879,15 +1842,6 @@ func (r *ExperimentReconciler) reconcileTraffic(ctx context.Context, exp *experi
 		exp.Status.TrafficServing = fmt.Sprintf("%d%%", trafficPercent)
 		return nil
 
-	case experimentalv1.TrafficModeAll:
-		log.Info("Traffic mode: all (experiment pods in production pool)", "experiment", exp.Name)
-		serving, err := r.reconcileAllMode(ctx, exp)
-		if err != nil {
-			return fmt.Errorf("failed to reconcile all mode: %w", err)
-		}
-		exp.Status.TrafficServing = serving
-		return nil
-
 	default:
 		return fmt.Errorf("unknown traffic mode: %s", traffic)
 	}
@@ -1938,26 +1892,6 @@ func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *expe
 		return fmt.Errorf("%s backend: %w", router.Name(), err)
 	}
 	return nil
-}
-
-// reconcileAllMode returns the experiment's share of the production pool. The
-// pool membership itself comes from the pod template labels (podTemplateLabels):
-// Services that select the baseline labels route to experiment pods as well, in
-// proportion to the number of pods.
-func (r *ExperimentReconciler) reconcileAllMode(ctx context.Context, exp *experimentalv1.Experiment) (string, error) {
-	baseline, err := r.countBaselinePods(ctx, exp)
-	if err != nil {
-		return "", err
-	}
-	replicas := 1
-	if exp.Spec.Replicas != nil {
-		replicas = int(*exp.Spec.Replicas)
-	}
-	total := replicas + baseline
-	if total == 0 {
-		return "0%", nil
-	}
-	return fmt.Sprintf("%d%%", (replicas*100+total/2)/total), nil
 }
 
 // validateBaselineSelector checks that baselineSelector matches at least one

@@ -16,9 +16,8 @@ test it in staging, where it never sees real traffic or real data, or they can
 ship it to production and find out what happens. Neither shows how the change
 behaves under real load. Expo adds a third option: an `Experiment` resource runs
 the feature branch as its own Deployment or StatefulSet next to the production
-workload, and routes traffic to it at a level the team chooses, from isolated
-(`none`) to a manual canary (`split`) to joining the production pool as extra
-pods (`all`), where its share follows from the pod counts.
+workload, and routes traffic to it at a level the team chooses, either isolated
+(`none`) or a manual canary with a set share of a host's requests (`split`).
 Because the experiment is a Kubernetes object, its status, pod readiness and
 traffic share are visible with `kubectl`, and it is disabled or expires on its
 own, through a TTL or when its branch is deleted or merged. The experiment's
@@ -46,8 +45,8 @@ copy its templates into your own chart.
 - **Native Kubernetes Integration** - CRD-based declarative API with full
   controller reconciliation
 - **Flexible Workloads** - Support for Deployments and StatefulSets
-- **Traffic Control** - Three modes: none (isolated), split (manual canary), all
-  (production pool). Split runs on ingress-nginx canary Ingresses or on Gateway
+- **Traffic Control** - Two modes: none (isolated) and split (manual
+  canary). Split runs on ingress-nginx canary Ingresses or on Gateway
   API HTTPRoutes, picked by the manager's `--traffic-backend`, and the same
   experiment file works on both
 - **Multi-Service Experiments** - Experiments that share an `experimentGroup`

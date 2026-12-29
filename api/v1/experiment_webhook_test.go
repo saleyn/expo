@@ -192,8 +192,8 @@ func TestGroupNeedsEdgeIsolation(t *testing.T) {
 	if msg := GroupNeedsEdgeIsolation(emptyGroup, false); msg != "" {
 		t.Fatalf("empty group: unexpected message %q", msg)
 	}
-	allMode := &ExperimentSpec{Traffic: TrafficModeAll, ExperimentGroup: new("checkout-v2")}
-	if msg := GroupNeedsEdgeIsolation(allMode, false); msg != "" {
-		t.Fatalf("traffic all: unexpected message %q", msg)
+	noneMode := &ExperimentSpec{Traffic: TrafficModeNone, ExperimentGroup: new("checkout-v2")}
+	if msg := GroupNeedsEdgeIsolation(noneMode, false); msg != "" {
+		t.Fatalf("traffic none: unexpected message %q", msg)
 	}
 }

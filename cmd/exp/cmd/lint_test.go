@@ -81,11 +81,10 @@ func TestValidateExperiment(t *testing.T) {
 		{
 			name: "trafficPercent outside split mode is a warning",
 			mutate: func(e *experimentalv1.Experiment) {
-				e.Spec.Traffic = experimentalv1.TrafficModeAll
-				e.Spec.BaselineSelector = map[string]string{"role": "cart"}
+				e.Spec.Traffic = experimentalv1.TrafficModeNone
 				e.Spec.TrafficPercent = new(int32(10))
 			},
-			wantErr: warningPrefix + `spec.trafficPercent is ignored when spec.traffic is "all"`,
+			wantErr: warningPrefix + `spec.trafficPercent is ignored when spec.traffic is "none"`,
 		},
 		{
 			name:    "trafficPercent with no traffic mode is a warning",
@@ -110,19 +109,6 @@ func TestValidateExperiment(t *testing.T) {
 				e.Spec.Match = &experimentalv1.TrafficMatch{Cookie: new("exp-checkout")}
 			},
 			wantErr: warningPrefix + `spec.match is ignored when spec.traffic is "none"`,
-		},
-		{
-			name:    "all without baselineSelector",
-			mutate:  func(e *experimentalv1.Experiment) { e.Spec.Traffic = experimentalv1.TrafficModeAll },
-			wantErr: "spec.baselineSelector is required",
-		},
-		{
-			name: "all with baselineSelector",
-			mutate: func(e *experimentalv1.Experiment) {
-				e.Spec.Traffic = experimentalv1.TrafficModeAll
-				e.Spec.BaselineSelector = map[string]string{"tier": "checkout"}
-			},
-			wantErr: "",
 		},
 		{
 			name:    "split without host",

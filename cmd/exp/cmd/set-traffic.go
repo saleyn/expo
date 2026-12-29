@@ -53,12 +53,10 @@ func NewSetTrafficCmd() *cobra.Command {
 Traffic modes:
   none   - No user traffic (0%)
   split  - Weighted canary routing with custom percentage (needs spec.host)
-  all    - Shared production pool
 
 Example:
   expo set-traffic experiment-dyn-checkout-v2 --mode split --percent 25
-  expo set-traffic experiment-dyn-payment-retry --mode none
-  expo set-traffic experiment-dyn-auth-upgrade --mode all`,
+  expo set-traffic experiment-dyn-payment-retry --mode none`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validateTrafficFlags(opts); err != nil {
@@ -74,7 +72,7 @@ Example:
 	}
 
 	cmd.Flags().StringVarP(&opts.Namespace, "namespace", "n", opts.Namespace, "Kubernetes namespace")
-	cmd.Flags().StringVar(&opts.Mode, "mode", opts.Mode, "Traffic mode (none, split, or all)")
+	cmd.Flags().StringVar(&opts.Mode, "mode", opts.Mode, "Traffic mode (none or split)")
 	cmd.Flags().Int32Var(&opts.Percent, "percent", opts.Percent,
 		"Traffic percentage for split mode (0-100); without it, an experiment already in split mode keeps its weight")
 
@@ -83,9 +81,9 @@ Example:
 
 func validateTrafficFlags(opts *SetTrafficOptions) error {
 	switch opts.Mode {
-	case trafficNone, trafficSplit, trafficAll:
+	case trafficNone, trafficSplit:
 	default:
-		return fmt.Errorf("invalid traffic mode: %s (must be none, split, or all)", opts.Mode)
+		return fmt.Errorf("invalid traffic mode: %s (must be none or split)", opts.Mode)
 	}
 	if opts.Percent < 0 || opts.Percent > 100 {
 		return fmt.Errorf("traffic percent must be between 0 and 100, got %d", opts.Percent)

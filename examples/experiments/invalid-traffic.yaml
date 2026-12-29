@@ -8,10 +8,10 @@ spec:
   workloadType: Deployment
   replicas: 2
   # ERROR: Invalid traffic mode
-  # Valid modes are: "none", "split", "all"
+  # Valid modes are: "none", "split"
   # expo lint reports:
-  #   spec.traffic must be none, split, or all, got "canary"
+  #   spec.traffic must be none or split, got "canary"
   # The admission webhook reports:
-  #   Invalid traffic mode 'canary': must be 'none', 'split', or 'all'
+  #   Invalid traffic mode 'canary': must be 'none' or 'split'
   traffic: canary
   ttl: "7d"

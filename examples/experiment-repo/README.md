@@ -23,7 +23,7 @@ experiment-repo/
     │   ├── README.md                     # Team notes
     │   └── payment-gateway-v2.yaml       # Checkout team: 10% canary
     └── performance/
-        └── database-query-opt.yaml       # Platform team: synced, joins the production pool
+        └── database-query-opt.yaml       # Platform team: synced, 10% canary
 ```
 
 ## Organizational Patterns

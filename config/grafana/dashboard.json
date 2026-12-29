@@ -1265,17 +1265,8 @@
                   },
                   {
                     "options": {
-                      "all": {
-                        "index": 1,
-                        "text": "all (shadow)"
-                      }
-                    },
-                    "type": "value"
-                  },
-                  {
-                    "options": {
                       "none": {
-                        "index": 2,
+                        "index": 1,
                         "text": "none"
                       }
                     },

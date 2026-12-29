@@ -410,7 +410,6 @@ func TestCleanupSplitListFailures(t *testing.T) {
 func TestBaselineFailuresAreReported(t *testing.T) {
 	ctx := context.Background()
 	exp := splitExperiment("experiment-dyn-baseline", statusHost, 10)
-	exp.Spec.Traffic = experimentalv1.TrafficModeAll
 	exp.Spec.BaselineSelector = map[string]string{"tier": "stable"}
 
 	broken := &ExperimentReconciler{Client: failureClient(t, interceptor.Funcs{
@@ -418,15 +417,5 @@ func TestBaselineFailuresAreReported(t *testing.T) {
 	})}
 	if _, err := broken.validateBaselineSelector(ctx, exp); !errors.Is(err, errAPI) {
 		t.Errorf("validateBaselineSelector = %v, want %v", err, errAPI)
-	}
-	if err := broken.reconcileTraffic(ctx, exp, experimentalv1.TrafficModeAll); !errors.Is(err, errAPI) {
-		t.Errorf("reconcileTraffic(all) = %v, want %v", err, errAPI)
-	}
-
-	// Without production or experiment pods the experiment serves nothing.
-	exp.Spec.Replicas = new(int32(0))
-	empty := &ExperimentReconciler{Client: failureClient(t, interceptor.Funcs{})}
-	if share, err := empty.reconcileAllMode(ctx, exp); err != nil || share != "0%" {
-		t.Errorf("reconcileAllMode with no pods = %q, %v; want 0%%", share, err)
 	}
 }

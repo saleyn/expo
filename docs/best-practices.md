@@ -403,7 +403,7 @@ This ensures:
 
 **Problem:** Experiment failure blocks production requests
 
-**Solution:** Use `traffic: split` for independent routing, avoid `traffic: all` for high-risk
+**Solution:** Use `traffic: split` with a low `trafficPercent`, and raise it only while the metrics stay healthy
 
 ## Checklists
 

@@ -66,7 +66,7 @@ func TestLongNameIsASpecError(t *testing.T) {
 	}
 }
 
-func TestAllModeExperimentsAreRechecked(t *testing.T) {
+func TestNextCheckFollowsTTLAndIngress(t *testing.T) {
 	ctx := context.Background()
 	r := &ExperimentReconciler{TrafficBackend: TrafficBackendGateway}
 	exp := splitExperiment("experiment-dyn-recheck", statusHost, 10)
@@ -75,17 +75,14 @@ func TestAllModeExperimentsAreRechecked(t *testing.T) {
 		t.Errorf("split experiment without TTL requeues after %v", res.RequeueAfter)
 	}
 
-	exp.Spec.Traffic = experimentalv1.TrafficModeAll
-	if res, _ := r.nextCheck(ctx, exp); res.RequeueAfter != baselineRecheckInterval {
-		t.Errorf("all-mode requeue = %v, want %v", res.RequeueAfter, baselineRecheckInterval)
-	}
 	exp.Spec.TTL = new("7d")
-	if res, _ := r.nextCheck(ctx, exp); res.RequeueAfter != baselineRecheckInterval {
-		t.Errorf("all-mode requeue with a distant TTL = %v, want %v", res.RequeueAfter, baselineRecheckInterval)
+	nginx := &ExperimentReconciler{TrafficBackend: TrafficBackendNginx}
+	if res, _ := nginx.nextCheck(ctx, exp); res.RequeueAfter != ingressRecheckInterval {
+		t.Errorf("nginx requeue with a distant TTL = %v, want %v", res.RequeueAfter, ingressRecheckInterval)
 	}
 	exp.Spec.TTL = new("10s")
 	if res, _ := r.nextCheck(ctx, exp); res.RequeueAfter <= 0 || res.RequeueAfter > 11*time.Second {
-		t.Errorf("all-mode requeue with a near TTL = %v, want the TTL", res.RequeueAfter)
+		t.Errorf("split requeue with a near TTL = %v, want the TTL", res.RequeueAfter)
 	}
 }
 

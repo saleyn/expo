@@ -156,7 +156,6 @@ spec:
                 enum:
                 - none
                 - split
-                - all
                 type: string
               trafficPercent:
                 description: |-

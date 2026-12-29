@@ -148,7 +148,6 @@ make k3d-logs                     # View logs
 ```
 ✓ Should handle split mode (canary) with correct percentage
 ✓ Should create Ingress for canary traffic
-✓ Should handle all mode (shared pool)
 ✓ Should handle none mode (isolated)
 ```
 
@@ -162,8 +161,7 @@ measurement through a `kubectl port-forward` to the ingress controller.
 ```
 ✓ Split mode at 20% sends 15-25% of requests to the experiment
 ✓ A live patch to 50% moves the share to 43-57%
-✓ All mode with 2 experiment pods next to 1 production pod sends 60-73%
-✓ Deleting either experiment returns all requests to production
+✓ Deleting the experiment returns all requests to production
 ```
 The production Ingress has the annotation
 `expo.aleynikov.org/max-traffic-percent: "50"`, since the default budget of a host

@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -63,6 +64,8 @@ func wantNotServing(t *testing.T, exp *experimentalv1.Experiment, reason string)
 }
 
 func TestSpecErrorClearsServingStatusAndKeepsTTL(t *testing.T) {
+	experimentalv1.SetMaxTrafficPercent(50)
+	t.Cleanup(func() { experimentalv1.SetMaxTrafficPercent(0) })
 	exp := splitExperiment("experiment-dyn-withdrawn", statusHost, 10)
 	exp.CreationTimestamp = metav1.Now()
 	exp.Spec.TTL = new("1h")
@@ -72,7 +75,7 @@ func TestSpecErrorClearsServingStatusAndKeepsTTL(t *testing.T) {
 	}
 
 	f.update(func(e *experimentalv1.Experiment) {
-		e.Spec.Traffic = experimentalv1.TrafficModeAll // Needs a baselineSelector.
+		e.Spec.TrafficPercent = new(int32(90)) // Over the limit.
 	})
 	res, got := f.passOf(exp.Name)
 	wantNotServing(t, got, "SpecInvalid")
@@ -82,11 +85,31 @@ func TestSpecErrorClearsServingStatusAndKeepsTTL(t *testing.T) {
 }
 
 func TestMissingBaselineIsRechecked(t *testing.T) {
-	var deleteErr error
-	f := pooledFixture(t, "experiment-dyn-blip", experimentalv1.WorkloadTypeDeployment, &deleteErr)
+	selector := map[string]string{testLabelKey: "blip"}
+	exp := splitExperiment("experiment-dyn-blip", statusHost, 10)
+	exp.Spec.BaselineSelector = selector
+	baseline := newBaselinePod("blip-0", selector)
+	f := newSafetyFixture(t, TrafficBackendGateway, exp, interceptor.Funcs{}, baseline, readyWorkload(exp))
+	if _, got := f.passOf(exp.Name); got.Status.TrafficServing != servingTenPercent {
+		t.Fatalf("trafficServing = %q with a baseline, want 10%%", got.Status.TrafficServing)
+	}
+	if err := f.c.Delete(context.Background(), baseline); err != nil {
+		t.Fatal(err)
+	}
 	res, got := f.passOf(f.key.Name)
 	if got.Status.Phase != experimentalv1.PhaseFailed || res.RequeueAfter != baselineRecheckInterval {
 		t.Fatalf("phase %s, RequeueAfter %v; want Failed with a recheck", got.Status.Phase, res.RequeueAfter)
+	}
+	wantNotServing(t, got, "SpecInvalid")
+	cond := meta.FindStatusCondition(got.Status.Conditions, experimentalv1.ConditionSpecValid)
+	if cond == nil || cond.Reason != "BaselineSelectorError" {
+		t.Errorf("SpecValid = %+v, want BaselineSelectorError", cond)
+	}
+	if weights := f.weights(); !slices.Equal(weights, []int32{1}) {
+		t.Errorf("weights = %v, want the split withdrawn", weights)
+	}
+	if !f.exists(&appsv1.Deployment{}, f.key.Name) {
+		t.Error("the workload was deleted")
 	}
 
 	back := newBaselinePod("blip-1", got.Spec.BaselineSelector)

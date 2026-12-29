@@ -10,8 +10,8 @@ the experiment file, see the [Experiment file reference](experiment-file.md).
 
 Expo runs a feature branch next to production in the same cluster. An
 `Experiment` resource names the branch and how much production traffic it may
-see. The controller creates the branch's workload, and routes no traffic to it,
-a weighted share of a host's traffic, or a place in the production pool. When
+see. The controller creates the branch's workload, and routes no traffic to it
+or a weighted share of a host's traffic. When
 the experiment ends, because it was disabled, its TTL expired, its branch was
 merged or deleted, or it was deleted, the controller removes what it created and
 undoes any change it made to production routing.
@@ -122,20 +122,19 @@ flowchart TD
   get -- yes --> stopped{disabled, TTL expired,<br/>branch merged or deleted?}
   stopped -- yes --> cleanup[Phase Disabled;<br/>undo routing, then delete<br/>workload, ConfigMap and Service]
   stopped -- no --> validate[Validate cluster names,<br/>target cluster, traffic mode,<br/>image policy, traffic limit,<br/>baseline selector]
-  validate -- invalid --> failed[Phase Failed, SpecValid False;<br/>undo split routing, delete<br/>an all-mode workload]
+  validate -- invalid --> failed[Phase Failed, SpecValid False;<br/>undo split routing]
   validate -- not this cluster --> skip[Remove what it ran here]
   validate -- valid --> legacy[Delete objects under<br/>legacy names]
   legacy --> cm[Apply ConfigMap]
   cm --> wl[Apply Deployment<br/>or StatefulSet]
   wl --> mode{traffic}
   mode -- none --> undo1[Undo split routing]
-  mode -- all --> undo2[Undo split routing;<br/>pods carry baseline labels]
   mode -- split --> conflict{host budget<br/>exceeded?}
   conflict -- yes --> cfail[Phase Failed,<br/>HostBudgetExceeded]
   conflict -- no --> svc[Apply Service] --> podsq{a pod<br/>ready?}
   podsq -- no --> wait[Undo split routing;<br/>Pending, WorkloadNotReady]
   podsq -- yes --> route[Router: weight the host]
-  undo1 & undo2 & route --> running[Phase Running,<br/>Ready condition]
+  undo1 & route --> running[Phase Running,<br/>Ready condition]
   running --> requeue([Requeue at TTL expiry])
 ```
 
@@ -168,8 +167,7 @@ Design choices in the loop:
 - **Spec errors withdraw traffic, then wait; routing errors retry.** A spec
   problem found in validation (unknown cluster, missing baseline pods, an image
   outside the allowed registries, a percentage above the cap) sets `Failed` with
-  a condition, undoes the experiment's split routing, deletes its workload when
-  its pods are in the production pool (`all` mode), and waits for the next
+  a condition, undoes the experiment's split routing, and waits for the next
   change. A running experiment whose spec turns invalid, for example because its
   baseline pods are gone, thus stops taking production traffic. A failure to
   list the baseline pods is not a spec error: it is returned and retried, and
@@ -256,8 +254,8 @@ one named `http`, else the first TCP port, else 8080.
 a running production pod, minus what Kubernetes filled in (node, priority,
 injected token volume, a StatefulSet pod's hostname and subdomain), and runs
 `image` in it when set. Without one it runs a single container with `image`, or
-an image derived from the branch. In all mode the pods also carry the baseline's
-labels, so production Services select them.
+an image derived from the branch. The baseline's labels are not copied, so
+production Services never select the experiment's pods.
 
 ## Traffic routing
 
@@ -265,7 +263,6 @@ labels, so production Services select them.
 |---|---|---|
 | `none` | No user traffic | Nothing is routed; reach the pods directly for testing |
 | `split` | `trafficPercent` of a host's requests, plus requests matching `match` | The traffic router |
-| `all` | A share of the production Service, in proportion to pod count | The pods carry the baseline labels |
 
 ### The traffic router
 
@@ -711,14 +708,12 @@ split appears a little later than the workload.
 
 **A spec error withdraws traffic.** The status of a running experiment whose
 spec turns invalid says `Failed`, and the traffic follows the status: its split
-is undone, and an `all`-mode workload, whose pods production Services select, is
-deleted. A workload that takes no production traffic keeps running, so a typo
-does not throw away pods someone may be inspecting.
+is undone. Its workload keeps running without traffic, so a typo does not throw
+away pods someone may be inspecting.
 
 **Creating an Experiment is a production deploy.** An Experiment can run any
 image, copy a production pod with its service account, environment and Secrets,
-and take a share of a host's requests or join the production pool. Access to
-`experiments` is granted on that basis. A baseline pod that mounts a writable
+and take a share of a host's requests. Access to `experiments` is granted on that basis. A baseline pod that mounts a writable
 persistent volume claim is refused, unless the manager runs with
 `--allow-baseline-claims`: the copy would write to production's data. Three more
 flags narrow it: `--allowed-image-registries`, `--max-traffic-percent` and
@@ -776,13 +771,11 @@ other registries need no code change.
   only by the controller. With the controller gone, remove it by hand after
   restoring the route.
 - **The traffic cap counts the percentage only.** Requests that match `match`
-  reach the experiment whatever the cap, and an `all`-mode experiment's share
-  follows its replica count.
+  reach the experiment whatever the cap.
 - **No grace period for a missing baseline.** When a check finds no pod that
   matches `baselineSelector`, the experiment is withdrawn at once, even if the
-  pods are only being replaced. In `all` mode a delay could leave experiment
-  pods as the only ones that serve production. The experiment runs again within
-  30 seconds of the pods' return.
+  pods are only being replaced. It is routed again within 30 seconds of the
+  pods' return.
 - **The name prefix is not enforced.** The controller accepts an Experiment
   whose name does not start with `experiment-dyn-`, so that existing ones keep
   working. Its objects can then have the same names as other objects in the

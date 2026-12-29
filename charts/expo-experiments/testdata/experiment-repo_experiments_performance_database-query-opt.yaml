@@ -53,7 +53,6 @@ spec:
       labels:
         experiment: "true"
         experiment-name: experiment-syn-database-query-opt
-        app: "database-client"
     spec:
       containers:
       - name: experiment
@@ -73,3 +72,29 @@ spec:
           value: "100"
         - name: LOG_LEVEL
           value: "info"
+---
+# Source: expo-experiments/templates/synced.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: experiment-syn-database-query-opt-canary
+  namespace: production
+  labels:
+    app.kubernetes.io/managed-by: gitops
+    experiment: "true"
+    experiment-name: experiment-syn-database-query-opt
+  annotations:
+    nginx.ingress.kubernetes.io/canary: "true"
+    nginx.ingress.kubernetes.io/canary-weight: "10"
+spec:
+  rules:
+  - host: "db.example.com"
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: experiment-syn-database-query-opt-svc
+            port:
+              number: 80

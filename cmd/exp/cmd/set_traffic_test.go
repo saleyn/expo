@@ -46,12 +46,6 @@ func TestSetTrafficValidation(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name:    "valid all mode",
-			mode:    "all",
-			percent: 0,
-			wantErr: false,
-		},
-		{
 			name:    "invalid mode",
 			mode:    "invalid",
 			percent: 10,
@@ -80,7 +74,6 @@ func TestSetTrafficValidation(t *testing.T) {
 			validModes := map[string]bool{
 				trafficNone:  true,
 				trafficSplit: true,
-				"all":        true,
 			}
 
 			hasErr := !validModes[tt.mode] || tt.percent < 0 || tt.percent > 100

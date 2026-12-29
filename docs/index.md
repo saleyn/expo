@@ -14,7 +14,6 @@ and it disables itself when its TTL expires.
 |---------|---------------------------------------------------------------------------------------|---------------------------------------------------------|
 | `none`  | Runs the experiment isolated, with no user traffic.                                   | Safe testing and integration checks in production.      |
 | `split` | Sends a weighted share (`trafficPercent`) of requests to the experiment, through an ingress-nginx canary Ingress or the production Gateway API `HTTPRoute`. | Gradual rollout with a measured, adjustable exposure.   |
-| `all`   | Adds the experiment's pods to the production Service pool, selected by `baselineSelector`. | Load under full production traffic, side by side. |
 
 A `split` experiment defaults to 1% when `trafficPercent` is not set. Several can
 share a host, and by default they get at most 20% of its traffic together (see
@@ -23,10 +22,7 @@ happens at the edge: the traffic backend decides which external requests go to
 the experiment. Calls that those requests make to other services are not
 weighted. They reach the experiment only if the callee is also serving it, or,
 on the gateway backend, if the experiments share an `experimentGroup` (see
-[tag propagation](tag-propagation.md)). In `all`
-mode there is no weight to set: the share follows from the replica counts. With
-100 production pods and one experiment replica, the experiment gets about 1% of
-the traffic. See the [API reference](api.md#mode-all-shared-pool) for the details.
+[tag propagation](tag-propagation.md)).
 
 ## Try it
 

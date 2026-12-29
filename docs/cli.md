@@ -57,14 +57,14 @@ expo create feature/payment-retry -r 3
 # Canary experiment with 10% traffic split
 expo create feature/auth-upgrade --traffic split --percent 10 --host api.example.com
 
-# Experiment that joins the production pool of pods labelled app=checkout
-expo create feature/cache-v2 --traffic all --baseline app=checkout
+# Canary that copies the pod template of the pods labelled app=checkout
+expo create feature/cache-v2 --traffic split --host cache.example.com --baseline app=checkout
 
 # Experiment with TTL and custom namespace
 expo create feature/db-opt --ttl 7d -n production
 
 # StatefulSet experiment
-expo create feature/cache-service -w StatefulSet -r 2 --traffic all --baseline app=cache-service
+expo create feature/cache-service -w StatefulSet -r 2 --baseline app=cache-service
 ```
 
 **Flags:**
@@ -72,10 +72,10 @@ expo create feature/cache-service -w StatefulSet -r 2 --traffic all --baseline a
 - `-n, --namespace string` - Kubernetes namespace (default: "default")
 - `-w, --workload string` - Workload type: Deployment or StatefulSet (default: "Deployment")
 - `-r, --replicas int32` - Number of pod replicas (default: 1)
-- `--traffic string` - Traffic mode: none, split, or all (default: "none")
+- `--traffic string` - Traffic mode: none or split (default: "none")
 - `--percent int32` - Traffic percentage for split mode (0-100, default: 1)
 - `--host string` - Hostname for canary ingress (required for split mode)
-- `--baseline key=value,...` - Labels of the production pods to copy the pod template from (required for all mode)
+- `--baseline key=value,...` - Labels of the production pods to copy the pod template from
 - `--ttl string` - Time-to-live for auto-cleanup (e.g., "7d", "48h")
 - `--enabled` - Start experiment enabled (default: true)
 
@@ -85,7 +85,6 @@ expo create feature/cache-service -w StatefulSet -r 2 --traffic all --baseline a
 |------|----------|-------------|
 | `none` | Safe testing | Zero user traffic, no production impact |
 | `split` | Canary rollout | Weighted routing through the [traffic backend](api.md#traffic-backends), within the [traffic budget of the host](api.md#traffic-budget-of-a-host) |
-| `all` | Shared pool | Experiment pods join the production Service pool; with N production pods and M replicas the experiment gets about M/(N+M) of the traffic (requires `--baseline`) |
 
 **Branch to Experiment Name Conversion:**
 
@@ -330,9 +329,6 @@ expo set-traffic experiment-dyn-checkout-v2 --mode split --percent 5
 # Increase traffic to 15%
 expo set-traffic experiment-dyn-checkout-v2 --mode split --percent 15
 
-# Switch to production pool
-expo set-traffic experiment-dyn-payment-retry --mode all
-
 # Stop traffic (isolate)
 expo set-traffic experiment-dyn-auth-upgrade --mode none
 ```
@@ -350,9 +346,6 @@ expo set-traffic experiment-dyn-feature-x --mode split --percent 20
 # Monitor metrics...
 # Day 3: Full rollout. Over 20%, the host's operator must raise its traffic budget first
 expo set-traffic experiment-dyn-feature-x --mode split --percent 100
-
-# Or switch to shared pool
-expo set-traffic experiment-dyn-feature-x --mode all
 ```
 
 A share over the [traffic budget of the host](api.md#traffic-budget-of-a-host),
@@ -363,7 +356,7 @@ check it with `expo get` after an increase.
 **Flags:**
 
 - `-n, --namespace string` - Kubernetes namespace (default: "default")
-- `--mode string` - Traffic mode: none, split, or all (default: "split")
+- `--mode string` - Traffic mode: none or split (default: "split")
 - `--percent int32` - Traffic percentage for split mode (0-100). Without it, an
   experiment already in split mode keeps its weight, and one switching into split
   mode starts at 1%
@@ -461,23 +454,6 @@ expo set-traffic experiment-dyn-checkout-v2 --percent 20
 expo set-traffic experiment-dyn-checkout-v2 --percent 100
 
 # 6. After verification, merge branch
-```
-
-### Shared Load Testing
-
-Test new code handling production traffic patterns:
-
-```bash
-# 1. Start with 1 replica in shared pool
-expo create feature/db-opt -r 1 --traffic all --baseline app=db
-
-# 2. Monitor performance and errors
-expo get experiment-dyn-db-opt
-
-# 3. If stable, increase replicas
-kubectl patch experiment experiment-dyn-db-opt --type merge -p '{"spec":{"replicas":3}}'
-
-# 4. After verification, merge
 ```
 
 ### Multi-Day Validation

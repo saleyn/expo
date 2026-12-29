@@ -478,8 +478,6 @@ Creating an Experiment amounts to deploying to production in its namespace:
   (`--default-host-traffic-percent`). `--max-traffic-percent` also caps the
   percentage of each one. Whoever can edit production Ingresses or `HTTPRoute`s
   can raise the budget.
-- In `all` mode the experiment's pods join the production pool, with a share
-  set by their replica count.
 
 Grant `create` and `update` on `experiments` only to people and CI identities
 that may deploy to those namespaces, and set the flags above to the cluster's

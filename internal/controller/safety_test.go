@@ -282,7 +282,7 @@ func TestSpecErrorWithdrawsSplit(t *testing.T) {
 		t.Errorf("weights = %v, want the split withdrawn", got)
 	}
 	if !f.exists(&appsv1.Deployment{}, f.key.Name) {
-		t.Error("a workload outside the production pool was deleted")
+		t.Error("the workload was deleted")
 	}
 }
 
@@ -297,37 +297,6 @@ func TestTrafficLimitIsASpecError(t *testing.T) {
 	cond := meta.FindStatusCondition(f.stored().Status.Conditions, experimentalv1.ConditionSpecValid)
 	if cond == nil || cond.Reason != "TrafficLimitError" {
 		t.Fatalf("SpecValid = %+v, want TrafficLimitError", cond)
-	}
-}
-
-func TestSpecErrorRemovesPooledWorkload(t *testing.T) {
-	selector := map[string]string{testLabelKey: "pooled"}
-	exp := splitExperiment("experiment-dyn-pooled", statusHost, 10)
-	exp.Spec.Traffic = experimentalv1.TrafficModeAll
-	exp.Spec.BaselineSelector = selector
-	baseline := newBaselinePod("pooled-0", selector)
-	f := newSafetyFixture(t, TrafficBackendGateway, exp, interceptor.Funcs{}, baseline)
-	if err := f.pass(); err != nil {
-		t.Fatal(err)
-	}
-	if !f.exists(&appsv1.Deployment{}, f.key.Name) {
-		t.Fatal("no workload for the all-mode experiment")
-	}
-
-	// The production pods go, so the experiment's pods would be all that
-	// the production Service selects.
-	if err := f.c.Delete(context.Background(), baseline); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.pass(); err != nil {
-		t.Fatal(err)
-	}
-	cond := meta.FindStatusCondition(f.stored().Status.Conditions, experimentalv1.ConditionSpecValid)
-	if cond == nil || cond.Reason != "BaselineSelectorError" {
-		t.Fatalf("SpecValid = %+v, want BaselineSelectorError", cond)
-	}
-	if f.exists(&appsv1.Deployment{}, f.key.Name) {
-		t.Error("the workload in the production pool was kept")
 	}
 }
 

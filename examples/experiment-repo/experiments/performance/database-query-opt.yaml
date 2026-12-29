@@ -1,13 +1,15 @@
 # Platform team: database query optimization under production load.
 # Git owns this one (mode: synced): it runs until the file is removed, so it
-# has no ttl, and it joins the production pool of pods labelled app=database-client.
+# has no ttl. It gets a 10% canary share of db.example.com.
 # Owner: platform-team@company.com, #platform-team
 name: database-query-opt
 branch: feature/db-query-optimization
 mode: synced
 workloadType: StatefulSet
 replicas: 3
-traffic: all
+traffic: split
+host: db.example.com
+trafficPercent: 10
 baselineSelector:
   app: database-client
 config:

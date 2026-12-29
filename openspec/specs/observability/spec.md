@@ -107,7 +107,7 @@ emit a series only for experiments in `split` mode.
 - **THEN** `expo_experiment_traffic_percent` for that experiment is `10`
 
 #### Scenario: Non-split experiments have no percentage series
-- **WHEN** an Experiment is in `none` or `all` mode
+- **WHEN** an Experiment is in `none` mode
 - **THEN** no `expo_experiment_traffic_percent` series exists for it
 
 ### Requirement: Pod readiness gauges

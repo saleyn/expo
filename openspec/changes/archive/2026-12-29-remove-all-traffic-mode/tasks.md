@@ -55,7 +55,7 @@
   `docs/experiment-file.md`, `docs/howto-canary.md`, `docs/best-practices.md`,
   `docs/troubleshooting.md` and `docs/helm-values-schema.md`, and verify the
   docs link check passes
-- [ ] 6.3 After archive, edit the Purpose line of
+- [x] 6.3 After archive, edit the Purpose line of
   `openspec/specs/traffic-routing/spec.md` so it names only `none` and `split`,
   and verify `openspec validate --specs --strict` reports no new warning
 

@@ -33,9 +33,9 @@ An `Experiment` resource MUST include the following spec fields:
 - `workloadType` (enum: `Deployment` or `StatefulSet`, required): Type of
   workload to create.
 - `baselineSelector` (map[string]string, optional): Label selector to identify
-  production pods. Used for traffic routing and validation.
-- `traffic` (enum: `none`, `split`, `all`, optional, default `none`): Traffic
-  mode (see traffic-routing spec).
+  production pods. Used for the pod template and validation.
+- `traffic` (enum: `none` or `split`, optional, default `none`): Traffic mode
+  (see traffic-routing spec).
 - `trafficPercent` (integer, optional, default 10): Percentage of traffic for
   `split` mode (0-100).
 - `config` (map[string]string, optional): Configuration key-value pairs as a
@@ -62,6 +62,11 @@ An `Experiment` resource MUST include the following spec fields:
 - **WHEN** a user specifies both `branch` and `image` fields
 - **THEN** the `image` field takes precedence and is used instead of deriving
   from branch
+
+#### Scenario: Experiment resource with traffic all is rejected
+- **WHEN** a user applies an `Experiment` with `traffic: all`
+- **THEN** the API server rejects it, because `all` is not a value of the
+  `traffic` enum
 
 ### Requirement: Experiment status reflects resource state
 
@@ -110,7 +115,7 @@ The CRD schema MUST include OpenAPI validation rules that:
 - Require `branch` and `workloadType` fields.
 - Reject `trafficPercent` values outside 0-100 for `split` mode.
 - Reject `ttl` with invalid duration format.
-- Reject `traffic: split` with no `baselineSelector` or `host`.
+- Reject `traffic: split` with no `host`.
 
 #### Scenario: Valid experiment is accepted
 - **WHEN** a user creates an Experiment with `branch: feature/test` and

@@ -87,36 +87,6 @@ variables or a volume (implementation detail per design.md).
 - **THEN** no ConfigMap is created for the experiment, and one that an earlier
   spec created is deleted
 
-### Requirement: Controller validates single canary per host
-
-When an `Experiment` has `traffic: split`, the controller MUST enforce that only
-one experiment uses `split` mode on the same hostname at a time. If a second
-experiment tries to use `split` on that hostname, the controller SHALL reject
-the reconciliation and set status to `Failed` with a clear error message. The
-older experiment holds the host and MUST keep running. The controller MUST
-reconcile the refused experiment when the host becomes free.
-
-#### Scenario: First canary experiment on a host succeeds
-- **WHEN** an Experiment with `traffic: split` and `host: api.example.com` is
-  created
-- **THEN** the experiment status becomes `Running` and the canary Ingress is
-  created
-
-#### Scenario: Second canary experiment on the same host is rejected
-- **WHEN** a second Experiment with `traffic: split` and `host: api.example.com`
-  is created while the first is active
-- **THEN** the second experiment status becomes `Failed` with message indicating
-  a canary already exists on that host
-- **AND** the first experiment keeps its status and its traffic
-
-#### Scenario: The older experiment cannot use the host
-- **WHEN** the older experiment on a host has a spec error or targets only other clusters
-- **THEN** it does not hold the host, and the newer experiment gets its split
-
-#### Scenario: The host becomes free
-- **WHEN** the experiment that holds the host is disabled or deleted
-- **THEN** the refused experiment is reconciled and its split is written
-
 ### Requirement: Controller implements TTL and automatic cleanup
 
 If an `Experiment` specifies a `ttl`, the controller MUST track the creation
@@ -209,10 +179,11 @@ resources, permission issues), the controller MUST report the error in the
 user understand and fix the issue.
 
 #### Scenario: User sees error when canary conflicts
-- **WHEN** a user creates an Experiment with `traffic: split` while another
-  canary is already active on the same host
-- **THEN** the Experiment status shows `phase: Failed` and message like "Cannot
-  use split mode: another experiment already has canary on api.example.com"
+- **WHEN** a user creates an Experiment with `traffic: split` and
+  `trafficPercent: 10` while others on the same host use 15 of its budget of 20
+- **THEN** the Experiment status shows `phase: Failed` and a message like "Host
+  api.example.com has 15% of its 20% traffic budget in use; this experiment needs
+  10%"
 
 ### Requirement: Controller validates experiment naming convention
 
@@ -391,10 +362,11 @@ successfully created. For `traffic: none` experiments, this condition MUST be
   for Ingress creation" }` until the Ingress is created
 
 #### Scenario: Canary conflict is reported in TrafficRouted
-- **WHEN** a second Experiment with `traffic: split` tries to use the same host
-  as an existing canary
-- **THEN** status shows `conditions: { TrafficRouted: false, message: "Cannot
-  create Ingress: another experiment already has canary on api.example.com" }`
+- **WHEN** an Experiment with `traffic: split` would take its host over the
+  traffic budget
+- **THEN** its `TrafficRouted` condition is `False` with reason
+  `HostBudgetExceeded` and a message with the budget, the share in use and the
+  share that the Experiment needs
 
 ### Requirement: Controller sets Ready status condition
 
@@ -699,3 +671,26 @@ are gone.
   zero
 - **THEN** within 30 seconds `SpecValid` is False with reason
   `BaselineSelectorError` and the experiment's workload is deleted
+
+### Requirement: Controller refuses split Experiments over the host budget
+
+When an Experiment with `traffic: split` would take its host over the traffic
+budget defined in `traffic-routing`, the controller SHALL set its status to
+`Failed` with a clear message, and SHALL remove any split routing it had. The
+Experiments that already route SHALL keep their status and traffic. The
+controller MUST reconcile the refused Experiment when budget becomes free.
+
+#### Scenario: Refusal leaves the others alone
+- **WHEN** an Experiment is refused because the others on its host use the budget
+- **THEN** its phase is `Failed`
+- **AND** the others keep their status and their traffic
+
+#### Scenario: Running experiment raised over the budget
+- **WHEN** the `trafficPercent` of a routing Experiment is raised so that its host
+  would exceed the budget
+- **THEN** the Experiment gets no split traffic, and its share is not capped at the
+  budget
+
+#### Scenario: Experiment that cannot use the host holds no budget
+- **WHEN** an Experiment on a host has a spec error or targets only other clusters
+- **THEN** its `trafficPercent` does not count against the budget of that host

@@ -38,7 +38,7 @@ controller SHALL refuse a second experiment with `match` on a shared host.
   splitter has pods with the earlier configuration
 - **THEN** the weight of the canary Ingress does not rise until those pods are gone
 - **AND** the third has `TrafficRouted=False` with reason `SplitterNotReady` until
-  then, while the others keep their shares
+  then, while the others get no more than their shares
 
 #### Scenario: Second match on a shared host
 - **WHEN** a `split` Experiment with `match` shares a host with one that already

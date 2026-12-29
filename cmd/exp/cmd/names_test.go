@@ -32,7 +32,7 @@ func TestCreateNamesExperimentsKubernetesAccepts(t *testing.T) {
 		}
 	}
 	cmd := NewCreateCmd()
-	cmd.SetArgs([]string{"feature/###", "--dry-run"})
+	cmd.SetArgs([]string{"feature/###", dryRunFlag})
 	cmd.SilenceUsage, cmd.SilenceErrors = true, true
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "no letter or digit") {
 		t.Errorf("a branch that gives no name: %v", err)

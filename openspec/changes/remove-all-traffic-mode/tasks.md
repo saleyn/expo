@@ -61,6 +61,6 @@
 
 ## 7. Integration
 
-- [ ] 7.1 Run `make test-k3d` and verify the end-to-end suite passes with `all`
+- [x] 7.1 Run `make test-k3d` and verify the end-to-end suite passes with `all`
   removed from every spec
 - [x] 7.2 Run `make lint` and verify it reports no issues

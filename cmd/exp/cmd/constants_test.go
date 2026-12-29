@@ -20,3 +20,5 @@ const productionPool = "production"
 const testKeyName = "name"
 
 const testCheckoutBranch = "feature/checkout-v2"
+
+const dryRunFlag = "--dry-run"

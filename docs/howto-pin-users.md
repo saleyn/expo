@@ -216,6 +216,15 @@ Then add the annotation of step 4.
     If the IDs of end users are unique only within a customer, let a proxy that you
     trust join the two, for example `customer42:user1001`.
 
+- **Clients that cannot be recognized.** An API client that sends no user ID and no
+  cookie always gets production, because nothing links a retry to its first attempt.
+  So the experiment gets less than `trafficPercent` of all requests, and is never
+  tested with such clients: if they send half of the requests, 10% becomes about 5%.
+  Browsers get the cookie on their first page load. To include API clients, let a
+  proxy that you trust set the user ID header.
+- **Not on ingress-nginx.** Expo rejects `splitBy: user` on the nginx backend. A
+  canary Ingress has a single header rule, which `match` uses. There, pin the clients
+  that you know with `match`.
 - **One way to split per host.** A split by request would also send users that are
   pinned to production to its experiment. So experiments with a percentage must have
   the same `splitBy` on a host. The later one reports `SplitByConflict`. One with

@@ -74,6 +74,11 @@ expo create feature/cache-service -w StatefulSet -r 2 --baseline app=cache-servi
 - `-r, --replicas int32` - Number of pod replicas (default: 1)
 - `--traffic string` - Traffic mode: none or split (default: "none")
 - `--percent int32` - Traffic percentage for split mode (0-100, default: 1)
+- `--split-by string` - What the percentage is a share of: `request` (default) or
+  `user`, which keeps each user on one side (gateway backend; see
+  [Keep users on one side of a split](howto-pin-users.md))
+- `--select-by-header` - Let requests choose the experiment with the header
+  `x-expo-experiment` (gateway backend)
 - `--host string` - Hostname for canary ingress (required for split mode)
 - `--baseline key=value,...` - Labels of the production pods to copy the pod template from
 - `--ttl string` - Time-to-live for auto-cleanup (e.g., "7d", "48h")
@@ -202,12 +207,14 @@ nearest `config/globals.yaml`, as it does for `expo apply`.
 `--traffic-backend nginx|gateway` names the target cluster's
 [traffic backend](api.md#traffic-backends). A split field that backend cannot
 honor is then an error, as admission would reject it. Without the flag, such a
-field is a warning. Today that field is `experimentGroup`, which only the
-gateway backend honors: `--traffic-backend nginx` rejects it, and lint without
-the flag warns about it. Lint does not know whether the manager runs with
+field is a warning. Today those fields are `experimentGroup`, `selectByHeader` and
+`splitBy: user`, which only the gateway backend honors: `--traffic-backend nginx`
+rejects them, and lint without the flag warns about them. Lint does not know
+whether the manager runs with
 `--group-edge-isolation`, so admission can still reject a file that lint passes.
 A synced entry that sets `experimentGroup` gets a warning too, because no
-controller routes on the group in synced mode.
+controller routes on the group in synced mode. `selectByHeader` and
+`splitBy: user` are errors on a synced entry.
 
 ### List Experiments
 

@@ -31,6 +31,17 @@ const (
 	TrafficModeSplit TrafficMode = "split"
 )
 
+// SplitBy defines what trafficPercent is a share of
+// +kubebuilder:validation:Enum=request;user
+type SplitBy string
+
+const (
+	// SplitByRequest: a share of the requests, each sent to a side on its own
+	SplitByRequest SplitBy = "request"
+	// SplitByUser: a share of the users, who each stay on one side
+	SplitByUser SplitBy = "user"
+)
+
 // DefaultTrafficPercent is the canary weight a split experiment gets when
 // spec.trafficPercent is not set. It is deliberately small: an experiment that
 // names no weight exposes as few users as possible until someone raises it.
@@ -153,6 +164,24 @@ type ExperimentSpec struct {
 	// +optional
 	Match *TrafficMatch `json:"match,omitempty"`
 
+	// SplitBy says what trafficPercent is a share of, in split mode under the
+	// gateway backend. "request" sends each request to a side on its own.
+	// "user" keeps a user on one side: the experiment gets every request of its
+	// share of the users, by the bucket that the edge sets in the header
+	// x-expo-bucket, and none of the others.
+	// +kubebuilder:default=request
+	// +optional
+	SplitBy SplitBy `json:"splitBy,omitempty"`
+
+	// SelectByHeader lets a request to spec.host choose this experiment by
+	// name, with the header x-expo-experiment, in split mode under the gateway
+	// backend. The value is the experiment's name, with or without the
+	// experiment-dyn- prefix. Such requests are outside the traffic budget, and
+	// anyone who can send the header reaches the experiment, so it is off by
+	// default.
+	// +optional
+	SelectByHeader bool `json:"selectByHeader,omitempty"`
+
 	// ExperimentGroup names the group whose experiments share one membership
 	// tag under the gateway backend. Experiments in the same group route on the
 	// same tag, so a request selected into the group at the edge reaches the
@@ -236,6 +265,12 @@ type ExperimentStatus struct {
 	// TrafficServing is the actual traffic percentage being served
 	// +optional
 	TrafficServing string `json:"trafficServing,omitempty"`
+
+	// Buckets lists the user buckets, 0 to 99, that an experiment with
+	// splitBy: user owns on its host, in the order in which it took them.
+	// +listType=atomic
+	// +optional
+	Buckets []int32 `json:"buckets,omitempty"`
 
 	// Conditions represent the current state of the Experiment resource
 	// +listType=map

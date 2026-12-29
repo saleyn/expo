@@ -23,8 +23,8 @@ helm install eg oci://docker.io/envoyproxy/gateway-helm \
 ```
 
 Any conformant implementation works. Weights and exact header matches are Core
-support. Regular-expression header matching, which `match.cookie` uses, is
-Extended support; check your implementation before relying on it.
+support. Regular-expression header matching, which `match.cookie` and
+`splitBy: user` use, is Extended support; check your implementation before relying on it.
 
 ## 2. Route production through an HTTPRoute
 

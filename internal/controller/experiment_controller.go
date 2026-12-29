@@ -405,6 +405,11 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 		}
 		return ctrl.Result{}, r.stop(ctx, exp)
 	}
+	// One that is no longer split by user gives up its buckets. A running one
+	// keeps them otherwise, so its users stay the same.
+	if !experimentalv1.SplitsByUser(&exp.Spec) {
+		exp.Status.Buckets = nil
+	}
 	if exp.Status.Phase == experimentalv1.PhaseDisabled {
 		// The experiment runs again, so why it was stopped no longer
 		// holds.
@@ -441,6 +446,7 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 	if skip {
 		// An experiment that no longer targets this cluster stops
 		// running here. Nothing is left to remove when it never did.
+		exp.Status.Buckets = nil
 		return ctrl.Result{}, r.cleanupResources(ctx, exp)
 	}
 
@@ -700,6 +706,8 @@ func (r *ExperimentReconciler) stop(ctx context.Context, exp *experimentalv1.Exp
 		return err
 	}
 	exp.Status.ObservedGeneration = exp.Generation
+	// After recordDisabled, whose answer holds the stored buckets.
+	exp.Status.Buckets = nil
 	r.recordTrafficBackend(exp)
 	return r.cleanupResources(ctx, exp)
 }
@@ -1282,8 +1290,8 @@ func specRejected(exp *experimentalv1.Experiment) bool {
 
 // hostClaimChanged passes the updates of an Experiment after which another one
 // on the same host may gain or lose it: a new spec, a spec found invalid or
-// valid again, a share of the host taken, changed or given up, or an automatic
-// stop or its end. All but the first change only the status, which no generation
+// valid again, a share of the host or a user bucket taken, changed or given up,
+// or an automatic stop or its end. All but the first change only the status, which no generation
 // shows.
 var hostClaimChanged = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
 	if e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() {
@@ -1291,7 +1299,8 @@ var hostClaimChanged = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) boo
 	}
 	before, ok1 := e.ObjectOld.(*experimentalv1.Experiment)
 	after, ok2 := e.ObjectNew.(*experimentalv1.Experiment)
-	return ok1 && ok2 && (specRejected(before) != specRejected(after) ||
+	return ok1 && ok2 && (!slices.Equal(before.Status.Buckets, after.Status.Buckets) ||
+		specRejected(before) != specRejected(after) ||
 		holdsShare(before) != holdsShare(after) || heldShare(before) != heldShare(after) ||
 		(before.Status.Phase == experimentalv1.PhaseDisabled) != (after.Status.Phase == experimentalv1.PhaseDisabled))
 }}

@@ -407,6 +407,24 @@ controller-chart-check: ## Lint the controller Helm chart (dist/chart), render i
 		echo "a manager.defaultHostTrafficPercent over 50 must fail the render"; exit 1; \
 	fi
 
+EDGE_BUCKETS_CHART_DIR ?= charts/expo-edge-buckets
+
+.PHONY: edge-buckets-chart-check
+edge-buckets-chart-check: ## Lint the chart of the edge filter and render it
+	$(HELM) lint $(EDGE_BUCKETS_CHART_DIR) --strict --set 'targetRefs[0].name=shop'
+	@mkdir -p "$(CHART_RENDER_DIR)"
+	@$(HELM) template check $(EDGE_BUCKETS_CHART_DIR) --namespace shop --set 'targetRefs[0].name=shop' \
+		--set cookie.domain=example.com > "$(CHART_RENDER_DIR)/edge-buckets.yaml"
+	@for want in 'namespace: shop' 'kind: HTTPRoute' 'local USER_ID_HEADER = "x-user-id"' 'Domain=example.com' \
+		'function envoy_on_request'; do \
+		grep -q "$$want" "$(CHART_RENDER_DIR)/edge-buckets.yaml" || { echo "the rendered policy lacks: $$want"; exit 1; }; \
+	done
+	@for bad in 'cookie.maxAge=0' 'cookie.domain=a;b' 'userIdHeader=a b' 'targetRefs=null'; do \
+		if $(HELM) template check $(EDGE_BUCKETS_CHART_DIR) --set 'targetRefs[0].name=shop' --set "$$bad" > /dev/null 2>&1; then \
+			echo "--set $$bad must fail the render"; exit 1; \
+		fi; \
+	done
+
 ##@ Helm Deployment
 
 ## Helm binary to use for deploying the chart (must be on PATH)

@@ -1,0 +1,8 @@
+apiVersion: v2
+name: expo-edge-buckets
+description: >-
+  Gives each user a stable bucket at an Envoy Gateway edge, for Expo experiments
+  with splitBy: user. A Lua filter sets the header x-expo-bucket from a cookie,
+  a hash of a user ID header, or at random on a browser's first page load.
+type: application
+version: 0.1.0

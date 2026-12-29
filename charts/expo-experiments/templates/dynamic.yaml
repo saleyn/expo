@@ -4,6 +4,9 @@ them, so trafficPercent, ttl and enabled stay live. The name is
 experiment-dyn-<name>.
 */ -}}
 {{- $globals := .Values.globals | default dict -}}
+{{- if hasKey $globals "selectByHeader" -}}
+{{- fail "globals cannot set selectByHeader; set it on each experiment" -}}
+{{- end -}}
 {{- range fromJsonArray (include "expo.entries" .) -}}
 {{- /* Entry keys win over globals; the chart-only keys are dropped. */ -}}
 {{- $e := merge (deepCopy .) (omit $globals "name" "branch" "registry" "defaultReplicas" "containerPort" "ingressClassName" "ingressPaths") -}}
@@ -34,6 +37,8 @@ experiment-dyn-<name>.
 {{- with $e.targetClusters -}}{{- $_ := set $spec "targetClusters" . -}}{{- end -}}
 {{- with $e.baselineSelector -}}{{- $_ := set $spec "baselineSelector" . -}}{{- end -}}
 {{- with $e.match -}}{{- $_ := set $spec "match" . -}}{{- end -}}
+{{- with $e.splitBy -}}{{- $_ := set $spec "splitBy" . -}}{{- end -}}
+{{- with $e.selectByHeader -}}{{- $_ := set $spec "selectByHeader" . -}}{{- end -}}
 {{- with $e.experimentGroup -}}{{- $_ := set $spec "experimentGroup" . -}}{{- end -}}
 {{- with $e.image -}}{{- $_ := set $spec "image" . -}}{{- end -}}
 {{- if hasKey $e "disableOnMerge" -}}{{- $_ := set $spec "disableOnMerge" $e.disableOnMerge -}}{{- end -}}

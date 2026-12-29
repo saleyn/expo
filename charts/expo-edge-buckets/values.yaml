@@ -1,0 +1,29 @@
+# Install this chart in the namespace of the routes. Envoy Gateway must allow Lua
+# (extensionApis.enableLua: true); otherwise it answers every request of the
+# targets with status 500.
+
+# The routes, or Gateways, whose requests get a bucket. Name single routes first:
+# a mistake then affects these only. A policy that targets a route replaces one
+# on its Gateway, so a route with an EnvoyExtensionPolicy of its own gets no
+# bucket from a policy on the Gateway.
+targetRefs: []
+# - kind: HTTPRoute
+#   name: shop
+
+# The request header with the user's ID, in any format. It must be set by a party
+# you trust, before this filter runs. Empty: buckets come from the cookie only.
+userIdHeader: x-user-id
+
+# The cookie that keeps a browser in its bucket. It holds the bucket only.
+cookie:
+  # Lifetime in seconds. When it expires, the browser may change sides, so it
+  # should outlive an experiment.
+  maxAge: 2592000
+  # Set it to share the bucket among subdomains, for example example.com.
+  domain: ""
+
+# Where the chart looks up whether Lua is allowed. The check is skipped when the
+# ConfigMap cannot be read, and with helm template.
+envoyGateway:
+  namespace: envoy-gateway-system
+  configMap: envoy-gateway-config

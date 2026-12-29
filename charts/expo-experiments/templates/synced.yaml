@@ -21,6 +21,12 @@ experiment-syn-<name>, and ttl does not apply, because Git owns the lifetime.
 {{- if and (ne $traffic "none") (ne $traffic "split") -}}
 {{- fail (printf "experiment %q: traffic must be none or split, got %q" $short $traffic) -}}
 {{- end -}}
+{{- if eq (toString $e.splitBy) "user" -}}
+{{- fail (printf "experiment %q: splitBy: user needs mode dynamic" $short) -}}
+{{- end -}}
+{{- if $e.selectByHeader -}}
+{{- fail (printf "experiment %q: selectByHeader needs mode dynamic" $short) -}}
+{{- end -}}
 {{- if and (eq $traffic "split") (not $e.host) -}}
 {{- fail (printf "experiment %q: traffic split needs a host" $short) -}}
 {{- end }}

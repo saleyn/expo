@@ -66,6 +66,8 @@ Each experiment in an `experiments/*.yaml` file MUST include:
 - **`trafficPercent`** (integer, 0-100, default: from globals): Traffic percentage for split mode
 - **`host`** (string, required if traffic=split): Hostname that split mode weights; the production Ingress or HTTPRoute serves it
 - **`match`** (object, optional, split only): Header or cookie rule that pins requests to the experiment. See [Match Rules](experiment-file.md#match-rules)
+- **`splitBy`** (enum: `request`, `user`, default: `request`): `user` makes `trafficPercent` a share of the users, who each stay on one side. `user` needs dynamic mode and the gateway backend. See [Keep users on one side of a split](howto-pin-users.md)
+- **`selectByHeader`** (boolean, default: false, dynamic mode and the gateway backend only): Requests can choose the experiment by name. Set it on each experiment; `globals` cannot set it
 - **`baselineSelector`** (object, optional): Labels of the production pods whose template the experiment copies
 - **`experimentGroup`** (string, optional, dynamic mode and the gateway backend only): Experiments in one group share a membership tag across services. See [Tag Propagation](tag-propagation.md)
 - **`config`** (object, optional): Key-value configuration pairs as a ConfigMap
@@ -93,6 +95,7 @@ Experiments in synced mode are rendered as standard Kubernetes objects. Git is t
 **Mode-specific notes:**
 - `ttl` field is **not rendered** (Git owns expiry via deletion)
 - `experimentGroup` is **not rendered** (no controller routes on the group; `expo lint` warns)
+- `splitBy: user` and `selectByHeader` **fail the render** (they need the controller)
 - Traffic dial is **static** (requires Git commit to change)
 - Cleanup is **manual** (delete the experiment spec from Git)
 - Works with any GitOps tool (ArgoCD, Flux, Kargo, etc.)
@@ -192,6 +195,9 @@ When using `expo lint` or `expo create --dry-run`, mode-aware validation applies
 - If `experimentGroup` is set: warning that it is ignored, because tag
   propagation needs the controller
 
+**Synced mode errors:**
+- If `splitBy: user` or `selectByHeader: true` is set: both need the controller
+
 **Dynamic mode:**
 - Validates that `ttl` format is correct (e.g., `7d`, `48h`)
 - Validates that `trafficPercent` is 0-100
@@ -276,6 +282,13 @@ Teams can add JSON schema validation to their Helm chart to validate the mode fi
           "ttl": {
             "type": "string",
             "pattern": "^[0-9]+(d|h|m|s)$"
+          },
+          "splitBy": {
+            "type": "string",
+            "enum": ["request", "user"]
+          },
+          "selectByHeader": {
+            "type": "boolean"
           },
           "experimentGroup": {
             "type": "string",

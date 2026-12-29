@@ -38,6 +38,8 @@ type CreateOptions struct {
 	DryRun         bool
 	Config         map[string]string
 	Baseline       map[string]string
+	SelectByHeader bool
+	SplitBy        string
 }
 
 // NewCreateCmd creates the create command
@@ -60,7 +62,7 @@ func NewCreateCmd() *cobra.Command {
 
 Example:
   expo create feature/checkout-v2
-  expo create feature/payment-retry -r 2 --traffic split --percent 10
+  expo create feature/payment-retry -r 2 --traffic split --percent 10 --host api.example.com
   expo create feature/cache-v2 --traffic split --host cache.example.com --baseline app=checkout`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -79,6 +81,11 @@ Example:
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", opts.DryRun, "Validate the experiment and print it without creating it")
 	cmd.Flags().StringToStringVar(&opts.Baseline, "baseline", opts.Baseline,
 		"Labels of the production pods to copy the pod template from (key=value,...)")
+	cmd.Flags().StringVar(&opts.SplitBy, "split-by", opts.SplitBy,
+		"What --percent is a share of: request, or user to keep each user on one side "+
+			"(split mode, gateway backend; default request)")
+	cmd.Flags().BoolVar(&opts.SelectByHeader, "select-by-header", opts.SelectByHeader,
+		"Let requests choose the experiment by name with the x-expo-experiment header (split mode, gateway backend)")
 
 	return cmd
 }
@@ -134,6 +141,8 @@ func runCreate(branch string, opts *CreateOptions) error {
 		}
 		exp.Spec.Host = &opts.Host
 		exp.Spec.TrafficPercent = &opts.TrafficPercent
+		exp.Spec.SelectByHeader = opts.SelectByHeader
+		exp.Spec.SplitBy = experimentalv1.SplitBy(opts.SplitBy)
 	}
 
 	if len(opts.Baseline) > 0 {

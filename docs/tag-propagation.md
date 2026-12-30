@@ -125,7 +125,7 @@ Set `enabled: false`, or delete the experiment. Expo restores the edge route and
 removes the tag rules from the internal route:
 
 ```bash
-expo disable checkout-v2 -n shop
+expo disable experiment-dyn-checkout-v2 -n shop
 # or delete it
 kubectl delete experiment experiment-dyn-checkout-v2 -n shop
 ```

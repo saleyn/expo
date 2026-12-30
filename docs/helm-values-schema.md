@@ -7,7 +7,7 @@ This document describes the Helm values schema for declaring experiments that ca
 This page covers the values file for the Helm chart. The complete key list for
 both the values file and `expo apply` is in the [Experiment File Reference](experiment-file.md).
 
-Teams declare experiments in a Helm values file, typically `experiments/*.yaml`, as described in the [article](https://aleynikov.org/blog/2026-12-19-experimentation-pods.md). Each experiment may set a `mode` field that determines how Helm renders it. When it is unset, the mode comes from `globals.mode`, and then from the default, `dynamic`:
+Teams declare experiments in a Helm values file, typically `experiments/*.yaml`, as described in the [article](https://aleynikov.org/2026/12/19/experimentation-pods/). Each experiment may set a `mode` field that determines how Helm renders it. When it is unset, the mode comes from `globals.mode`, and then from the default, `dynamic`:
 
 - **`mode: synced`** → renders as plain Kubernetes objects (Deployment, Service, Ingress) for ArgoCD to sync declaratively
 - **`mode: dynamic`** → renders as an `Experiment` CR for Expo to reconcile with live traffic dial and TTL
@@ -47,11 +47,8 @@ before the experiment file. The chart-only keys are ignored by `expo apply`.
 
 ## Experiment Schema
 
-Each experiment in an `experiments/*.yaml` file MUST include:
-
 ### Required Fields
 
-- **`name`** (string): Unique experiment identifier (e.g., `checkout-v2`). Used to generate pod names and resource names.
 - **`branch`** (string): Git branch name or image tag identifier (e.g., `feature/checkout-v2`).
 
 ### Mode Field
@@ -60,6 +57,7 @@ Each experiment in an `experiments/*.yaml` file MUST include:
 
 ### Optional Fields
 
+- **`name`** (string, default: derived from `branch`): Unique short name (e.g., `checkout-v2`), from which the resource names are made. See [Name Derivation](experiment-file.md#name-derivation)
 - **`replicas`** (integer, default: from globals): Number of pod replicas
 - **`workloadType`** (enum: `Deployment`, `StatefulSet`, default: from globals): Workload type to create
 - **`traffic`** (enum: `none`, `split`, default: from globals): Traffic routing mode
@@ -70,7 +68,7 @@ Each experiment in an `experiments/*.yaml` file MUST include:
 - **`selectByHeader`** (boolean, default: false, dynamic mode and the gateway backend only): Requests can choose the experiment by name. Set it on each experiment; `globals` cannot set it
 - **`baselineSelector`** (object, optional): Labels of the production pods whose template the experiment copies
 - **`experimentGroup`** (string, optional, dynamic mode and the gateway backend only): Experiments in one group share a membership tag across services. See [Tag Propagation](tag-propagation.md)
-- **`config`** (object, optional): Key-value configuration pairs as a ConfigMap
+- **`config`** (object, optional): Key-value settings. Synced entries get them as environment variables, dynamic ones as files under `/etc/config`. See [Experiment Configuration](config-overrides.md)
 - **`enabled`** (boolean, default: true): Whether the experiment is active
 - **`ttl`** (string, optional, e.g., `"7d"`, `"48h"`): Time-to-live for the experiment (dynamic mode only)
 - **`targetClusters`** (array of strings, optional): List of cluster names where the experiment runs. Dynamic entries only: the synced template does not render it, so choose clusters for synced entries in the GitOps tool
@@ -86,9 +84,10 @@ Experiments in synced mode are rendered as standard Kubernetes objects. Git is t
 
 **Rendered resources:**
 - `Deployment` or `StatefulSet` (based on workloadType)
-- `ConfigMap` (if config is present)
-- `Service` (if traffic mode requires it)
+- `Service`, and a headless `Service` for a `StatefulSet`
 - `Ingress` (if traffic=split)
+
+There is no `ConfigMap`: `config` becomes environment variables of the container.
 
 **Ownership labels:** `app.kubernetes.io/managed-by: gitops` (or GitOps-tool-specific labels)
 
@@ -230,7 +229,7 @@ metadata:
 {{- end }}
 ```
 
-See the [article](https://aleynikov.org/blog/2026-12-19-experimentation-pods.md) for complete Helm template examples.
+See [`charts/expo-experiments/templates`](https://github.com/saleyn/expo/tree/main/charts/expo-experiments/templates) for the complete templates.
 
 ## Validation
 
@@ -281,7 +280,7 @@ Teams can add JSON schema validation to their Helm chart to validate the mode fi
           },
           "ttl": {
             "type": "string",
-            "pattern": "^[0-9]+(d|h|m|s)$"
+            "pattern": "^([0-9]+(\\.[0-9]+)?d|([0-9]+(\\.[0-9]+)?(h|ms|m|s|us|µs|ns))+)$"
           },
           "splitBy": {
             "type": "string",
@@ -297,7 +296,7 @@ Teams can add JSON schema validation to their Helm chart to validate the mode fi
             "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
           }
         },
-        "required": ["name", "branch"]
+        "required": ["branch"]
       }
     }
   }

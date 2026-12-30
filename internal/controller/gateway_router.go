@@ -273,6 +273,7 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 	}
 	byUser := experimentalv1.SplitsByUser(&exp.Spec)
 	owned := exp.Status.Buckets
+	var lost []string
 	if err := g.update(ctx, target, func(rt *gatewayv1.HTTPRoute) error {
 		if err := checkSplitTarget(rt, exp); err != nil {
 			return err
@@ -281,7 +282,11 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 		// The others keep the share they have. One that is stopped or gone
 		// may still be on the route until its own pass. The budget no longer
 		// counts it, so it goes now.
-		splits := slices.DeleteFunc(removeSplits(rt, exp), func(s routeSplit) bool {
+		splits, restored := removeSplits(rt, exp)
+		// A rewritten rule is not reported here: its new weights become the
+		// recorded ones below, so nothing is lost.
+		lost = restored.lost
+		splits = slices.DeleteFunc(splits, func(s routeSplit) bool {
 			return !slices.ContainsFunc(members, func(m *experimentalv1.Experiment) bool {
 				return m.Name == s.Experiment && holdsShare(m)
 			})
@@ -308,6 +313,7 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 	}); err != nil {
 		return err
 	}
+	g.r.reportRestoreSkipped(ctx, exp, lost)
 	if err := g.updateInternalRoute(ctx, internal, exp, ready); err != nil {
 		return err
 	}
@@ -416,10 +422,7 @@ func (g *gatewayRouter) restoreEarlierRoutes(ctx context.Context,
 			continue
 		}
 		if weightedBy(route, exp) {
-			if err := g.update(ctx, route, func(rt *gatewayv1.HTTPRoute) error {
-				stripSplit(rt, exp)
-				return nil
-			}); err != nil {
+			if err := g.restoreRoute(ctx, route, exp); err != nil {
 				return err
 			}
 		}
@@ -593,6 +596,21 @@ func (g *gatewayRouter) CleanupSplit(ctx context.Context, exp *experimentalv1.Ex
 	return g.cleanupRoutes(ctx, routes.Items, exp)
 }
 
+// restoreRoute writes route without the split of exp, and reports what it could
+// not put back.
+func (g *gatewayRouter) restoreRoute(ctx context.Context, route *gatewayv1.HTTPRoute,
+	exp *experimentalv1.Experiment) error {
+	var skipped []string
+	if err := g.update(ctx, route, func(rt *gatewayv1.HTTPRoute) error {
+		skipped = stripSplit(rt, exp)
+		return nil
+	}); err != nil {
+		return err
+	}
+	g.r.reportRestoreSkipped(ctx, exp, skipped)
+	return nil
+}
+
 // cleanupRoutes restores each of routes that exp weighted and removes the tag
 // rules exp added to internal routes. Other routes are left alone.
 func (g *gatewayRouter) cleanupRoutes(ctx context.Context, routes []gatewayv1.HTTPRoute,
@@ -601,10 +619,7 @@ func (g *gatewayRouter) cleanupRoutes(ctx context.Context, routes []gatewayv1.HT
 		route := &routes[i]
 		switch {
 		case weightedBy(route, exp):
-			if err := g.update(ctx, route, func(rt *gatewayv1.HTTPRoute) error {
-				stripSplit(rt, exp)
-				return nil
-			}); err != nil {
+			if err := g.restoreRoute(ctx, route, exp); err != nil {
 				return err
 			}
 		case routeRole(route) == tagRoleInternal && hasTagRules(route, exp):
@@ -713,15 +728,34 @@ func experimentRefIndex(refs []gatewayv1.HTTPBackendRef, service, namespace stri
 }
 
 // stripSplit undoes exp's change to route and leaves the splits of the other
-// experiments on it, whose production backends then share what exp had.
-func stripSplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) {
-	splits := removeSplits(route, exp)
+// experiments on it, whose production backends then share what exp had. It
+// returns a message for each part of the route that is not as it was before the
+// splits, because another writer changed the route.
+func stripSplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) []string {
+	splits, restored := removeSplits(route, exp)
+	skipped := slices.Concat(restored.lost, restored.rewritten)
 	if err := applySplits(route, splits); err != nil {
 		// Someone changed the route so that it cannot take the others any
 		// more. It is the platform's route now, and their own passes, which
-		// the change to the route starts, report the error.
-		return
+		// the change to the route starts, report the error to them.
+		names := make([]string, len(splits))
+		for i, s := range splits {
+			names[i] = s.Experiment
+		}
+		skipped = append(skipped, fmt.Sprintf("HTTPRoute %s can no longer take the splits of %s, so they "+
+			"are off it too: %v", route.Name, strings.Join(names, ", "), err))
 	}
+	return skipped
+}
+
+// restoreReport says which rules of a route did not get their recorded weights
+// back, one message per rule.
+type restoreReport struct {
+	// lost are the rules whose original weights nothing tells any more.
+	lost []string
+	// rewritten are the rules that another writer took the experiments off
+	// and gave other weights. They keep them.
+	rewritten []string
 }
 
 // removeSplits undoes every split of route and returns those of the experiments
@@ -730,10 +764,11 @@ func stripSplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) {
 // weights of each rule that still refers to an experiment Service, wherever it
 // is in the route now, moves the tag strip back from the refs to the rule, and
 // drops the record. A rule another writer rewrote in between keeps what they
-// wrote. A record of another experiment in the format of an earlier release is
+// wrote, which the report says. A record of another experiment in the format of an earlier release is
 // left alone, with what that experiment has on the route. A split by user is not
 // returned when the platform owner has withdrawn annotationEdgeBuckets.
-func removeSplits(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) []routeSplit {
+func removeSplits(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) ([]routeSplit, restoreReport) {
+	var report restoreReport
 	rec := readSplitRecord(route)
 	foreign := rec.heldByEarlierRelease(exp)
 	if foreign {
@@ -769,7 +804,13 @@ func removeSplits(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) []
 		}
 		if refs, share, found := productionRefs(rule.BackendRefs, services, route.Namespace); found {
 			rule.BackendRefs = refs
-			restorer.restore(i, &rule, share)
+			if !restorer.restore(i, &rule, share) {
+				report.lost = append(report.lost, fmt.Sprintf("HTTPRoute %s rule %d did not get its original weights "+
+					"back, because they cannot be told any more; check its weights", route.Name, len(rules)))
+			}
+		} else if restorer.rewritten(&rule) {
+			report.rewritten = append(report.rewritten, fmt.Sprintf("HTTPRoute %s rule %d keeps the backends and "+
+				"weights that another writer gave it", route.Name, len(rules)))
 		}
 		rules = append(rules, rule)
 	}
@@ -781,7 +822,7 @@ func removeSplits(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) []
 	if len(route.Annotations) == 0 {
 		route.Annotations = nil
 	}
-	return others
+	return others, report
 }
 
 // productionRefs returns refs without those to the experiment services, and the
@@ -858,10 +899,32 @@ func newWeightRestorer(rec *splitRecord, route *gatewayv1.HTTPRoute, services []
 // A rule that a key identifies takes its recorded weights. For any other, the
 // weights in the route tell what they were, because the split only scaled them;
 // see unscaledWeights. The entry at the rule's position is used when they do
-// not, as they cannot at 100 percent, where every production weight is 0.
-func (w *weightRestorer) restore(i int, rule *gatewayv1.HTTPRouteRule, share int32) {
+// not, as they cannot at 100 percent, where every production weight is 0. It
+// returns false when nothing tells the original weights.
+func (w *weightRestorer) restore(i int, rule *gatewayv1.HTTPRouteRule, share int32) bool {
+	if len(rule.BackendRefs) == 0 {
+		return true // Another writer left no production backend to weight.
+	}
+	saved := w.originals(i, rule, share)
+	restored := saved != nil
+	if saved == nil && !slices.ContainsFunc(rule.BackendRefs, func(ref gatewayv1.HTTPBackendRef) bool {
+		return weightOf(ref) != 0
+	}) {
+		// Nothing tells the weights, and all zero would fail every
+		// request of the rule, so the backends share it equally.
+		saved = make([]*int32, len(rule.BackendRefs))
+	}
+	for j := range saved {
+		rule.BackendRefs[j].Weight = saved[j]
+	}
+	return restored
+}
+
+// originals returns the weights that rule had before the split, or nil when
+// nothing tells them. See restore for the arguments.
+func (w *weightRestorer) originals(i int, rule *gatewayv1.HTTPRouteRule, share int32) []*int32 {
 	if w.rec == nil {
-		return
+		return nil
 	}
 	k, known := w.entry[i]
 	if !known {
@@ -876,19 +939,38 @@ func (w *weightRestorer) restore(i int, rule *gatewayv1.HTTPRouteRule, share int
 			saved = unscaled
 		}
 	}
-	if saved == nil && !slices.ContainsFunc(rule.BackendRefs, func(ref gatewayv1.HTTPBackendRef) bool {
-		return weightOf(ref) != 0
-	}) {
-		// Nothing tells the weights, and all zero would fail every
-		// request of the rule, so the backends share it equally.
-		saved = make([]*int32, len(rule.BackendRefs))
+	return saved
+}
+
+// rewritten reports whether rule, which has no experiment backend, is one that
+// the split weighted and now has weights other than the recorded ones. A rule
+// that has them, as after a GitOps tool reverted the route, needs no restore.
+func (w *weightRestorer) rewritten(rule *gatewayv1.HTTPRouteRule) bool {
+	if w.rec == nil || len(w.rec.Keys) != len(w.rec.Weights) {
+		return false
 	}
-	if saved == nil {
-		return
+	weights := make([]*int32, len(rule.BackendRefs))
+	for j, ref := range rule.BackendRefs {
+		weights[j] = ref.Weight
 	}
-	for j := range rule.BackendRefs {
-		rule.BackendRefs[j].Weight = saved[j]
+	key, entry := ruleKey(rule), -1
+	for k, saved := range w.rec.Weights {
+		if w.taken[k] || saved == nil || w.rec.Keys[k] != key {
+			continue
+		}
+		if sameWeights(saved, weights) {
+			w.taken[k] = true
+			return false
+		}
+		if entry < 0 {
+			entry = k
+		}
 	}
+	if entry < 0 {
+		return false
+	}
+	w.taken[entry] = true
+	return true
 }
 
 // unscaledWeights undoes the scaling of applySplits from the route alone, or
@@ -930,7 +1012,8 @@ func sameWeights(saved, want []*int32) bool {
 // applySplit adds exp to route, next to the experiments that split it already.
 func applySplit(route *gatewayv1.HTTPRoute, exp *experimentalv1.Experiment) error {
 	desired := route.DeepCopy()
-	if err := applySplits(desired, append(removeSplits(desired, exp), routeSplitOf(exp))); err != nil {
+	splits, _ := removeSplits(desired, exp)
+	if err := applySplits(desired, append(splits, routeSplitOf(exp))); err != nil {
 		return err
 	}
 	*route = *desired

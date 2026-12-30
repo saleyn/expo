@@ -60,8 +60,9 @@ kubectl logs -n production -l experiment-name=experiment-dyn-my-feature -f
 ### 3. Traffic Adjustment
 
 ```bash
-# Start at 10% (needs host: in the experiment file)
-expo set-traffic experiment-dyn-my-feature --mode split --percent 10 -n production
+# First set traffic: split, trafficPercent: 10 and host: in the experiment file, and
+# merge it. Argo CD ignores later changes of trafficPercent only, and would revert
+# expo set-traffic --mode.
 
 # Monitor for 2-4 hours, then increase
 expo set-traffic experiment-dyn-my-feature --percent 20 -n production

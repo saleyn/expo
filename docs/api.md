@@ -171,9 +171,9 @@ experiment.
 
 | Field | Value |
 |-------|-------|
-| **True** | Controller is actively reconciling the experiment |
-| **False** | Controller has not reconciled recently (possible outage) |
-| **Watch For** | If ControllerActive=false for >5 minutes, the controller may be down |
+| **True** | The controller has reconciled the experiment |
+| **Reason** | `Reconciling` |
+| **Watch For** | The condition is missing on a new experiment: no controller has picked it up, or the experiment does not target this cluster. The controller never sets it to `False`, so it stays `True` when the controller stops; see [Metrics](metrics.md#upstream-metrics) to watch the controller itself |
 
 ### SpecValid
 
@@ -184,8 +184,8 @@ validation rules.
 |-------|-------|
 | **True** | Experiment name, cluster targeting, baseline selector, and traffic configuration are all valid |
 | **False** | One or more validation checks failed |
-| **Reason** | One of: `Valid`, `NamingConventionError`, `NameError`, `TTLError`, `ClusterTargetingError`, `BaselineSelectorError`, `BaselineVolumeError`, `ImagePolicyError`, `TrafficLimitError` |
-| **Watch For** | SpecValid=false with reason `BaselineSelectorError` means no pods match the selector; `BaselineVolumeError` means the baseline pod mounts a writable persistent volume claim and the manager runs without `--allow-baseline-claims`, or it mounts a volume at `/etc/config` while `config` is set; `ClusterTargetingError` means experiment targets different cluster; `ImagePolicyError` means `image` is outside `--allowed-image-registries`; `TrafficLimitError` means `trafficPercent` is above `--max-traffic-percent`; `TTLError` means `ttl` is not a positive duration; `NameError` means the name is longer than 59 characters (52 for a StatefulSet), so the experiment Service or the StatefulSet's pod names would exceed 63 |
+| **Reason** | One of: `Valid`, `NameError`, `TTLError`, `ClusterTargetingError`, `BaselineSelectorError`, `BaselineVolumeError`, `ImagePolicyError`, `TrafficLimitError` |
+| **Watch For** | SpecValid=false with reason `BaselineSelectorError` means no pods match the selector; `BaselineVolumeError` means the baseline pod mounts a writable persistent volume claim and the manager runs without `--allow-baseline-claims`, or it mounts a volume at `/etc/config` while `config` is set; `ClusterTargetingError` means `targetClusters` names a cluster that is not in `--valid-cluster-names`; `ImagePolicyError` means `image` is outside `--allowed-image-registries`; `TrafficLimitError` means `trafficPercent` is above `--max-traffic-percent`; `TTLError` means `ttl` is not a positive duration; `NameError` means the name is longer than 59 characters (52 for a StatefulSet), so the experiment Service or the StatefulSet's pod names would exceed 63 |
 
 A spec error takes the experiment out of production traffic: its split routing
 is removed. Its workload keeps running without traffic. A failure to list the
@@ -195,6 +195,18 @@ failed because of its baseline is checked every 30 seconds, and recovers when
 the baseline is back. A
 `Failed` experiment still expires at the end of its `ttl`.
 
+The name prefix is not part of these checks. Admission and `expo lint` refuse a name
+that does not start with `experiment-dyn-`, but the controller itself accepts any name.
+
+### ConfigValid
+
+Tells whether the ConfigMap for `config` was written.
+
+| Field | Value |
+|-------|-------|
+| **True** | The ConfigMap is in place, or `config` is empty. Reason `ConfigReady` |
+| **False** | The ConfigMap could not be written. Reason `ConfigMapError`; `ResourcesCreated` is `False` too, with reason `ConfigError` |
+
 ### ResourcesCreated
 
 Indicates whether the Kubernetes resources (ConfigMap, Deployment/StatefulSet)
@@ -203,10 +215,10 @@ have been successfully created.
 | Field | Value |
 |-------|-------|
 | **False (pending)** | Resources being created; no pods running yet |
-| **False (error)** | Resource creation failed (e.g., image not found, quota exceeded) |
+| **False (error)** | The API server refused an object, or an object with its name belongs to something else |
 | **True** | All required resources created. Whether their pods are ready is reported by `Ready` |
 | **Reason** | One of: `CreatingResources`, `ConfigError`, `WorkloadError`, `DeploymentReady` |
-| **Watch For** | Stuck at ResourcesCreated=false with reason `WorkloadError` → check image exists and is pullable |
+| **Watch For** | ResourcesCreated=false with reason `WorkloadError` → the message has the error. An image that cannot be pulled does not show here but in `Ready`, as `PodsNotReady` |
 
 ### TrafficRouted
 
@@ -259,6 +271,21 @@ traffic.
 
 The controller emits a Kubernetes Event when the status or reason of
 `TrafficRouted` changes. `kubectl describe experiment <name>` lists them.
+
+### RestoreSkipped
+
+Under the gateway backend, tells that a production `HTTPRoute` did not get back all
+that it had before the experiment, because someone else changed it meanwhile. The
+condition is absent when nothing was skipped.
+
+| Field | Value |
+|-------|-------|
+| **True** | The message names the route, the rule and what was left. It also names other experiments that the changed route cannot take any more |
+| **Reason** | `RouteChanged` |
+| **Watch For** | Check the weights of the rule. See [What happens to the route when an experiment ends](howto-gateway-backend.md#what-happens-to-the-route-when-an-experiment-ends) |
+
+It does not affect `Ready`. It stays until the experiment is started again, and a
+warning Event with the reason `RestoreSkipped` has the same message.
 
 ### Ready
 
@@ -629,8 +656,9 @@ would get no traffic. The controller edits the production route instead:
 - The original weights are recorded in the route's
   `expo.aleynikov.org/split` annotation. When the experiment is disabled,
   expires, is deleted or leaves split mode, the controller removes its backends
-  and rules and restores those weights. A rule that someone else rewrote in the
-  meantime keeps their version.
+  and rules and restores those weights. A rule whose backends someone else replaced
+  in the meantime keeps their version. A restore that is not complete is reported in
+  [`RestoreSkipped`](#restoreskipped).
 
 Gateway API caps a weight at 1,000,000, and a route at 16 rules with fewer than 128
 matches in total. A rule whose weights already sum above 10,000, or an experiment

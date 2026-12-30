@@ -547,7 +547,7 @@ Use dynamic mode when experiments are short-lived, dialed by hand, and expected
 to expire on their own. Use synced mode when experiments are long-lived, rarely
 adjusted, and the audit trail matters. Expo complements [Argo
 Rollouts](https://argoproj.github.io/argo-rollouts/) rather than replacing it —
-see the [article](https://aleynikov.org/blog/2026-12-19-experimentation-pods.md)
+see the [article](https://aleynikov.org/2026/12/19/experimentation-pods/)
 for the full comparison.
 
 

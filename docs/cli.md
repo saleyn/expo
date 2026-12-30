@@ -7,7 +7,7 @@ The `expo` command-line tool provides an easy way to manage experiments without 
 Download a prebuilt binary from the latest release (no Go needed). Binaries are
 published for Linux and macOS (amd64 and arm64), and for Windows (amd64 and arm64,
 as `.exe` files). On Windows, see the PowerShell example in the
-[README](https://github.com/saleyn/expo#install-the-exp-cli):
+[README](https://github.com/saleyn/expo#install-the-expo-cli):
 ```bash
 curl -fsSL -o expo https://github.com/saleyn/expo/releases/latest/download/expo-linux-amd64
 chmod +x expo
@@ -83,6 +83,7 @@ expo create feature/cache-service -w StatefulSet -r 2 --baseline app=cache-servi
 - `--baseline key=value,...` - Labels of the production pods to copy the pod template from
 - `--ttl string` - Time-to-live for auto-cleanup (e.g., "7d", "48h")
 - `--enabled` - Start experiment enabled (default: true)
+- `--dry-run` - Validate the experiment without creating it
 
 **Traffic Modes:**
 
@@ -253,7 +254,7 @@ NAME                          PHASE    ENABLED  TRAFFIC     PODS  TTL  EXPIRES  
 ----                          -----    -------  -------     ----  ---  -------                  ---
 experiment-dyn-checkout-v2    Running  yes      none        2/2   5d   2026-12-28 09:15:00 EST  2d
 experiment-dyn-payment-retry  Running  yes      split(10%)  3/3   10d  2027-01-01 17:40:00 EST  5d
-experiment-dyn-auth-upgrade   Running  yes      all         1/1   3d   2026-12-26 11:02:00 EST  1d
+experiment-dyn-auth-upgrade   Running  yes      split(5%)   1/1   3d   2026-12-26 11:02:00 EST  1d
 ```
 
 `ENABLED` is `no` when `enabled` is `false`, and also when the TTL has ended or the
@@ -400,7 +401,9 @@ expo disable experiment-dyn-auth-upgrade -n production --force
 
 - `-n, --namespace string` - Kubernetes namespace (default: "default")
 - `-f, --force` - Skip confirmation prompt
-- `--aliases` - Shorter commands: `stop`, `cleanup`
+
+**Aliases:** `expo stop` and `expo cleanup` do the same. `expo list` has the alias
+`ls`, and `expo enable` has `start`.
 
 ### Enable Experiment
 
@@ -502,8 +505,11 @@ kubectl get deployment -n expo-system
 # Check experiment status
 expo get <name>
 
-# Verify NGINX Ingress is running
+# nginx backend: verify that ingress-nginx is running
 kubectl get deployment -n ingress-nginx
+
+# gateway backend: verify that the production route is accepted
+kubectl describe httproute <route> -n <namespace>
 
 # Check error conditions
 expo get <name> -o json | grep -A 5 "conditions"
@@ -524,29 +530,9 @@ kubectl delete experiment <name> -n <namespace>
 
 ## Configuration
 
-### Setting Default Namespace
-
-Create `~/.config/exp/config.yaml`:
-
-```yaml
-namespace: production
-```
-
-Then commands use `production` as default:
-
-```bash
-expo list              # Lists in production namespace
-expo get experiment-dyn-checkout-v2   # Gets from production namespace
-```
-
-### Setting Default Output Format
-
-Add to config:
-
-```yaml
-namespace: production
-output: json          # Default to JSON output
-```
+The CLI has no configuration file. It uses the current context of your kubeconfig,
+or of the file that `KUBECONFIG` names, as `kubectl` does. The namespace is
+`default` unless you pass `-n`; the namespace of the context is not used.
 
 ## Tips & Best Practices
 

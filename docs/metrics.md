@@ -50,14 +50,14 @@ reading one pod.
 | `expo_admission_reviews_total` | counter | `result`, `reason` | Experiment admission reviews, one increment each. |
 | `expo_traffic_backend_info` | gauge | `backend` | Traffic backend in effect, set once at startup. Always `1`. |
 
-`expo_build_info` is exported as well. It holds the version, and it is described
-in [Architecture](architecture.md#deployment).
+`expo_build_info` is exported as well. It is a gauge that is always `1`, and its
+`version` label holds the version of the manager.
 
 #### Auto-disable reasons
 
 - `ttl`: the TTL expired. This series has no `provider` label, so it is empty.
-- `merge`: a pull request or merge request was closed and the Experiment has
-  `disableOnMerge: true`.
+- `merge`: a pull request or merge request was merged and the Experiment has
+  `disableOnMerge: true`. One that is closed without merging does not count.
 - `branch_delete`: a push deleted the branch the Experiment runs.
 
 An Experiment that is already disabled does not count again. The `provider`
@@ -84,12 +84,12 @@ deliveries.
 | `denied` | `name` | The name does not start with `experiment-dyn-`, or, on create, is longer than 59 characters (52 for a StatefulSet). |
 | `denied` | `traffic_mode` | The traffic mode is not `none` or `split`. |
 | `denied` | `traffic_prereq` | A `split` Experiment has no `host`. |
-| `denied` | `unsupported_field` | A split field is not supported by the active traffic backend. |
+| `denied` | `unsupported_field` | A split field is not supported by the active traffic backend, `experimentGroup` is set without `--group-edge-isolation`, `baselineSelector` is not a valid label selector, or an experiment named `production` sets `selectByHeader`. |
 | `denied` | `policy` | `spec.image` is outside `--allowed-image-registries`, or `trafficPercent` is above `--max-traffic-percent`. |
 | `denied` | `ttl` | `spec.ttl` is not a positive duration. |
 | `denied` | `workload_type` | The workload type is not `Deployment` or `StatefulSet`. |
 | `denied` | `cluster` | A `targetClusters` entry is not a configured cluster name. |
-| `denied` | `unmarshal` | The object could not be decoded. |
+| `denied` | `unmarshal` | The object could not be decoded, so no other check ran. |
 
 A review can fail several checks. Its `reason` is the first check that failed,
 in the order above.
@@ -168,6 +168,13 @@ Experiments whose traffic routing is refused:
 ```promql
 expo_experiment_condition{type="TrafficRouted", status="false"}
   unless on (namespace, experiment) expo_experiment_info{phase="Disabled"}
+```
+
+Experiments that ended while someone else had changed the production route, so that
+[not all of it was put back](howto-gateway-backend.md#when-something-was-not-put-back):
+
+```promql
+expo_experiment_condition{type="RestoreSkipped", status="true"}
 ```
 
 Running experiments whose pods do not all run the current spec:

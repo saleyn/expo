@@ -74,6 +74,10 @@ const (
 	ConditionResourcesCreated = "ResourcesCreated"
 	ConditionTrafficRouted    = "TrafficRouted"
 	ConditionReady            = "Ready"
+	// ConditionRestoreSkipped is True when the controller took the experiment
+	// off a production route, and the route is not as it was before. It is
+	// absent otherwise, and goes when the experiment starts again.
+	ConditionRestoreSkipped = "RestoreSkipped"
 )
 
 // ExperimentSpec defines the desired state of Experiment

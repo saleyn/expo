@@ -69,7 +69,7 @@ flowchart LR
 |---|---|---|
 | `Experiment` CRD | `api/v1` | The API: spec (branch, workload, traffic, lifecycle) and status (phase, conditions) |
 | Experiment reconciler | `internal/controller` | Turns each Experiment into its workload and routing, and removes them when it ends |
-| Traffic router | `internal/controller/traffic_router.go`, `canary.go`, `gateway_router.go` | The data plane behind split mode, chosen once per manager |
+| Traffic router | `internal/controller/traffic_router.go`, `canary.go`, `splitter.go`, `gateway_router.go` | The data plane behind split mode, chosen once per manager |
 | Git webhook server | `internal/webhook` | Disables experiments when their branch is deleted or merged |
 | `expo` CLI | `cmd/exp` | Lints and applies experiment files, and drives running experiments |
 | `expo-experiments` chart | `charts/expo-experiments` | Renders experiment files for GitOps |
@@ -172,7 +172,7 @@ Design choices in the loop:
   change. A running experiment whose spec turns invalid, for example because its
   baseline pods are gone, thus stops taking production traffic. A failure to
   list the baseline pods is not a spec error: it is returned and retried, and
-  nothing is withdrawn. A host conflict sets `Failed` and waits. An error while
+  nothing is withdrawn. A share over the host's budget sets `Failed` and waits. An error while
   applying objects or routing, including a configuration error such as
   `NoMatchingRoute`, is returned and retried with a delay that grows to one
   minute, which is also how late the end of the `ttl` of a failing or waiting
@@ -193,9 +193,10 @@ Design choices in the loop:
 
 ### Conditions and phases
 
-The status carries the phase and five conditions: `ControllerActive`,
-`SpecValid`, `ResourcesCreated`, `TrafficRouted` and `Ready`, each with a reason
-and message. `Ready` is true when the others are and the pods are healthy: the
+The status carries the phase and six conditions: `ControllerActive`,
+`SpecValid`, `ConfigValid`, `ResourcesCreated`, `TrafficRouted` and `Ready`, each
+with a reason and message. A seventh, `RestoreSkipped`, appears only when a
+production route did not get back all that it had. `Ready` is true when the others are and the pods are healthy: the
 rollout of the current spec is complete and the desired pods are ready. It is
 checked on every pass, so it also turns false again. The controller emits an
 Event when the status or reason of `TrafficRouted` changes. The [API
@@ -503,7 +504,7 @@ sequenceDiagram
   Rec->>API: status Running, Ready once the pods are
   Dev->>API: expo set-traffic --percent 15
   API-->>Rec: spec changed
-  Rec->>DP: weight 25
+  Rec->>DP: weight 15
   Git->>Hook: pull request merged (signed)
   Hook->>API: status.autoDisabled (disableOnMerge)
   API-->>Rec: status changed
@@ -568,12 +569,12 @@ Each layer catches what it can see, as early as possible.
 
 | Layer | Runs | Catches |
 |---|---|---|
-| `expo lint` | Before commit or in CI | Unknown keys, name prefixes and length, mode, required fields, positive durations, split without host, all without baselineSelector; warnings for settings that have no effect |
+| `expo lint` | Before commit or in CI | Unknown keys, name prefixes and length, mode, required fields, positive durations, split without host; warnings for settings that have no effect |
 | `expo apply` | Before the write | Unknown keys, `apiVersion` or `kind` in the file, missing branch, name prefixes, mode, `clusters` with `targetClusters`; refuses synced entries |
-| Chart render | `helm template`, GitOps sync | Name prefixes, mode, split without host, all without baselineSelector |
+| Chart render | `helm template`, GitOps sync | Name prefixes, mode, traffic mode, split without host |
 | CRD schema | API server | Types, enums, ranges |
 | Admission | API server, when installed | The spec checks, name length and TTL, plus the cluster's image registries and traffic cap |
-| Reconciler | Every pass | Name length, TTL, cluster names and targeting, image registries, traffic cap, baseline pods present, host conflicts, fields the backend cannot honor, routing limits |
+| Reconciler | Every pass | Name length, TTL, cluster names and targeting, image registries, traffic cap, baseline pods present, the traffic budget of the host, one `splitBy` per host, fields the backend cannot honor, routing limits |
 
 The admission validator (`internal/webhook/admission.go`) runs the same spec
 checks at admission time. The manager serves it at `/validate-experiment` on the
@@ -617,8 +618,8 @@ flowchart LR
   kz & helm --> crd[CRD experiments.expo.aleynikov.org]
 ```
 
-Both install paths deploy the same manager, RBAC and CRD; the Helm chart is
-generated from the kustomize output by the kubebuilder Helm plugin. The manager
+Both install paths deploy the same manager, RBAC and CRD; see
+[Kustomize and Helm](#kustomize-and-helm) for how they relate. The manager
 needs RBAC for the objects it owns, `update` on `experiments/finalizers`, and,
 for the gateway backend, `get`, `list`, `watch`, `update` and `patch` on
 `httproutes`, but not `create` or `delete`, and `get`, `list` and `watch` on
@@ -692,14 +693,17 @@ route would receive no traffic. Gateway API breaks ties between equal routes in
 favour of the older one, and the production route is older. Editing its weights
 and rules makes the split work with any conforming implementation. The cost is
 that Expo now writes to an object it does not own, so it keeps a record of the
-original state (the `expo.aleynikov.org/split` annotation) and restores it
-exactly when the experiment ends. A GitOps tool that reverts the route has to
+original state (the `expo.aleynikov.org/split` annotation) and restores it when
+the experiment ends. A GitOps tool that reverts the route has to
 ignore those fields.
 
-**The restore is conditional.** Restore puts a weight back only when the
-experiment's backend is still present and the rule count matches the record. If
-another writer changed the route, Expo leaves that change alone instead of
-overwriting it.
+**The restore goes by the rule, not by its position.** The record has a hash of
+each rule's matches, so a rule that another controller inserts, removes or moves
+does not shift weights onto the wrong rule. A rule that no longer has the
+experiment's backend was rewritten by someone else, and keeps what they wrote. What
+could not be put back is reported in the condition `RestoreSkipped` and in an Event.
+[What happens to the route when an experiment ends](howto-gateway-backend.md#what-happens-to-the-route-when-an-experiment-ends)
+has every case.
 
 **A deleted Experiment restores the route before it goes.** The production route
 is not owned, so Kubernetes garbage collection cannot clean it up, and it would

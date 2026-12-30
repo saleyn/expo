@@ -38,6 +38,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -316,12 +317,62 @@ func (r *ExperimentReconciler) persistStatus(ctx context.Context, exp *experimen
 	if err := r.Status().Update(ctx, exp); err != nil {
 		if apierrors.IsConflict(err) {
 			logf.FromContext(ctx).V(1).Info("Conflict updating status, will retry", "experiment", exp.Name)
+			if err := r.keepRestoreSkipped(ctx, exp, before); err != nil {
+				return ctrl.Result{}, err
+			}
 			return ctrl.Result{RequeueAfter: time.Second}, nil
 		}
 		return ctrl.Result{}, err
 	}
 	r.emitTrafficEvent(exp, before)
 	return ctrl.Result{}, nil
+}
+
+// reportRestoreSkipped says in the status of exp, in an Event and in the log
+// which parts of a production route were not put back. Nothing in skipped means
+// that all were, and changes nothing. The Event is not left to persistStatus,
+// since only this pass knows: the next one finds a route without the experiment.
+// An experiment that is gone from the API server has only the log.
+func (r *ExperimentReconciler) reportRestoreSkipped(ctx context.Context, exp *experimentalv1.Experiment, skipped []string) {
+	if len(skipped) == 0 {
+		return
+	}
+	message := strings.Join(skipped, "; ")
+	logf.FromContext(ctx).Info("Did not restore all of the production route", "experiment", exp.Name,
+		"details", message)
+	setCondition(&exp.Status, experimentalv1.ConditionRestoreSkipped, metav1.ConditionTrue, reasonRouteChanged, message)
+	if r.Recorder != nil && exp.UID != "" {
+		r.Recorder.Eventf(exp, nil, corev1.EventTypeWarning, experimentalv1.ConditionRestoreSkipped, "RestoreRoute",
+			"%s", eventNote(message))
+	}
+}
+
+// keepRestoreSkipped stores a RestoreSkipped condition that is new since before
+// on the latest version of exp, after a conflict made the pass lose its status.
+// Every other field is computed again by the next pass, but not this one.
+func (r *ExperimentReconciler) keepRestoreSkipped(ctx context.Context, exp *experimentalv1.Experiment,
+	before *experimentalv1.ExperimentStatus) error {
+	now := meta.FindStatusCondition(exp.Status.Conditions, experimentalv1.ConditionRestoreSkipped)
+	old := meta.FindStatusCondition(before.Conditions, experimentalv1.ConditionRestoreSkipped)
+	if now == nil || (old != nil && old.Message == now.Message) {
+		return nil
+	}
+	return client.IgnoreNotFound(retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		latest := &experimentalv1.Experiment{}
+		if err := r.reader().Get(ctx, client.ObjectKeyFromObject(exp), latest); err != nil {
+			return err
+		}
+		meta.SetStatusCondition(&latest.Status.Conditions, *now)
+		return r.Status().Update(ctx, latest)
+	}))
+}
+
+// eventNote shortens message to what the API server takes as an Event note.
+func eventNote(message string) string {
+	if len(message) > maxEventNote {
+		return strings.ToValidUTF8(message[:maxEventNote], "")
+	}
+	return message
 }
 
 // keepTransitionTimes gives each condition in after its transition time from
@@ -358,11 +409,7 @@ func (r *ExperimentReconciler) emitTrafficEvent(exp *experimentalv1.Experiment, 
 	if now.Status != metav1.ConditionTrue {
 		eventType = corev1.EventTypeWarning
 	}
-	note := now.Message
-	if len(note) > maxEventNote {
-		note = strings.ToValidUTF8(note[:maxEventNote], "")
-	}
-	r.Recorder.Eventf(exp, nil, eventType, now.Reason, "RouteTraffic", "%s", note)
+	r.Recorder.Eventf(exp, nil, eventType, now.Reason, "RouteTraffic", "%s", eventNote(now.Message))
 }
 
 // recordTrafficBackend records the backend in effect in the status. It drops a
@@ -415,6 +462,7 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 		// holds.
 		exp.Status.Phase = ""
 		exp.Status.Message = ""
+		meta.RemoveStatusCondition(&exp.Status.Conditions, experimentalv1.ConditionRestoreSkipped)
 	}
 
 	// Recorded for every pass, not only a successful one: a tool that waits
@@ -818,7 +866,7 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 	exp.Status.Traffic.Route = nil
 
 	// Outside split mode, undo any split routing left from an earlier spec, so
-	// switching to none or all stops weighting the host.
+	// switching to none stops weighting the host.
 	if traffic != experimentalv1.TrafficModeSplit {
 		router := r.trafficRouter()
 		if err := router.CleanupSplit(ctx, exp); err != nil {

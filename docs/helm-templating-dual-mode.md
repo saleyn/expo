@@ -20,8 +20,8 @@ helm template expo charts/expo-experiments -f examples/apply/canary.yaml
 Synced entries render as `experiment-syn-<name>` Deployments, Services and,
 for split traffic, a canary Ingress. Dynamic entries render as
 `experiment-dyn-<name>` Experiment resources. The chart checks the same rules as
-`expo lint`: a name must not carry a prefix, split needs a host, all needs a
-`baselineSelector`, and mode must be `synced` or `dynamic`. `make chart-check`
+`expo lint`: a name must not carry a prefix, split needs a host, and mode must be
+`synced` or `dynamic`. `make chart-check`
 lints the chart, renders every example, and lints the dual-mode examples and
 the example experiment repository with `expo`.
 `make chart-golden` compares the rendered output of each example with the saved
@@ -252,7 +252,8 @@ experiments/
 └── auth-upgrade.yaml           # Another experiment
 ```
 
-The templates come from `charts/expo-experiments`, not from this repository.
+The templates come from `charts/expo-experiments` in the Expo repository, so the
+repository with your experiments holds none.
 [`examples/experiment-repo`](https://github.com/saleyn/expo/tree/main/examples/experiment-repo)
 is a full example, with an Argo CD ApplicationSet that renders each file as
 its own Application.

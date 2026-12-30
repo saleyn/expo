@@ -185,7 +185,7 @@ match:
 - On the nginx backend, one of the experiments that share a host can set `match`.
 - The cookie rule names a cookie. ingress-nginx routes a request to the canary when that cookie's value is `always`.
 - `trafficPercent` applies to the requests that do not match. See
-  [Api reference](api.md) for the limitation.
+  [the API reference](api.md#mode-split-manual-canary) for the limitation.
 
 ### Image
 
@@ -234,7 +234,7 @@ in the table below.
 |---|---|
 | Unknown key | `expo apply`, `expo lint` |
 | `apiVersion` or `kind` present | `expo apply` |
-| `branch` missing | `expo apply`, chart |
+| `branch` missing | `expo apply`, `expo lint`, the API server, chart |
 | Name carries a prefix | `expo apply`, `expo lint`, chart |
 | Name with characters other than lowercase letters, digits and `-` | `expo apply`, `expo lint`, admission webhook on create, chart |
 | `baselineSelector` with a key or value that is not a valid label, or an empty value | `expo apply`, `expo lint`, admission webhook |
@@ -242,8 +242,8 @@ in the table below.
 | `mode: synced` | refused by `expo apply`. Render it with the chart. |
 | `clusters` and `targetClusters` together | `expo apply` |
 | `traffic: split` without `host` | `expo lint`, admission webhook, chart |
-| Invalid `traffic` | `expo lint`, the API server, chart |
-| Invalid `workloadType` | admission webhook |
+| Invalid `traffic` | `expo apply`, `expo lint`, the API server, chart |
+| Invalid `workloadType` | `expo apply`, `expo lint`, the API server |
 | `ttl` not a positive duration | `expo lint`, admission webhook, reconciler (`TTLError`) |
 | Rendered dynamic name over 59 characters, or 52 for a StatefulSet | `expo lint`, admission webhook, reconciler (`NameError`) |
 | `ttl` on a synced entry | `expo lint` warning. The chart ignores it. |

@@ -195,6 +195,7 @@ Someone can also edit a rule while an experiment is on it:
 | Its matches are changed | Its original weights, which Expo computes back from the scaled ones | Only if that is not possible |
 | A backend is added or removed next to the experiment's | The edit, but the other backends keep the weights that the split had scaled up, such as 90 for 1 | Yes |
 | The rule is deleted | It stays deleted | No |
+| The annotation `expo.aleynikov.org/split` is deleted | The scaled weights. If all of them are 0, because the experiment had 100%, each backend gets an equal share | Yes |
 
 While an experiment runs, Expo sees an edit within seconds. A rule with replaced
 backends then gets the experiment again, on top of the new weights, which are from

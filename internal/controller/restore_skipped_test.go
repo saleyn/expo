@@ -351,3 +351,23 @@ func TestDeletedExperimentReportsSkippedRestore(t *testing.T) {
 		}
 	}
 }
+
+// TestLostRecordAtFullShare deletes the record of an experiment that has all of
+// the traffic, when every production weight on the route is 0. Production must
+// not stay at 0, which would fail every request, whatever its weights were.
+func TestLostRecordAtFullShare(t *testing.T) {
+	exp := splitExperiment(skippedOne, statusHost, 100)
+	route := routeOf(weightedRule("/x", 2, 3), weightedRule("/", -1))
+	mustApply(t, route, exp)
+	if got := weightsOf(route)[0]; !slices.Equal(got, []int32{0, 0, 500}) {
+		t.Fatalf("weights = %v at 100 percent", got)
+	}
+	route.Annotations = nil
+	skipped := stripSplit(route, exp)
+	if got := weightsOf(route); !slices.EqualFunc(got, [][]int32{{-1, -1}, {-1}}, slices.Equal) {
+		t.Errorf("weights = %v, want an equal share for each backend", got)
+	}
+	if len(skipped) != 2 {
+		t.Errorf("report = %q, want one message per rule", skipped)
+	}
+}

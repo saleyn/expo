@@ -8,6 +8,8 @@
   with a test that rewrites the route between an active split and its cleanup
 - [x] 1.3 Keep the condition over a status conflict, and verify with a test that
   makes the write fail
+- [x] 1.4 Give production equal weights instead of 0 when the record is deleted at 100
+  percent, and verify with a test that fails without the fix
 
 ## 2. Documentation
 

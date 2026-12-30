@@ -905,8 +905,26 @@ func (w *weightRestorer) restore(i int, rule *gatewayv1.HTTPRouteRule, share int
 	if len(rule.BackendRefs) == 0 {
 		return true // Another writer left no production backend to weight.
 	}
+	saved := w.originals(i, rule, share)
+	restored := saved != nil
+	if saved == nil && !slices.ContainsFunc(rule.BackendRefs, func(ref gatewayv1.HTTPBackendRef) bool {
+		return weightOf(ref) != 0
+	}) {
+		// Nothing tells the weights, and all zero would fail every
+		// request of the rule, so the backends share it equally.
+		saved = make([]*int32, len(rule.BackendRefs))
+	}
+	for j := range saved {
+		rule.BackendRefs[j].Weight = saved[j]
+	}
+	return restored
+}
+
+// originals returns the weights that rule had before the split, or nil when
+// nothing tells them. See restore for the arguments.
+func (w *weightRestorer) originals(i int, rule *gatewayv1.HTTPRouteRule, share int32) []*int32 {
 	if w.rec == nil {
-		return false
+		return nil
 	}
 	k, known := w.entry[i]
 	if !known {
@@ -921,18 +939,7 @@ func (w *weightRestorer) restore(i int, rule *gatewayv1.HTTPRouteRule, share int
 			saved = unscaled
 		}
 	}
-	restored := saved != nil
-	if saved == nil && !slices.ContainsFunc(rule.BackendRefs, func(ref gatewayv1.HTTPBackendRef) bool {
-		return weightOf(ref) != 0
-	}) {
-		// Nothing tells the weights, and all zero would fail every
-		// request of the rule, so the backends share it equally.
-		saved = make([]*int32, len(rule.BackendRefs))
-	}
-	for j := range saved {
-		rule.BackendRefs[j].Weight = saved[j]
-	}
-	return restored
+	return saved
 }
 
 // rewritten reports whether rule, which has no experiment backend, is one that

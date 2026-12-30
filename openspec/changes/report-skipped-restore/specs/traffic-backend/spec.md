@@ -9,7 +9,9 @@ leaving the route as it was before the experiment. Rules that another writer
 added, removed or reordered in the meantime SHALL NOT change which weights a rule
 gets back. A rule whose backends another writer replaced in the meantime, without
 those of experiments, SHALL be left as that writer left it. A rule in which only
-weights were changed SHALL get the recorded weights back.
+weights were changed SHALL get the recorded weights back. A restore SHALL NOT leave
+every production backend of a rule at weight 0: when nothing tells the original
+weights, each backend SHALL get an equal share.
 
 #### Scenario: Route is restored on disable
 - **WHEN** a `split` Experiment that weighted a production route is disabled
@@ -37,6 +39,11 @@ weights were changed SHALL get the recorded weights back.
 - **WHEN** another writer changes only the weights of a weighted rule and the
   Experiment is then disabled
 - **THEN** the rule has the weights it had before the experiment
+
+#### Scenario: The record is deleted at 100 percent
+- **WHEN** an Experiment has 100 percent of a route, someone deletes the split
+  annotation, and the Experiment is then disabled
+- **THEN** the production backends of each rule have equal weights above 0
 
 ## ADDED Requirements
 

@@ -231,10 +231,8 @@ func (r *ExperimentReconciler) withdrawShare(ctx context.Context,
 	if at == "" {
 		return 0, nil
 	}
-	since, err := time.Parse(time.RFC3339, at)
-	if err != nil {
-		return 0, fmt.Errorf("failed to read %s of Service %s: %w", annotationWithdrawnAt, service.Name, err)
-	}
+	// Without an error, since withdrawnAt replaces a record that is not a time.
+	since, _ := time.Parse(time.RFC3339, at)
 	// A time in the future, from another clock, must not hold the pods for
 	// longer than the drain time.
 	drain := r.externalRouterDrain()

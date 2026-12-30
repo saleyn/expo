@@ -29,6 +29,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -603,6 +604,71 @@ func TestPodsStayWhenTheShareCannotBeWithdrawn(t *testing.T) {
 		if err := h.pass(); !errors.Is(err, errAPI) || !h.exists(&experimentalv1.Experiment{}, splitA) {
 			t.Errorf("%s: pass after deletion = %v, want %v with the Experiment kept", name, err, errAPI)
 		}
+	}
+}
+
+// TestFailedReadsWhileLoweringTheShare fails the reads that follow the decision
+// to send no traffic. The pass must report it and leave the pods.
+func TestFailedReadsWhileLoweringTheShare(t *testing.T) {
+	isShare := func(name string, obj client.Object) bool {
+		_, ok := obj.(*corev1.Service)
+		return ok && name == splitA+"-svc"
+	}
+	isIngress := func(_ string, obj client.Object) bool { _, ok := obj.(*networkingv1.Ingress); return ok }
+	for _, tc := range []struct {
+		name   string
+		change func(*experimentalv1.Experiment)
+		fails  func(name string, obj client.Object) bool
+		// share is what the Service publishes after the failed pass.
+		share string
+	}{
+		{"0 percent, published share", setPercent(0), isShare, "10"},
+		{"disable, routing of the cluster", disable, isIngress, noShare},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fail := false
+			exp := externalExperiment(splitA, 10)
+			funcs := interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey,
+				obj client.Object, opts ...client.GetOption) error {
+				if fail && tc.fails(key.Name, obj) {
+					return errAPI
+				}
+				return c.Get(ctx, key, obj, opts...)
+			}}
+			h := &sharedHost{newSafetyFixture(t, TrafficBackendNginx, exp, funcs, readyWorkload(exp))}
+			clock := h.useClock()
+			h.wantReason("serving", splitA, reasonDelegated)
+			h.change(splitA, tc.change)
+			fail = true
+			if err := h.pass(); !errors.Is(err, errAPI) {
+				t.Errorf("pass = %v, want %v", err, errAPI)
+			}
+			fail = false
+			if got := h.service(splitA).Annotations[annotationTrafficPercent]; got != tc.share {
+				t.Errorf("published share after the failure = %q, want %q", got, tc.share)
+			}
+			if !h.exists(&appsv1.Deployment{}, splitA) {
+				t.Error("the pods are gone")
+			}
+			withdrawn := clock.Format(time.RFC3339)
+			h.try(splitA)
+			h.wantShare("after the reads succeed", splitA, noShare, withdrawn)
+		})
+	}
+}
+
+// TestForeignWorkloadOfTheOtherType checks that a workload that Expo does not
+// own is not taken for the former one, so that the share stays.
+func TestForeignWorkloadOfTheOtherType(t *testing.T) {
+	exp := externalExperiment(splitA, 10)
+	foreign := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: splitA, Namespace: exp.Namespace}}
+	h := &sharedHost{newSafetyFixture(t, TrafficBackendNginx, exp, interceptor.Funcs{}, readyWorkload(exp), foreign)}
+	for _, when := range []string{"first pass", "second pass"} {
+		h.wantReason(when, splitA, reasonDelegated)
+		h.wantShare(when, splitA, "10", "")
+	}
+	if !h.exists(&appsv1.StatefulSet{}, splitA) {
+		t.Error("the foreign StatefulSet was deleted")
 	}
 }
 

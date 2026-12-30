@@ -106,6 +106,13 @@ spec:
         {{- end }}
         - --default-host-traffic-percent={{ $percent }}
         {{- end }}
+        {{- if not (kindIs "invalid" .Values.manager.externalRouterDrain) }}
+        {{- $drain := toString .Values.manager.externalRouterDrain }}
+        {{- if hasPrefix "-" $drain }}
+        {{- fail (printf "manager.externalRouterDrain must be 0 or more, got %s" $drain) }}
+        {{- end }}
+        - --external-router-drain={{ $drain }}
+        {{- end }}
         {{- range .Values.manager.args }}
         - {{ tpl . $ }}
         {{- end }}

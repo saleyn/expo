@@ -116,6 +116,12 @@ type ExperimentReconciler struct {
 	// applied records the last apply of each owned object, so unchanged objects
 	// are not applied again on every pass.
 	applied appliedTracker
+	// ExternalRouterDrain is the --external-router-drain setting: how long the
+	// pods of an experiment with router: external stay after its share became
+	// 0. Nil means DefaultExternalRouterDrain.
+	ExternalRouterDrain *time.Duration
+	// now overrides the clock of the drain time. Tests set it.
+	now func() time.Time
 	// podsReady overrides the check that the experiment has a ready pod.
 	// Router tests that run no workload set it.
 	podsReady func(context.Context, *experimentalv1.Experiment) bool
@@ -283,18 +289,22 @@ func (r *ExperimentReconciler) ensureFinalizer(ctx context.Context, exp *experim
 // finalize undoes the split routing of an experiment that is being deleted,
 // then removes routingFinalizer so Kubernetes deletes the experiment and the
 // objects it owns. The routing goes first, so no route sends traffic to the
-// experiment Service once it is gone.
+// experiment Service once it is gone. An external router gets the drain time to
+// leave.
 func (r *ExperimentReconciler) finalize(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 	r.applied.forget(client.ObjectKeyFromObject(exp))
 	if !controllerutil.ContainsFinalizer(exp, routingFinalizer) {
 		return ctrl.Result{}, nil
 	}
-	router := r.trafficRouter()
-	if err := router.CleanupSplit(ctx, exp); err != nil {
-		log.Error(err, "Failed to remove split routing of deleted Experiment",
-			"experiment", exp.Name, "backend", router.Name())
+	drain, err := r.withdrawRouting(ctx, exp)
+	if err != nil {
+		log.Error(err, "Failed to remove split routing of deleted Experiment", "experiment", exp.Name)
 		return ctrl.Result{}, err
+	}
+	if drain > 0 {
+		log.Info("Waiting for the external router to leave deleted Experiment", "experiment", exp.Name, "wait", drain)
+		return ctrl.Result{RequeueAfter: drain}, nil
 	}
 	patch := client.MergeFrom(exp.DeepCopy())
 	controllerutil.RemoveFinalizer(exp, routingFinalizer)
@@ -415,7 +425,7 @@ func (r *ExperimentReconciler) emitTrafficEvent(exp *experimentalv1.Experiment, 
 // recordTrafficBackend records the backend in effect in the status. It drops a
 // route recorded earlier when the experiment no longer weights one.
 func (r *ExperimentReconciler) recordTrafficBackend(exp *experimentalv1.Experiment) {
-	backend := r.trafficRouter().Name()
+	backend := r.routerFor(exp).Name()
 	if exp.Status.Traffic == nil {
 		exp.Status.Traffic = &experimentalv1.TrafficStatus{}
 	}
@@ -450,7 +460,7 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 		if _, err := r.handleTTLExpiration(ctx, exp); err != nil {
 			return ctrl.Result{}, err
 		}
-		return ctrl.Result{}, r.stop(ctx, exp)
+		return r.stop(ctx, exp)
 	}
 	// One that is no longer split by user gives up its buckets. A running one
 	// keeps them otherwise, so its users stay the same.
@@ -495,7 +505,7 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 		// An experiment that no longer targets this cluster stops
 		// running here. Nothing is left to remove when it never did.
 		exp.Status.Buckets = nil
-		return ctrl.Result{}, r.cleanupResources(ctx, exp)
+		return r.drainAndCleanup(ctx, exp)
 	}
 
 	if msg := experimentalv1.NameTooLong(exp.Name, exp.Spec.WorkloadType); msg != "" {
@@ -537,6 +547,15 @@ func (r *ExperimentReconciler) reconcileExperiment(ctx context.Context, exp *exp
 
 	// All validations passed, set SpecValid=true
 	setCondition(&exp.Status, experimentalv1.ConditionSpecValid, metav1.ConditionTrue, "Valid", "Experiment specification is valid")
+
+	drain, err := r.drainBeforeReplacing(ctx, exp)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if drain > 0 {
+		result, err := r.requeueIfTTLSet(ctx, exp)
+		return within(result, drain), err
+	}
 
 	if err := r.reconcileResources(ctx, exp, baselinePods); err != nil {
 		if errors.Is(err, errHostBudget) {
@@ -642,11 +661,8 @@ func (r *ExperimentReconciler) failBaseline(ctx context.Context, exp *experiment
 // without traffic, so a spec error does not throw away a running workload that
 // someone may be inspecting.
 func (r *ExperimentReconciler) withdrawTraffic(ctx context.Context, exp *experimentalv1.Experiment) error {
-	router := r.trafficRouter()
-	if err := router.CleanupSplit(ctx, exp); err != nil {
-		return fmt.Errorf("%s backend: %w", router.Name(), err)
-	}
-	return nil
+	_, err := r.withdrawRouting(ctx, exp)
+	return err
 }
 
 // workloadTemplate returns the experiment's workload and its pod template from
@@ -738,7 +754,7 @@ func (r *ExperimentReconciler) handleTTLExpiration(ctx context.Context, exp *exp
 
 // stop records the Disabled phase of an experiment that must not run and
 // removes its resources.
-func (r *ExperimentReconciler) stop(ctx context.Context, exp *experimentalv1.Experiment) error {
+func (r *ExperimentReconciler) stop(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
 	logf.FromContext(ctx).Info("Experiment is disabled, cleaning up resources", "experiment", exp.Name)
 	message := exp.Status.Message
 	switch {
@@ -751,13 +767,33 @@ func (r *ExperimentReconciler) stop(ctx context.Context, exp *experimentalv1.Exp
 		message = ""
 	}
 	if _, err := r.recordDisabled(ctx, exp, message); err != nil {
-		return err
+		return ctrl.Result{}, err
 	}
 	exp.Status.ObservedGeneration = exp.Generation
 	// After recordDisabled, whose answer holds the stored buckets.
 	exp.Status.Buckets = nil
 	r.recordTrafficBackend(exp)
-	return r.cleanupResources(ctx, exp)
+	return r.drainAndCleanup(ctx, exp)
+}
+
+// drainAndCleanup takes the experiment out of traffic and removes its
+// resources. When an external router may still send requests, the resources
+// stay, and the result asks for another pass at the end of the drain time.
+func (r *ExperimentReconciler) drainAndCleanup(ctx context.Context, exp *experimentalv1.Experiment) (ctrl.Result, error) {
+	drain, err := r.withdrawShare(ctx, exp)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if drain == 0 {
+		return ctrl.Result{}, r.cleanupResources(ctx, exp)
+	}
+	if err := r.withdrawTraffic(ctx, exp); err != nil {
+		return ctrl.Result{}, err
+	}
+	stopServing(exp)
+	logf.FromContext(ctx).Info("Waiting for the external router to leave Experiment",
+		"experiment", exp.Name, "wait", drain)
+	return ctrl.Result{RequeueAfter: drain}, nil
 }
 
 // recordDisabled stores the Disabled phase with message, and reports whether
@@ -868,9 +904,8 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 	// Outside split mode, undo any split routing left from an earlier spec, so
 	// switching to none stops weighting the host.
 	if traffic != experimentalv1.TrafficModeSplit {
-		router := r.trafficRouter()
-		if err := router.CleanupSplit(ctx, exp); err != nil {
-			log.Error(err, "Failed to remove split routing", "backend", router.Name())
+		if err := r.leaveSplitMode(ctx, exp); err != nil {
+			log.Error(err, "Failed to remove split routing")
 			setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, reasonTrafficError,
 				fmt.Sprintf("Failed to remove split routing: %v", err))
 			return err
@@ -903,8 +938,7 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		if used+trafficShare(exp) > limit.percent {
 			// A split written before the host ran out of budget must not
 			// stay beside the routing of the others.
-			router := r.trafficRouter()
-			if err := router.CleanupSplit(ctx, exp); err != nil {
+			if err := r.refuseTraffic(ctx, exp); err != nil {
 				return fmt.Errorf("failed to remove split routing over the host budget: %w", err)
 			}
 			stopServing(exp)
@@ -941,7 +975,7 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 			// route starts to list the host. A Failed experiment must
 			// not keep taking traffic, so that is undone here.
 			if !waitingReasons[reason] && !nothingToUndoReasons[reason] {
-				if undoErr := r.trafficRouter().CleanupSplit(ctx, exp); undoErr != nil {
+				if undoErr := r.withdrawTraffic(ctx, exp); undoErr != nil {
 					err = errors.Join(err, fmt.Errorf("failed to remove split routing: %w", undoErr))
 				} else {
 					stopServing(exp)
@@ -972,11 +1006,8 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 		setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, reason, condMessage)
 		return err
 	}
-	message := fmt.Sprintf("Traffic routing configured for mode: %s", traffic)
-	if traffic == experimentalv1.TrafficModeSplit {
-		message += fmt.Sprintf(" (backend: %s)", r.trafficRouter().Name())
-	}
-	setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionTrue, "TrafficReady", message)
+	reason, message := r.describeRouting(exp)
+	setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionTrue, reason, message)
 
 	return nil
 }
@@ -1339,8 +1370,8 @@ func specRejected(exp *experimentalv1.Experiment) bool {
 // hostClaimChanged passes the updates of an Experiment after which another one
 // on the same host may gain or lose it: a new spec, a spec found invalid or
 // valid again, a share of the host or a user bucket taken, changed or given up,
-// or an automatic stop or its end. All but the first change only the status, which no generation
-// shows.
+// another router, or an automatic stop or its end. All but the first change
+// only the status, which no generation shows.
 var hostClaimChanged = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
 	if e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() {
 		return true
@@ -1350,6 +1381,7 @@ var hostClaimChanged = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) boo
 	return ok1 && ok2 && (!slices.Equal(before.Status.Buckets, after.Status.Buckets) ||
 		specRejected(before) != specRejected(after) ||
 		holdsShare(before) != holdsShare(after) || heldShare(before) != heldShare(after) ||
+		routedExternally(before) != routedExternally(after) ||
 		(before.Status.Phase == experimentalv1.PhaseDisabled) != (after.Status.Phase == experimentalv1.PhaseDisabled))
 }}
 
@@ -1555,6 +1587,35 @@ func (r *ExperimentReconciler) reconcileWorkload(ctx context.Context, exp *exper
 	}
 }
 
+// drainBeforeReplacing withdraws the published share of exp when its workload
+// of the former type still exists. It returns how long that workload must stay,
+// since an external router may still send requests to it.
+func (r *ExperimentReconciler) drainBeforeReplacing(ctx context.Context,
+	exp *experimentalv1.Experiment) (time.Duration, error) {
+	var old client.Object = &appsv1.StatefulSet{}
+	if exp.Spec.WorkloadType == experimentalv1.WorkloadTypeStatefulSet {
+		old = &appsv1.Deployment{}
+	}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(exp), old); err != nil {
+		return 0, client.IgnoreNotFound(err)
+	}
+	if !ownsObject(exp, old) {
+		return 0, nil
+	}
+	drain, err := r.withdrawShare(ctx, exp)
+	if err != nil || drain == 0 {
+		return 0, err
+	}
+	logf.FromContext(ctx).Info("Waiting for the external router to leave the former workload of Experiment",
+		"experiment", exp.Name, "wait", drain)
+	stopServing(exp)
+	exp.Status.Phase = experimentalv1.PhasePending
+	exp.Status.Message = "The workload is replaced once the external router had time to leave it"
+	setCondition(&exp.Status, experimentalv1.ConditionTrafficRouted, metav1.ConditionFalse, reasonWorkloadNotReady,
+		exp.Status.Message)
+	return drain, nil
+}
+
 // withdrawBeforeReplacing undoes exp's split routing when old, its workload of
 // the former type, still exists. The new workload has no ready pod yet, so the
 // routing would send requests to a Service without pods. It is written again
@@ -1567,8 +1628,7 @@ func (r *ExperimentReconciler) withdrawBeforeReplacing(ctx context.Context, exp 
 	if !ownsObject(exp, old) {
 		return nil
 	}
-	router := r.trafficRouter()
-	if err := router.CleanupSplit(ctx, exp); err != nil {
+	if err := r.withdrawTraffic(ctx, exp); err != nil {
 		return fmt.Errorf("failed to remove split routing before replacing the workload: %w", err)
 	}
 	return nil
@@ -1804,9 +1864,8 @@ func (r *ExperimentReconciler) cleanupResources(ctx context.Context, exp *experi
 	// The routing goes first. While it is in place the data plane sends the
 	// experiment's share of requests here, so pods deleted before it would
 	// fail them, for as long as removing the routing keeps failing.
-	router := r.trafficRouter()
-	if err := router.CleanupSplit(ctx, exp); err != nil {
-		log.Error(err, "Failed to delete split routing", "backend", router.Name())
+	if err := r.withdrawTraffic(ctx, exp); err != nil {
+		log.Error(err, "Failed to delete split routing")
 		return err
 	}
 	stopServing(exp)
@@ -1912,38 +1971,23 @@ func (r *ExperimentReconciler) reconcileSplitMode(ctx context.Context, exp *expe
 	// Refuse fields the backend cannot honor before changing anything, so the
 	// same file never silently means something else on this cluster. Admission
 	// rejects them too, when the webhook is installed.
-	router := r.trafficRouter()
+	router := r.routerFor(exp)
 	if msgs := experimentalv1.UnsupportedSplitFields(&exp.Spec, router.Name()); len(msgs) > 0 {
 		return configErrorf("%s", strings.Join(msgs, "; "))
 	}
 
-	serviceName := serviceNameFor(exp)
-
-	// Create Service for experiment pods
-	service := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      serviceName,
-			Namespace: exp.Namespace,
-			Labels:    ownedLabels(exp),
-		},
-		Spec: corev1.ServiceSpec{
-			Selector: map[string]string{
-				experimentNameLabelKey: exp.Name,
-			},
-			Ports: []corev1.ServicePort{
-				{
-					Port:       80,
-					TargetPort: intstr.FromInt32(r.servicePort(ctx, exp)),
-				},
-			},
-		},
+	// The external router applies the Service itself, with the share on it. For
+	// any other, the apply also removes a share left from an earlier spec.
+	if router.Name() != TrafficBackendExternal {
+		if err := r.checkRouterConflict(ctx, exp); err != nil {
+			return err
+		}
+		service := experimentService(exp, intstr.FromInt32(r.servicePort(ctx, exp)))
+		if err := r.applyOwned(ctx, exp, service); err != nil {
+			return fmt.Errorf("failed to apply Service: %w", err)
+		}
+		log.Info("Service reconciled", "service", service.Name)
 	}
-
-	if err := r.applyOwned(ctx, exp, service); err != nil {
-		return fmt.Errorf("failed to apply Service: %w", err)
-	}
-
-	log.Info("Service reconciled", "service", serviceName)
 
 	if err := router.ReconcileSplit(ctx, exp); err != nil {
 		return fmt.Errorf("%s backend: %w", router.Name(), err)

@@ -877,6 +877,35 @@ request with `Sec-Fetch-Mode: navigate` and check that the response sets the coo
 `expo-edge-buckets`: Envoy Gateway does not allow Lua. Uninstall the chart, then
 follow [the steps](howto-pin-users.md#set-it-up-with-envoy-gateway) in order.
 
+### External router
+
+**Symptom:** An experiment with `router: external` has `TrafficRouted=false`.
+
+| Reason and message | Fix |
+|---|---|
+| `RouterConflict`, `experiment ... takes its share of host ... through the ...` | Use the same `router` for every experiment on the host, set `trafficPercent: 0`, or wait until the other one ends |
+| `HostBudgetExceeded` | Lower the share, or raise the [budget of the host](api.md#traffic-budget-of-a-host) |
+| `TrafficConfigError`, `... cannot be set with router: external` | Remove the field. The external router makes this choice |
+| `WorkloadNotReady` | The share is 0 until a pod is ready |
+
+**It is `Delegated`, but the experiment gets no requests:** Expo has published the share, so
+look at your proxy. Check that it may read the Service, and that the host and the share are
+what it expects:
+
+```bash
+kubectl auth can-i list services -n <namespace> \
+  --as=system:serviceaccount:<namespace>:<service account of the proxy>
+kubectl get services -n <namespace> -l expo.aleynikov.org/router=external \
+  -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.annotations}{"\n"}{end}'
+```
+
+**Requests fail when the experiment ends:** the proxy needs longer than the drain time to
+notice, or the Experiment was deleted in the foreground. See
+[When an experiment ends](howto-external-router.md#when-an-experiment-ends).
+
+**The pods of a disabled experiment keep running:** they stay for the drain time, 30
+seconds by default.
+
 ### experimentGroup ignored in synced mode
 
 **Symptom:** A synced experiment sets `experimentGroup`, but no tag routing

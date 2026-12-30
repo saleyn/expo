@@ -42,6 +42,15 @@ const (
 	SplitByUser SplitBy = "user"
 )
 
+// Router names what sends a split experiment its traffic when that is not the
+// traffic backend of the cluster
+// +kubebuilder:validation:Enum=external
+type Router string
+
+// RouterExternal: a proxy that Expo does not configure reads the share from the
+// experiment Service and routes by it
+const RouterExternal Router = "external"
+
 // DefaultTrafficPercent is the canary weight a split experiment gets when
 // spec.trafficPercent is not set. It is deliberately small: an experiment that
 // names no weight exposes as few users as possible until someone raises it.
@@ -168,6 +177,13 @@ type ExperimentSpec struct {
 	// +optional
 	Match *TrafficMatch `json:"match,omitempty"`
 
+	// Router "external" says that a proxy which Expo does not configure divides
+	// the traffic of spec.host, in split mode. Expo then writes no routing. It
+	// publishes the host and the share on the experiment Service, for that
+	// proxy to read. Unset means the traffic backend of the cluster.
+	// +optional
+	Router Router `json:"router,omitempty"`
+
 	// SplitBy says what trafficPercent is a share of, in split mode under the
 	// gateway backend. "request" sends each request to a side on its own.
 	// "user" keeps a user on one side: the experiment gets every request of its
@@ -235,7 +251,7 @@ type HeaderMatch struct {
 // TrafficStatus records the traffic routing facts the controller observed
 type TrafficStatus struct {
 	// Backend is the traffic backend in effect for this experiment: nginx or
-	// gateway
+	// gateway, or external for a split with router: external
 	// +optional
 	Backend string `json:"backend,omitempty"`
 

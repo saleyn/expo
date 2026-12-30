@@ -476,6 +476,7 @@ func (n *nginxRouter) leaveShared(ctx context.Context, exp *experimentalv1.Exper
 		if err != nil {
 			return err
 		}
+		members = clusterMembers(members)
 		backends, err := n.sharedBackends(ctx, exp.Namespace, host, members, nil)
 		if err != nil {
 			return err

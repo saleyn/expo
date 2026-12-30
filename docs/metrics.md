@@ -26,7 +26,7 @@ takes over the series.
 | `expo_experiment_condition` | gauge | `experiment`, `namespace`, `type`, `status` | One series per status condition, always `1`. `status` is `true`, `false` or `unknown`. A disabled Experiment keeps the conditions of its last enabled pass. |
 | `expo_experiment_condition_reason` | gauge | `experiment`, `namespace`, `type`, `status`, `reason` | One series per status condition, always `1`, with the reason the controller set for it, such as `NoMatchingIngress`. The reason is one of a fixed set of values, so it does not add series per experiment. Use it to explain a failing condition, for example `expo_experiment_condition_reason{status="false"}`. The full message is on the Experiment's `status.conditions`. |
 | `expo_experiment_created_timestamp_seconds` | gauge | `experiment`, `namespace` | Creation time of the Experiment, in Unix seconds. It does not change for the Experiment's life, so use it to rank Experiments by age, for example in a Grafana `topk`. |
-| `expo_experiment_traffic_percent` | gauge | `experiment`, `namespace` | Traffic share a `split` Experiment serves, from 0 to 100. Only `split` Experiments have this series. |
+| `expo_experiment_traffic_percent` | gauge | `experiment`, `namespace` | Traffic share a `split` Experiment serves, from 0 to 100. With `router: external`, it is the share that Expo published. Only `split` Experiments have this series. |
 | `expo_experiment_pods_ready` | gauge | `experiment`, `namespace` | Ready pods of the workload, from `status.podsReady`, which the controller sets. Absent while the experiment is disabled. |
 | `expo_experiment_pods_desired` | gauge | `experiment`, `namespace` | Desired pods of the workload, from `status.podsReady`. |
 
@@ -48,7 +48,7 @@ reading one pod.
 | `expo_experiment_auto_disables_total` | counter | `reason`, `provider` | Experiments the controller disabled. `reason` is `ttl`, `merge` or `branch_delete`. |
 | `expo_git_webhook_events_total` | counter | `provider`, `result` | Git webhook requests, one increment each. `provider` is `github`, `gitlab` or `gitea`. |
 | `expo_admission_reviews_total` | counter | `result`, `reason` | Experiment admission reviews, one increment each. |
-| `expo_traffic_backend_info` | gauge | `backend` | Traffic backend in effect, set once at startup. Always `1`. |
+| `expo_traffic_backend_info` | gauge | `backend` | Traffic backend in effect, set once at startup. Always `1`. It is the backend of the cluster, so it is never `external`. |
 
 `expo_build_info` is exported as well. It is a gauge that is always `1`, and its
 `version` label holds the version of the manager.
@@ -84,7 +84,7 @@ deliveries.
 | `denied` | `name` | The name does not start with `experiment-dyn-`, or, on create, is longer than 59 characters (52 for a StatefulSet). |
 | `denied` | `traffic_mode` | The traffic mode is not `none` or `split`. |
 | `denied` | `traffic_prereq` | A `split` Experiment has no `host`. |
-| `denied` | `unsupported_field` | A split field is not supported by the active traffic backend, `experimentGroup` is set without `--group-edge-isolation`, `baselineSelector` is not a valid label selector, or an experiment named `production` sets `selectByHeader`. |
+| `denied` | `unsupported_field` | A split field is not supported by the active traffic backend, `experimentGroup` is set without `--group-edge-isolation`, `baselineSelector` is not a valid label selector, a field cannot be combined with `router: external`, or an experiment named `production` sets `selectByHeader`. |
 | `denied` | `policy` | `spec.image` is outside `--allowed-image-registries`, or `trafficPercent` is above `--max-traffic-percent`. |
 | `denied` | `ttl` | `spec.ttl` is not a positive duration. |
 | `denied` | `workload_type` | The workload type is not `Deployment` or `StatefulSet`. |

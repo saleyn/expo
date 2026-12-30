@@ -77,6 +77,7 @@ also takes that resource in full; the [API reference](api.md) lists its fields.
 - **How-to guides**: [run a canary](howto-canary.md),
   [switch to the Gateway API backend](howto-gateway-backend.md),
   [keep users on one side of a split](howto-pin-users.md),
+  [let your own proxy divide the traffic](howto-external-router.md),
   [run experiments across several clusters](howto-multi-cluster.md),
   [monitor experiments and set up alerts](howto-monitoring.md),
   [clean up experiments when a branch merges](webhook-setup.md).

@@ -77,6 +77,8 @@ expo create feature/cache-service -w StatefulSet -r 2 --baseline app=cache-servi
 - `--split-by string` - What the percentage is a share of: `request` (default) or
   `user`, which keeps each user on one side (gateway backend; see
   [Keep users on one side of a split](howto-pin-users.md))
+- `--router external` - Leave the routing to a proxy that Expo does not configure (split
+  mode; see [Let your own proxy divide the traffic](howto-external-router.md))
 - `--select-by-header` - Let requests choose the experiment with the header
   `x-expo-experiment` (gateway backend)
 - `--host string` - Hostname for canary ingress (required for split mode)
@@ -214,8 +216,11 @@ rejects them, and lint without the flag warns about them. Lint does not know
 whether the manager runs with
 `--group-edge-isolation`, so admission can still reject a file that lint passes.
 A synced entry that sets `experimentGroup` gets a warning too, because no
-controller routes on the group in synced mode. `selectByHeader` and
-`splitBy: user` are errors on a synced entry.
+controller routes on the group in synced mode. `router: external`, `selectByHeader`
+and `splitBy: user` are errors on a synced entry.
+
+With `router: external`, the fields `match`, `splitBy: user`, `selectByHeader` and
+`experimentGroup` are always errors, because the external router makes these choices.
 
 ### List Experiments
 

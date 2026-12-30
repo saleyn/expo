@@ -54,6 +54,13 @@ routing and automatic cleanup.
   user stays on one side. It needs an edge that sets the header `x-expo-bucket`, and
   the annotation `expo.aleynikov.org/edge-buckets: "true"` on the production
   `HTTPRoute`. See [Keep users on one side of a split](howto-pin-users.md)
+- **router** (`external`; split mode only): Says that a proxy which Expo does not
+  configure divides the traffic of `host`. Expo writes no routing, and publishes
+  the host and the share on the experiment Service. When unset, the
+  [traffic backend](#traffic-backends) of the cluster routes the experiment.
+  `match`, `splitBy: user`, `selectByHeader` and `experimentGroup` cannot be
+  combined with it. See
+  [Let your own proxy divide the traffic](howto-external-router.md)
 - **selectByHeader** (boolean, default: `false`; gateway backend, split mode only):
   Lets a request choose this experiment with the header
   `x-expo-experiment: <name>`. Anyone who can send the header can use it. See
@@ -135,13 +142,14 @@ routing and automatic cleanup.
 - **podsReady** (string): Human-readable pod readiness (e.g., `2/2`). Unset while
   the experiment is disabled, because it has no pods then
 - **trafficServing** (string): Actual traffic percentage being served (e.g.,
-  `10%`)
+  `10%`). With `router: external`, the share that Expo published
 - **buckets** ([]integer): The user buckets, 0 to 99, that an experiment with
   `splitBy: user` owns on its host
 - **conditions** ([]Condition): Detailed status conditions (see Status
   Conditions section below)
 - **traffic** (object): Observed traffic routing facts
-  - **backend** (string): The traffic backend in effect, `nginx` or `gateway`
+  - **backend** (string): The traffic backend in effect, `nginx` or `gateway`, or
+    `external` for a split with `router: external`
   - **route** (object): The production `HTTPRoute` that was examined. Set only in
     `split` mode under the gateway backend, when a route matches the host
     - **name** (string): The route's name
@@ -231,7 +239,7 @@ experiment's traffic mode.
 | **True (split)** | Service and routing in place. In split mode the message names the backend, for example `(backend: gateway)`, and True means that at least one pod of the experiment is ready. Under the gateway backend, True also means that a parent Gateway accepted the `HTTPRoute` and is `Programmed` for it, and that the listener the route names is `Programmed` too. A parent Gateway object that cannot be found is not `Programmed`, so the experiment waits |
 | **False (pending)** | Waiting for routing configuration to complete |
 | **False (error)** | Traffic routing failed or conflicts detected |
-| **Reason** | One of: `NoTrafficMode`, `SpecInvalid`, `HostBudgetExceeded`, `SplitByConflict`, `WorkloadNotReady`, `SplitterNotReady`, `NoMatchingIngress`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady` |
+| **Reason** | One of: `NoTrafficMode`, `SpecInvalid`, `HostBudgetExceeded`, `SplitByConflict`, `RouterConflict`, `WorkloadNotReady`, `SplitterNotReady`, `NoMatchingIngress`, `NoMatchingRoute`, `ParentNotAccepted`, `ParentNotProgrammed`, `CRDsMissing`, `TrafficConfigError`, `TrafficError`, `TrafficReady`, `Delegated` |
 | **Watch For** | TrafficRouted=false with reason `HostBudgetExceeded` → the split shares of the experiments on this host, with this one's, exceed the [budget of the host](#traffic-budget-of-a-host), 20% by default. Reason `SplitByConflict` → another experiment on the host has a different `splitBy`; see [the limits](howto-pin-users.md#limits). Reason `SpecInvalid` → a spec error took the experiment out of traffic; see `SpecValid`. Reason `TrafficConfigError` → the cluster cannot route this experiment as written, for example several `HTTPRoute`s list its host under the gateway backend |
 
 In split mode on either backend, `WorkloadNotReady` means that no pod of the
@@ -241,6 +249,13 @@ removed again if every pod stops being ready. The experiment is `Pending`, and
 `Ready` reads `PodsNotReady`. The workload watch reconciles the experiment when
 a pod becomes ready. Under the gateway backend a route problem below is
 reported first.
+
+With [`router: external`](howto-external-router.md), two more reasons exist:
+
+| Reason | Meaning |
+|--------|---------|
+| `Delegated` | `TrafficRouted=True`. The share is published on the experiment Service. Expo does not see whether the external router applies it |
+| `RouterConflict` | `TrafficRouted=False`. Another experiment takes a share of the host through the other kind of router: one uses `router: external`, and the other the backend of the cluster. The one that came later is refused, and starts when the other one ends |
 
 Under the nginx backend, `NoMatchingIngress` means that no production Ingress in
 the cluster serves the experiment's `host`, for example because of a typo.
@@ -585,6 +600,10 @@ kubectl annotate httproute checkout -n production \
 Each backend reads only its own kind of object. When you switch backends, set the
 annotation on the other kind too.
 
+The budget also limits experiments with `router: external`, by the share that Expo
+publishes. The annotation counts for them in the same way. A host with no
+production Ingress or `HTTPRoute` has the default of the cluster.
+
 - The value is a whole number from 0 to 100. Any other value is ignored, the
   default applies, and the message of a refused experiment says so.
 - It applies to every host of that object. When several objects serve a host, the
@@ -613,6 +632,10 @@ The cluster operator picks how split mode is realized, with the manager's
 `--traffic-backend` flag. The experiment file is the same on every backend:
 `traffic`, `trafficPercent`, `host` and `match` mean the same thing, and no
 field names a backend.
+
+One experiment can opt out of the backend with `router: external`. A proxy of your
+own then divides the traffic of its host; see
+[Let your own proxy divide the traffic](howto-external-router.md).
 
 | Backend | What the controller does | Prerequisites |
 |---|---|---|
@@ -748,6 +771,10 @@ drift. The record is lost when the Experiment is deleted and created again.
 - Delete resource with `kubectl delete experiment <name>`. A split experiment
   keeps its finalizer until the controller has removed its routing, so no route
   sends traffic to its Service after Kubernetes deletes it
+
+**With `router: external`**, the pods and the Service stay for the drain time after
+the share became 0, 30 seconds by default. See
+[When an experiment ends](howto-external-router.md#when-an-experiment-ends).
 
 **Leaving the cluster:** when a change to `targetClusters` drops the cluster,
 the controller there removes the experiment's workload, routing, Service and

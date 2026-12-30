@@ -24,6 +24,9 @@ experiment-syn-<name>, and ttl does not apply, because Git owns the lifetime.
 {{- if eq (toString $e.splitBy) "user" -}}
 {{- fail (printf "experiment %q: splitBy: user needs mode dynamic" $short) -}}
 {{- end -}}
+{{- if $e.router -}}
+{{- fail (printf "experiment %q: router: external needs mode dynamic" $short) -}}
+{{- end -}}
 {{- if $e.selectByHeader -}}
 {{- fail (printf "experiment %q: selectByHeader needs mode dynamic" $short) -}}
 {{- end -}}

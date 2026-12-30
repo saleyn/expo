@@ -163,11 +163,23 @@ func SplitsByUser(spec *ExperimentSpec) bool {
 	return spec.Traffic == TrafficModeSplit && spec.SplitBy == SplitByUser
 }
 
+// RoutedExternally reports whether spec leaves the routing of its split to a
+// proxy that Expo does not configure.
+func RoutedExternally(spec *ExperimentSpec) bool {
+	return spec.Traffic == TrafficModeSplit && spec.Router == RouterExternal
+}
+
 // BackendSpecificFields lists the split-mode fields that not every backend
-// honors. experimentGroup is honored only by gateway, where it shares a
-// membership tag across services; nginx cannot route on that tag. Nor can it
+// honors. An external router honors none of them, since it chooses the side of
+// a request itself. experimentGroup is honored only by gateway, where it shares
+// a membership tag across services; nginx cannot route on that tag. Nor can it
 // choose one of several experiments by a header, or give one a set of buckets.
 var BackendSpecificFields = []BackendSpecificField{
+	{
+		Path:     "spec.match",
+		Backends: []string{TrafficBackendNginx, TrafficBackendGateway},
+		IsSet:    func(spec *ExperimentSpec) bool { return spec.Match != nil },
+	},
 	{
 		Path:     "spec.experimentGroup",
 		Backends: []string{TrafficBackendGateway},
@@ -190,7 +202,8 @@ var BackendSpecificFields = []BackendSpecificField{
 // UnsupportedSplitFields returns one message per backend-specific field that a
 // split experiment sets and backend does not honor. With an empty backend, a
 // field is reported unless every backend honors it, since the cluster that will
-// run the file is unknown.
+// run the file is unknown. An experiment with an external router is checked for
+// that router, whatever the backend.
 func UnsupportedSplitFields(spec *ExperimentSpec, backend string) []string {
 	if spec.Traffic != TrafficModeSplit {
 		return nil
@@ -202,6 +215,12 @@ func UnsupportedSplitFields(spec *ExperimentSpec, backend string) []string {
 		}
 		supported := strings.Join(f.Backends, ", ")
 		switch {
+		case RoutedExternally(spec):
+			messages = append(messages, fmt.Sprintf(
+				"%s cannot be set with router: external, since the external router makes this choice", f.Path))
+		case backend == "" && slices.Contains(f.Backends, TrafficBackendNginx) &&
+			slices.Contains(f.Backends, TrafficBackendGateway):
+			// Every backend that a cluster can have honors the field.
 		case backend == "":
 			messages = append(messages, fmt.Sprintf(
 				"%s is honored only by the %s traffic backend", f.Path, supported))

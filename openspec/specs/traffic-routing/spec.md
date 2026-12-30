@@ -35,6 +35,9 @@ weighted so that:
 - the rest go to the production Service, less the shares of other `split`
   Experiments on the same host
 
+For an Experiment with `splitBy: user`, `trafficPercent` is a share of the users'
+buckets instead of a share of requests; see the `sticky-split` capability.
+
 The weighted routing is realized by the active backend: the `nginx` backend
 creates a canary Ingress using ingress-nginx canary annotations (e.g.,
 `nginx.ingress.kubernetes.io/canary: true`); the `gateway` backend adds the
@@ -64,6 +67,12 @@ capability.
 - **THEN** the routing the active backend set up is undone (the canary Ingress
   is deleted, or the production `HTTPRoute` is restored)
 - **AND** all traffic flows to the production Service
+
+#### Scenario: Sticky experiment gets a share of users
+- **WHEN** an Experiment with `traffic: split`, `trafficPercent: 10` and
+  `splitBy: user` is routed
+- **THEN** all requests of the users in its 10 buckets reach the experiment
+- **AND** no request of another user does, unless a name or `match` rule selects it
 
 ### Requirement: Traffic modes require readiness probes to match
 
@@ -107,7 +116,8 @@ staging databases, or other isolation mechanisms).
 When an Experiment uses `traffic: split`, it MUST specify a `host` field. If the
 host is omitted and multiple experiments want `split` mode, the controller SHALL
 reject all but one and provide clear error messages. Several `split` Experiments
-in the same namespace MAY share a hostname, subject to the per-host budget. Each
+in the same namespace MAY share a hostname, subject to the per-host budget, when
+those with a `trafficPercent` above 0 have the same `splitBy`. Each
 one's routing applies to that hostname only, and each receives its own
 `trafficPercent` share of the traffic on that hostname.
 

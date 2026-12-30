@@ -19,4 +19,4 @@
 
 ## 3. Integration
 
-- [ ] 3.1 Run the unit, envtest, lint and end-to-end checks, and verify that all pass
+- [x] 3.1 Run the unit, envtest, lint and end-to-end checks, and verify that all pass

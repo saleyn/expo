@@ -81,7 +81,10 @@ existing `HTTPRoute` for the experiment's `host`, at `trafficPercent` percent of
 each rule, and SHALL NOT create a separate route. When several split Experiments
 share a host, each SHALL add its own weighted backend to those rules, and the
 production backends SHALL keep the remainder. `match` SHALL add rules to that
-route sending matching requests to the experiment Service.
+route sending matching requests to the experiment Service. For an Experiment with
+`splitBy: user`, the controller SHALL add rules for the buckets it owns instead of
+a weighted backend, and SHALL leave the weights of the production rules as they
+are.
 
 #### Scenario: Production route is weighted on the gateway backend
 - **WHEN** a `split` Experiment with `host: api.example.com` and
@@ -107,6 +110,12 @@ route sending matching requests to the experiment Service.
 - **THEN** requests to the host with `X-Canary: true` reach the experiment
   Service on every path the route serves
 - **AND** other requests follow the weights
+
+#### Scenario: Sticky experiment leaves the weights alone
+- **WHEN** a sticky Experiment with `trafficPercent: 10` is reconciled under the
+  `gateway` backend
+- **THEN** the route has rules that send its buckets to the experiment Service
+- **AND** the production rules keep their backends and weights
 
 ### Requirement: Gateway backend finds exactly one production route
 
@@ -144,8 +153,11 @@ deleted, or leaves `split` mode, the controller SHALL remove the experiment's
 backends and rules from the production route and restore the weights it changed,
 leaving the route as it was before the experiment. Rules that another writer
 added, removed or reordered in the meantime SHALL NOT change which weights a rule
-gets back. A rule that another writer
-changed in the meantime SHALL be left as that writer left it.
+gets back. A rule whose backends another writer replaced in the meantime, without
+those of experiments, SHALL be left as that writer left it. A rule in which only
+weights were changed SHALL get the recorded weights back. A restore SHALL NOT leave
+every production backend of a rule at weight 0: when nothing tells the original
+weights, each backend SHALL get an equal share.
 
 #### Scenario: Route is restored on disable
 - **WHEN** a `split` Experiment that weighted a production route is disabled
@@ -163,6 +175,21 @@ changed in the meantime SHALL be left as that writer left it.
 - **WHEN** cleanup runs again after the route was already restored, or after the
   route was deleted
 - **THEN** it succeeds without changing anything
+
+#### Scenario: Backends were replaced by hand
+- **WHEN** another writer replaces the backends of a weighted rule and the
+  Experiment is then disabled
+- **THEN** the rule has the backends and weights of that writer
+
+#### Scenario: Weights alone were edited by hand
+- **WHEN** another writer changes only the weights of a weighted rule and the
+  Experiment is then disabled
+- **THEN** the rule has the weights it had before the experiment
+
+#### Scenario: The record is deleted at 100 percent
+- **WHEN** an Experiment has 100 percent of a route, someone deletes the split
+  annotation, and the Experiment is then disabled
+- **THEN** the production backends of each rule have equal weights above 0
 
 ### Requirement: `auto` selects a backend from the cluster
 
@@ -347,3 +374,69 @@ emit an Event on a reconcile that recomputes the same status and reason.
 - **WHEN** a reconcile recomputes `TrafficRouted` with the same status and
   reason as the stored condition
 - **THEN** the controller emits no Event for that condition
+
+### Requirement: Gateway backend reports a skipped restore
+
+When another writer's change keeps the controller from putting back the recorded
+weights of a rule, or from keeping the splits of other experiments on the route, it
+MUST set the condition `RestoreSkipped` of the experiment to True with reason
+`RouteChanged`. The message MUST name the route and what was left. The controller
+MUST also emit a warning Event, and the cleanup SHALL still succeed.
+
+#### Scenario: The other split does not fit the changed route
+- **WHEN** two experiments split a route, another writer gives a rule backend
+  weights above the limit, and one of the experiments is disabled
+- **THEN** that experiment is `Disabled` with `RestoreSkipped=True`, and the message
+  names the route and the other experiment
+- **AND** the route keeps the weights of the other writer
+
+#### Scenario: Backend added while the experiment runs
+- **WHEN** another writer adds a backend to a weighted rule of a running experiment
+- **THEN** the experiment has `RestoreSkipped=True`, and the message says that the
+  rule did not get its original weights back
+
+### Requirement: The RestoreSkipped condition lasts until the experiment restarts
+
+The condition SHALL be absent when nothing was skipped, SHALL NOT affect `Ready`, and
+SHALL stay until the experiment is started again.
+
+#### Scenario: Experiment is started again
+- **WHEN** a disabled experiment with `RestoreSkipped=True` is enabled
+- **THEN** it has no `RestoreSkipped` condition
+
+#### Scenario: Complete restore
+- **WHEN** an experiment is disabled and the route gets back what it had
+- **THEN** the experiment has no `RestoreSkipped` condition
+
+#### Scenario: Status write conflicts
+- **WHEN** the status write of the pass that skipped a restore meets a conflict
+- **THEN** the condition is on the stored experiment all the same
+
+### Requirement: Rules added for one experiment are merged
+
+When the gateway backend adds rules to a route that select requests by a name,
+`match` or bucket, it SHALL use one rule for all production rules whose filters,
+timeouts and other settings are equal, as far as the Gateway API limit on matches
+per rule allows. The merge SHALL NOT change which side serves a request.
+
+#### Scenario: Route with several production rules
+- **WHEN** a route has five production rules with equal settings and different
+  paths and backends, and three Experiments each use `splitBy: user` and
+  `selectByHeader: true`
+- **THEN** all three are routed, and the route has at most 16 rules
+
+#### Scenario: Production rules with different filters
+- **WHEN** one of the production rules rewrites the path and the others do not
+- **THEN** requests to the experiment on that rule's path are rewritten, and
+  requests on the other paths are not
+
+### Requirement: Gateway route limits are reported
+
+When the rules for names, `match` and buckets would exceed what Gateway API allows
+in one `HTTPRoute`, the controller SHALL NOT change the route, and SHALL report
+`TrafficRouted=False` with the number of rules needed and the number allowed.
+
+#### Scenario: Too many rules
+- **WHEN** an Experiment would bring a route to more than 16 rules
+- **THEN** it reports the limit in its `TrafficRouted` condition
+- **AND** the experiments that are routed already keep their routing

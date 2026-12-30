@@ -48,10 +48,10 @@ make k3d-cleanup
 ### Unit Tests (No Cluster Required)
 
 ```bash
-# Run all tests (unit + integration)
+# Generate code, format and vet, then run the unit and envtest tests
 make test
 
-# Run only unit tests
+# Run the same tests only
 make test-unit
 
 # Run only integration tests (requires running cluster)
@@ -63,14 +63,14 @@ make test-verbose
 
 ## Test Structure
 
-### Unit Tests (`api/v1/experiment_types_test.go`)
-- CRD struct validation
-- Field parsing and defaults
-- Type system verification
+### Unit and envtest Tests (`api/`, `cmd/`, `internal/`, `test/integration`, `test/edgebuckets`)
+- API types, validation and defaults
+- Reconciler, traffic routers and webhooks, against the API server of envtest
+- The CLI, chart rendering, and the Lua filter of `charts/expo-edge-buckets`
 
 **Run:** `make test-unit`
 
-### Integration Tests (`test/e2e/integration_test.go`)
+### Integration Tests (`test/e2e/k3d_experiments_test.go`)
 - Full reconciliation loop
 - Deployment/StatefulSet creation
 - ConfigMap management
@@ -78,7 +78,7 @@ make test-verbose
 - Resource cleanup
 - Traffic mode handling
 
-**Run:** `make test-integration`
+**Run:** `make test-integration`, or `make test-k3d` as part of the whole suite
 
 **Requires:** Running k3d cluster with controller deployed
 
@@ -95,7 +95,7 @@ make test-verbose
 Complete Experiment CRD functionality tests with real Kubernetes:
 - Deployment/StatefulSet creation from Experiment
 - Status management (phases, conditions)
-- Traffic routing modes (none, split, all)
+- Traffic routing modes (none, split)
 - ConfigMap management
 - TTL and auto-cleanup
 - Cluster targeting
@@ -108,7 +108,7 @@ Complete Experiment CRD functionality tests with real Kubernetes:
 The `make test-k3d` target provides a fully automated end-to-end test suite:
 
 1. **Creates k3d cluster** with podman runtime, 1 control plane, 2 agents
-2. **Builds controller** image and pushes to local registry
+2. **Builds controller** image and imports it into the cluster
 3. **Deploys controller** with CRDs to the cluster
 4. **Runs all tests** against the live controller
 5. **Cleans up** cluster, images, and containers
@@ -254,13 +254,12 @@ This project uses **podman** for all container operations:
 
 ```bash
 # Build image with podman
-podman build -t localhost:5000/expo:latest .
+podman build -t localhost/expo:k3d .
 
-# Push to local registry
-podman push localhost:5000/expo:latest
-
-# Run container
-podman run -it localhost:5000/expo:latest
+# Import it into a running k3d cluster
+podman save -o /tmp/expo-image.tar localhost/expo:k3d
+sudo env DOCKER_HOST=unix:///run/podman/podman.sock \
+  k3d image import /tmp/expo-image.tar -c expo-test
 
 # View images
 podman images
@@ -269,12 +268,11 @@ podman images
 podman ps
 ```
 
-For Makefile targets, podman is configured as the default:
+The Makefile uses podman when it is installed, and docker otherwise. Set
+`CONTAINER_TOOL` to choose:
 ```bash
-# In Makefile, CONTAINER_RUNTIME is set to podman
-make docker-build      # Uses podman
-make docker-push       # Uses podman
-make docker-run        # Uses podman
+make docker-build                         # podman, when installed
+make docker-build CONTAINER_TOOL=docker
 ```
 
 ## Debugging Tests
@@ -325,11 +323,11 @@ Tests are configured to run in CI/CD pipelines:
 # Install dependencies
 go mod download
 
-# Run all tests
-make test
+# Run the unit and envtest tests; writes _build/coverage.out
+make test-unit
 
-# Check test coverage
-make test-coverage
+# Show the coverage of each function
+go tool cover -func=_build/coverage.out
 ```
 
 ## Troubleshooting
@@ -360,16 +358,11 @@ kubectl config current-context
 kubectl config use-context k3d-expo-test
 ```
 
-### Image Push Fails
+### Pods Cannot Pull the Controller Image
+The runner imports the image into the cluster; no registry is involved. List what a
+node has:
 ```bash
-# Verify registry is running
-podman ps | grep registry
-
-# Check registry logs
-podman logs expo-registry
-
-# Restart registry
-podman restart expo-registry
+sudo podman exec k3d-expo-test-server-0 crictl images | grep expo
 ```
 
 ### Controller Not Reconciling
@@ -386,23 +379,10 @@ kubectl get clusterrole -l app.kubernetes.io/name=expo
 
 ## Performance Tips
 
-1. **Run tests in parallel** (default):
-   ```bash
-   make test -j4
-   ```
+1. **Keep the cluster running** between test runs to avoid startup overhead
+   (`make test-k3d-keep`)
 
-2. **Keep cluster running** between test runs to avoid startup overhead
-
-3. **Use `-p` flag with ginkgo** to parallelize test execution:
-   ```bash
-   go run github.com/onsi/ginkgo/v2/ginkgo -p -r ./test/e2e
-   ```
-
-4. **Cache test images**:
-   ```bash
-   podman save localhost:5000/expo:latest -o /tmp/expo-image.tar
-   podman load -i /tmp/expo-image.tar  # Load later
-   ```
+2. **Run only the specs you need** with `E2E_FOCUS`
 
 ## Resources
 

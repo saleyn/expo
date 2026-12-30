@@ -131,7 +131,7 @@ helm upgrade --install expo dist/chart --namespace expo-system \
 | `--traffic-backend` | `nginx` | `manager.trafficBackend` | Data plane for split traffic: `nginx`, `gateway` or `auto`. |
 | `--group-edge-isolation` | `false` | `manager.groupEdgeIsolation` | Declares that the edge routes strip inbound experiment tags. `experimentGroup` needs it. |
 | `--git-webhook-addr` | empty (off) | `manager.args` (default `:8444`) | Address of the git webhook server. Empty turns it off. |
-| `--valid-cluster-names` | empty (any) | `manager.args` | Comma-separated cluster names that `targetClusters` may use. The admission webhook enforces it. |
+| `--valid-cluster-names` | empty (any) | `manager.args` | Comma-separated cluster names that `targetClusters` may use. Another name is a spec error, and admission refuses it. |
 | `--experiment-image-repository` | `ghcr.io/saleyn/expo` | `manager.args` | Repository of experiments that set no `image`. The branch is the tag, with each `/` as `-`. |
 | `--allowed-image-registries` | empty (any) | `manager.args` | Comma-separated registries or repository prefixes that `image` may name, such as `ghcr.io/my-org`. Other images are a spec error, and admission refuses them. |
 | `--max-traffic-percent` | `100` (no cap) | `manager.args` | Largest `trafficPercent` a split experiment may request, from 1 to 100. Requests that match `match` are not counted. |
@@ -555,7 +555,38 @@ kubectl rollout status deployment/expo-controller-manager -n expo-system
 kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager
 ```
 
-### Changes after 0.2.1
+### Changes in 0.3.0
+
+- **The `all` traffic mode is removed.** `traffic` is `none` or `split`. The API
+  server rejects a new or changed Experiment with `traffic: all`, and so do
+  `expo lint` and the chart. Before the upgrade, change such experiments to
+  `split` with an explicit `trafficPercent` and a `host`, or to `none`.
+- **Pinning users.** New fields `splitBy: user` and `selectByHeader`, on the
+  gateway backend. Both are off by default; see
+  [Keep users on one side of a split](howto-pin-users.md).
+- **Restoring a route.** An experiment that could not put back all of a
+  production `HTTPRoute` now says so in the condition `RestoreSkipped`; see
+  [What happens to the route when an experiment ends](howto-gateway-backend.md#what-happens-to-the-route-when-an-experiment-ends).
+- **CRD.** The new fields need the new CRD. The release manifest and the chart
+  both bring it.
+
+### Changes in 0.2.2
+
+- **Shared hosts.** Several `split` experiments in a namespace can now use one
+  host. Before, the second one was refused. Under the nginx backend they share an
+  nginx Deployment, `expo-split-<hash>`, whose image `nginx:stable-alpine` the
+  cluster must be able to pull. Before you roll back to an earlier release, leave
+  one `split` experiment per host.
+- **Traffic budget.** The `split` experiments on one host now get at most 20% of
+  its traffic, and a single experiment too. A running experiment with a higher
+  `trafficPercent` is `Failed` with reason `HostBudgetExceeded` after the
+  upgrade. To keep it running, annotate the production Ingress or `HTTPRoute`
+  with `expo.aleynikov.org/max-traffic-percent` before the upgrade, or set a
+  higher default for the cluster, up to 50, with `--default-host-traffic-percent`;
+  see [Traffic budget of a host](api.md#traffic-budget-of-a-host).
+
+### Changes in 0.2.1
+
 
 - **Synced StatefulSets.** The chart now sets `serviceName` to a new headless
   Service, `experiment-syn-<name>-headless`, which gives the pods DNS names.
@@ -571,18 +602,6 @@ kubectl logs -n expo-system -l app.kubernetes.io/name=expo-controller-manager
 - **nginx backend.** A `split` experiment whose host no production Ingress serves
   is now `Failed` with reason `NoMatchingIngress`. Before, it was shown as
   `Running` although it got no traffic.
-- **Shared hosts.** Several `split` experiments in a namespace can now use one
-  host. Before, the second one was refused. Under the nginx backend they share an
-  nginx Deployment, `expo-split-<hash>`, whose image `nginx:stable-alpine` the
-  cluster must be able to pull. Before you roll back to an earlier release, leave
-  one `split` experiment per host.
-- **Traffic budget.** The `split` experiments on one host now get at most 20% of
-  its traffic, and a single experiment too. A running experiment with a higher
-  `trafficPercent` is `Failed` with reason `HostBudgetExceeded` after the
-  upgrade. To keep it running, annotate the production Ingress or `HTTPRoute`
-  with `expo.aleynikov.org/max-traffic-percent` before the upgrade, or set a
-  higher default for the cluster, up to 50, with `--default-host-traffic-percent`;
-  see [Traffic budget of a host](api.md#traffic-budget-of-a-host).
 
 ## Uninstall
 

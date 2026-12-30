@@ -98,8 +98,7 @@ Features:
 
 4. **Add Configuration**
    - Use `config` section for feature flags
-   - Override defaults in experiment ConfigMap
-   - Easy tuning without redeploy
+   - Change values there and apply again; the controller overwrites an edit of the ConfigMap
 
 5. **Monitor and Adjust**
    - Check status: `kubectl describe experiment <name>`
@@ -176,7 +175,7 @@ instead. Values are strings, so quote numbers and booleans. See
 
 ### Naming Conventions
 - Use descriptive experiment names: `checkout-v2`, `payment-retry-v3`
-- Match branch name pattern: `feature/checkout-v2` → `checkout-v2-experiment`
+- Match the branch: `feature/checkout-v2` → `experiment-dyn-checkout-v2`
 - Use lowercase with hyphens
 
 ### Resource Planning

@@ -101,7 +101,7 @@ experiments first and enable each one again after the switch:
 ```bash
 kubectl get experiments -A \
   -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,TRAFFIC:.spec.traffic,PHASE:.status.phase \
-  | awk 'NR==1 || ($3=="split" && $4=="true")'
+  | awk 'NR==1 || ($3=="split" && $4!="Disabled")'
 expo disable <name> -n <namespace>
 ```
 
@@ -219,7 +219,7 @@ kubectl get experiment experiment-dyn-checkout-v2 -n production \
 ```
 
 ```
-HTTPRoute shop rule 0 keeps the backends and weights that another writer gave it
+HTTPRoute api rule 0 keeps the backends and weights that another writer gave it
 ```
 
 Rules are counted from 0. Compare the rule with what you want production to have. No

@@ -109,8 +109,9 @@ done
 ```
 
 `us-west-1` and `us-east-1` have the Deployment; `eu-central-1` has none. The
-skipping controller leaves the `Experiment`'s status unset, and logs
-`Skipping experiment, not targeted for this cluster` at debug level.
+skipping controller runs nothing for the `Experiment`, and logs
+`Skipping experiment` at debug level, with the reason
+`experiment does not target this cluster`.
 
 ## Roll out to more clusters
 

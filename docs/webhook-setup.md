@@ -266,7 +266,7 @@ git checkout -b feature/db-opt-prod
 
 3. **Check git provider webhook logs:**
    - GitHub: Settings → Webhooks → Recent Deliveries
-   - GitLab: Admin → System Hooks → View details
+   - GitLab: Settings → Webhooks → Edit → Recent events
    - Gitea: Repository → Settings → Webhooks → View latest
 
 4. **Check the controller logs for the webhook server:**
@@ -282,7 +282,7 @@ secret in the provider's settings does not match the Secret in the cluster.
 
 1. **Verify secret matches:**
    ```bash
-   kubectl get secret github-webhook-secret -o jsonpath='{.data.secret}' | base64 -d
+   kubectl get secret github-webhook-secret -n expo-system -o jsonpath='{.data.secret}' | base64 -d
    ```
 
 2. **Regenerate if needed:**
@@ -309,7 +309,7 @@ secret in the provider's settings does not match the Secret in the cluster.
 
 3. **Check RBAC permissions:**
    ```bash
-   kubectl auth can-i update experiments --as=system:serviceaccount:expo-system:expo-controller-manager
+   kubectl auth can-i update experiments --subresource=status --as=system:serviceaccount:expo-system:expo-controller-manager
    ```
 
 ## Security Considerations

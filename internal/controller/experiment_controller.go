@@ -866,7 +866,7 @@ func (r *ExperimentReconciler) reconcileResources(ctx context.Context, exp *expe
 	exp.Status.Traffic.Route = nil
 
 	// Outside split mode, undo any split routing left from an earlier spec, so
-	// switching to none or all stops weighting the host.
+	// switching to none stops weighting the host.
 	if traffic != experimentalv1.TrafficModeSplit {
 		router := r.trafficRouter()
 		if err := router.CleanupSplit(ctx, exp); err != nil {

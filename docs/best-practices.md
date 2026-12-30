@@ -1,19 +1,3 @@
-/*
-Copyright (c) 2026 Serge Aleynikov.
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-*/
-
 # Best Practices
 
 Proven strategies for safely using experiments in production.
@@ -167,7 +151,7 @@ ttl: 7d   # Safe default for feature branches
 ```yaml
 config:
   LOG_LEVEL: debug           # Can be overridden per-environment
-  CACHE_TTL: 300             # Feature-specific timeout
+  CACHE_TTL: "300"           # Feature-specific timeout
   FEATURE_FLAG: "true"       # Feature gate
   RETRY_ENABLED: "false"     # Gradual feature enablement
 ```
@@ -303,23 +287,25 @@ For each experiment, document:
 
 ### Blue-Green with Experiments
 
-For zero-downtime releases:
+For a release that is proven in production before it takes traffic:
 
 ```yaml
-# Phase 1: Run experiment (green)
+# Phase 1: Run the experiment (green)
 # - traffic: none (no user traffic)
 # - Run for 24+ hours
 # - Validate thoroughly
 
-# Phase 2: Switch traffic
-# - Switch production Service selector
-# - Experiment becomes production pods
-# - Old pods (blue) remain available
+# Phase 2: Release
+# - Merge the branch and roll production out the way you normally do
+# - Keep the experiment until production is healthy
 
 # Phase 3: Cleanup
-# - Delete blue deployment after confidence period
-# - Experiment auto-disables (merge to main)
+# - Disable the experiment, or let the merge do it (disableOnMerge)
 ```
+
+Do not point the production Service at the experiment's pods. Expo does not promote
+an experiment, and it deletes those pods when the experiment is disabled, its TTL
+ends or its branch is merged. See [Promote](howto-canary.md#7-promote).
 
 ### Gradual Rollout Pattern
 
@@ -364,7 +350,7 @@ For experiments changing cached behavior:
 ```yaml
 config:
   CACHE_VERSION: "2"  # Different cache key prefix
-  CACHE_TTL: 300      # Shorter TTL for validation
+  CACHE_TTL: "300"    # Shorter TTL for validation
 ```
 
 This ensures:
@@ -531,7 +517,7 @@ config:
 You can run both modes in the same cluster, each managing different experiment types:
 
 ```yaml
-# experiments/checkout.yaml - mode and registry come from config/globals.yaml
+# experiments/checkout.yaml - shared globals can also come from config/globals.yaml
 globals:
   mode: synced
   registry: ghcr.io/my-org/my-app
@@ -576,7 +562,7 @@ expo lint examples/experiments/
 
 Address warnings before deploying:
 - **TTL in synced:** Remove TTL or switch to `mode: dynamic`
-- **TrafficPercent in synced:** Keep default or switch to `mode: dynamic`
+- **TrafficPercent in synced:** Fine when each change of the share may be a commit; otherwise switch to `mode: dynamic`
 
 ### Migration Path
 
@@ -602,11 +588,12 @@ If you need real-time traffic control:
   ttl: 7d
 ```
 
-Only the dynamic entry may set `trafficPercent` and `ttl`. After the switch
-the chart renders an Experiment instead of the plain Deployment, Service and
-Ingress, and `expo set-traffic` changes the share live. On the next sync the GitOps tool
-deletes the synced `experiment-syn-checkout-v2` objects, and the controller
-creates `experiment-dyn-checkout-v2`.
+`ttl` works only in the dynamic entry. A synced entry can set `trafficPercent`,
+but only a commit changes it. After the switch the chart renders an Experiment
+instead of the plain Deployment, Service and Ingress, and `expo set-traffic`
+changes the share live. On the next sync the GitOps tool deletes the synced
+`experiment-syn-checkout-v2` objects, and the controller creates
+`experiment-dyn-checkout-v2`.
 
 #### From Dynamic to Synced
 

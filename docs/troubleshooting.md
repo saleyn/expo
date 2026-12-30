@@ -60,13 +60,17 @@ kubectl get configmap <name>-config
 - Verify namespace exists
 
 **Deployment/StatefulSet creation failed**
-- Check image is accessible: `kubectl describe deployment experiment-<name>`
+- Read the error in the `ResourcesCreated` condition: `kubectl describe experiment <name>`
 - Verify ServiceAccount has pod creation permissions
 - Check for resource quota issues
 
 **Traffic routing failed**
-- Verify NGINX Ingress is installed: `kubectl get deployment -n ingress-nginx`
-- Check if host is already in use: `kubectl get ingress | grep <host>`
+- Read the reason: [TrafficRouted Condition Issues](#trafficrouted-condition-issues)
+- On the nginx backend, verify that ingress-nginx is installed,
+  `kubectl get deployment -n ingress-nginx`, and that a production Ingress serves
+  the host, `kubectl get ingress -A | grep <host>`
+- On the gateway backend, see
+  [Split not applied on the gateway backend](#split-not-applied-on-the-gateway-backend)
 - Verify traffic mode is valid (none/split)
 
 ### Pods not getting ready
@@ -126,7 +130,7 @@ kubectl get ingress <name>-canary -o yaml | grep -A5 canary
 kubectl get deployment -n ingress-nginx
 
 # Check NGINX logs for routing errors
-kubectl logs -n ingress-nginx -l app.kubernetes.io/name=nginx-ingress
+kubectl logs -n ingress-nginx -l app.kubernetes.io/name=ingress-nginx
 ```
 
 **Solution:**
@@ -173,12 +177,12 @@ kubectl get experiment <name> -o jsonpath='{.status.traffic}'
 - `NoMatchingRoute`: add the experiment's host to the production `HTTPRoute` in
   the same namespace.
 - `ParentNotAccepted`: the experiment is `Pending`, and the route keeps its
-  platform rules until its Gateway accepts it.
+  platform rules until its Gateway accepts it. Check that the Gateway in
+  `parentRefs` exists and allows the route, and read the reason with
+  `kubectl describe httproute <route>`.
 - `ParentNotProgrammed`: the Gateway accepts the route but is not `Programmed`,
   or the listener named by `sectionName` is not. Check the Gateway's status
   conditions and its listeners' conditions with `kubectl describe gateway`.
-  Check that the Gateway in `parentRefs` exists and allows the route, and read
-  the reason with `kubectl describe httproute <route>`.
 - `CRDsMissing`: install the Gateway API CRDs again.
 - Keep exactly one `HTTPRoute` per host, not counting routes marked
   `expo.aleynikov.org/tag-role: internal`.
@@ -289,7 +293,8 @@ kubectl get pod,svc,ingress,configmap,deployment,statefulset \
 ```
 
 **Solution:**
-- Force delete resources: `kubectl delete -l experiment-name=<name>`
+- Force delete resources:
+  `kubectl delete deployment,statefulset,service,ingress,configmap -l experiment-name=<name>`
 - Check for finalizers blocking deletion: `kubectl get experiment <name> -o jsonpath='{.metadata.finalizers}'`.
   A split experiment carries `expo.aleynikov.org/routing` until the controller
   has undone its routing. If the controller is running, its logs say why the
@@ -307,7 +312,7 @@ kubectl get pod,svc,ingress,configmap,deployment,statefulset \
 **Check 1: Git provider webhook**
 ```bash
 # GitHub: Settings → Webhooks → Recent Deliveries
-# GitLab: Admin → System Hooks → View details
+# GitLab: Settings → Webhooks → Edit → Recent events
 # Gitea: Repository → Settings → Webhooks
 
 # Look for failed deliveries (red X)
@@ -360,7 +365,7 @@ kubectl get secret -n expo-system github-webhook-secret \
 
 **Compare with git provider**
 - GitHub: Settings → Webhooks → Your webhook → Secret
-- GitLab: Admin → System Hooks → Secret token
+- GitLab: Settings → Webhooks → Secret token
 - Gitea: Repository → Settings → Webhooks → Secret
 
 **If mismatch:**
@@ -447,66 +452,28 @@ kubectl logs -n expo-system deployment/expo-controller-manager | tail -100
 
 The `SpecValid` condition indicates whether the experiment specification passes all validation checks. When SpecValid=false, check the reason field for specific guidance.
 
-#### Naming Convention Error
-
-**Symptom:** `SpecValid=false` with reason `NamingConventionError`
-
-**Error message example:**
-```
-Experiment name must follow convention: experiment-dyn-* (e.g., experiment-dyn-checkout-v2), got: checkout-v2
-```
-
-**Root cause:** Experiment name doesn't follow the required naming convention `experiment-dyn-*` for dynamic mode.
-
-This happens when an Experiment is written by hand. `expo apply` and the chart
-add the prefix themselves, so create experiments from an experiment file:
-
-**Solution:**
-```bash
-# Remove the misnamed experiment
-kubectl delete experiment <bad-name> -n <namespace>
-
-# Recreate it from an experiment file; expo names it experiment-dyn-checkout-v2
-cat > checkout-v2.yaml <<EOF
-branch: feature/checkout-v2
-namespace: <namespace>
-EOF
-expo apply -f checkout-v2.yaml
-```
-
 #### Cluster Targeting Error
 
 **Symptom:** `SpecValid=false` with reason `ClusterTargetingError`
 
 **Error message example:**
 ```
-experiment does not target this cluster 'staging-us'; targeted clusters: [staging-eu production]
+invalid cluster name 'staging-usa'; valid clusters: staging-eu, staging-us, production
 ```
 
-**Root cause:** The experiment's `targetClusters` list doesn't include the cluster where it's deployed.
+**Root cause:** `targetClusters` has a name that is not in the manager's list,
+`--valid-cluster-names`. Usually it is a typo.
 
-**Solution 1: Add current cluster to targetClusters**
-```bash
-kubectl patch experiment <name> -n <namespace> --type='json' \
-  -p='[{"op":"add","path":"/spec/targetClusters/-","value":"staging-us"}]'
-```
+**Solution:** correct the name, or add the cluster to the flag of every controller;
+see [Reject unknown names](howto-multi-cluster.md#3-reject-unknown-names-recommended).
 
-**Solution 2: Clear targetClusters to target all clusters**
 ```bash
 kubectl patch experiment <name> -n <namespace> --type merge \
-  -p='{"spec":{"targetClusters":[]}}'
+  -p='{"spec":{"targetClusters":["staging-us"]}}'
 ```
 
-**Solution 3: Check cluster name**
-```bash
-# Get current cluster name
-kubectl get configmap -n expo-system cluster-info \
-  -o jsonpath='{.data.cluster-name}' || echo "staging-us"
-
-# Update experiment to match
-kubectl patch experiment <name> -n <namespace> --type merge \
-  -p='{"spec":{"targetClusters":["<correct-cluster-name>"]}}'
-```
+An experiment whose list has only valid names, but not this cluster, is not an
+error; see [The experiment does not run in this cluster](#the-experiment-does-not-run-in-this-cluster).
 
 #### Image Policy or Traffic Limit Error
 
@@ -608,25 +575,28 @@ kubectl patch experiment <name> -n <namespace> --type merge \
 
 **Error message example:**
 ```
-Failed to create workload: image pull failure
+Failed to create workload: deployments.apps "experiment-dyn-checkout-v2" is forbidden: exceeded quota: compute
 ```
 
 **Common causes:**
 
 | Issue | Solution |
 |-------|----------|
-| Image not found | Verify image exists: `docker pull <image>` |
-| Image pull auth failed | Ensure ImagePullSecret configured |
-| Resource quota exceeded | Check cluster quota: `kubectl describe resourcequota` |
-| Insufficient CPU/Memory | Scale up cluster or reduce replicas |
+| Object quota exceeded | Check the quota: `kubectl describe resourcequota -n <namespace>` |
+| An admission policy of the cluster refuses the workload | Read the message, and change the spec or the policy |
+| An object with the name belongs to something else | See "... exists and does not belong to this experiment" below |
+
+An image that cannot be pulled, or a pod that finds no node, does not show here: the
+workload exists, and `Ready` is `False` with reason `PodsNotReady`. See
+[Pods not getting ready](#pods-not-getting-ready).
 
 **Debug:**
 ```bash
 # Check deployment for detailed errors
-kubectl describe deployment experiment-dyn-<name> -n <namespace>
+kubectl describe deployment <name> -n <namespace>
 
-# Check pod events for image pull errors
-kubectl describe pod -l experiment-name=<name> -n <namespace>
+# Check the events of the namespace
+kubectl get events -n <namespace> --sort-by=.lastTimestamp
 ```
 
 ### TrafficRouted Condition Issues
@@ -720,24 +690,32 @@ kubectl get experiment <name> -o yaml | \
   grep -A50 'config:' | wc -c
 ```
 
-### "Experiment not targeted for this cluster"
+### The experiment does not run in this cluster
 
-**Cause:** `targetClusters` doesn't include current cluster
+**Symptom:** The Experiment exists, but has no workload here. The manager logs
+`Skipping experiment` at debug level, with the reason
+`experiment does not target this cluster`.
+
+**Cause:** `targetClusters` does not name this cluster.
 
 When a change to `targetClusters` drops this cluster, the controller here
 removes what the experiment ran: its workload, routing, Service and ConfigMap.
 
 **Solution:**
 ```bash
-# Check cluster name
-kubectl get configmap -n expo-system cluster-info -o yaml
+# The name of this cluster; without the ConfigMap it is default-cluster
+kubectl get configmap -n expo-system cluster-info -o jsonpath='{.data.cluster-name}'
 
-# Verify experiment targetClusters
-kubectl get experiment <name> -o yaml | grep -A5 targetClusters
+# The clusters that the experiment targets
+kubectl get experiment <name> -n <namespace> -o jsonpath='{.spec.targetClusters}'
 
-# Either:
-# 1. Add current cluster to targetClusters
-# 2. Update cluster name to match
+# Add this cluster to the list
+kubectl patch experiment <name> -n <namespace> --type=json \
+  -p='[{"op":"add","path":"/spec/targetClusters/-","value":"<cluster-name>"}]'
+
+# Or let the experiment run in every cluster
+kubectl patch experiment <name> -n <namespace> --type merge \
+  -p='{"spec":{"targetClusters":[]}}'
 ```
 
 ## Getting Help
@@ -802,9 +780,11 @@ Include:
 
 **Check the mode:**
 ```bash
-kubectl get experiment <name> -o yaml | grep -A 5 "metadata:"
-# or via Helm values
-grep "mode:" experiments/my-exp.yaml
+# A synced experiment has no Experiment object, only a Deployment or StatefulSet
+kubectl get experiment experiment-dyn-<name> -n <namespace>
+kubectl get deployment,statefulset -n <namespace> -l experiment-name=experiment-syn-<name>
+# or in the values file
+grep "mode:" experiments/my-exp.yaml config/globals.yaml
 ```
 
 **If `mode: synced`:**
@@ -917,7 +897,7 @@ so nothing sets up the group's routes. The chart does not render the key.
 **Check for duplicates:**
 ```bash
 # List all experiment resources
-kubectl get pod,deployment,experiment -A | grep experiment-<name>
+kubectl get pod,deployment,statefulset,experiment -A | grep -E 'experiment-(syn|dyn)-<name>'
 
 # Should see EITHER:
 # - Deployment with experiment-syn- prefix (synced), OR
@@ -949,7 +929,8 @@ kubectl get pod,deployment,experiment -A | grep experiment-<name>
        branch: feature/checkout
        mode: dynamic
    ```
-   Different names prevent conflicts.
+   The prefixes already keep the objects apart, so one name would work too. Distinct
+   names make it clear which is which.
 
 **Prevention:**
 Name experiments distinctly per mode if running both:

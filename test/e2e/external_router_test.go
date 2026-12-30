@@ -229,6 +229,10 @@ spec:
 		start, sent := time.Now(), 0
 		kept := false
 		for time.Since(start) < 50*time.Second {
+			// At most 200 requests per second. The example opens a connection
+			// for each one, and a closed one holds its port for a minute, so
+			// a fast machine would use up the 28,000 ports of the router.
+			next := time.Now().Add(500 * time.Millisecond)
 			_, counts := sides(100)
 			sent += 100
 			Expect(counts["failed"]+counts["other"]).To(BeZero(), "after %s: %v", time.Since(start), counts)
@@ -237,6 +241,7 @@ spec:
 				Expect(kept).To(BeTrue(), "the pods are gone after %s", since)
 				Expect(published(externalExp + "-svc")).To(Equal("0"))
 			}
+			time.Sleep(time.Until(next))
 		}
 		Expect(kept).To(BeTrue(), "nothing was checked during the drain time")
 		_, _ = fmt.Fprintf(GinkgoWriter, "%d requests during the drain, none failed\n", sent)

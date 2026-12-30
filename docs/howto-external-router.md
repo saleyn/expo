@@ -201,6 +201,13 @@ it, in order of name. Changing the share of one can therefore move users of the 
 after it. If that matters, use a hash that includes the name of the experiment, or run
 one experiment per host.
 
+!!! warning "Reuse connections before you send much traffic"
+    To stay short, the example opens a new connection to the backend for every request. A
+    closed connection keeps its port for a minute, and Linux gives a pod about 28,000 of
+    them for each backend. Above some 470 requests per second in one replica, requests then
+    fail with 502 and nginx logs `Address not available`. Run more replicas, or keep
+    connections open, for example with `balancer_by_lua` and its `enable_keepalive`.
+
 ## When an experiment ends
 
 When the experiment is disabled, expires, is deleted, or leaves the cluster:

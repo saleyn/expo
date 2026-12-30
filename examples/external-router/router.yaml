@@ -4,6 +4,9 @@
 # and sends a stable share of the values to the experiments on its host. It reads the
 # experiment Services from the Kubernetes API; Expo does not configure it.
 #
+# It opens a new connection to the backend for every request, so one replica runs out of
+# ports above some 470 requests per second. The guide says what to do about it.
+#
 # It is an example to start from, not a part of Expo. See
 # docs/howto-external-router.md.
 apiVersion: v1

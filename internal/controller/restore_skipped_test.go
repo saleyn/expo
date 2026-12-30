@@ -16,6 +16,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -323,6 +324,36 @@ func TestSkippedRestoreSurvivesStatusConflict(t *testing.T) {
 	}
 	if e := skipEvents(recorder); len(e) != 1 {
 		t.Errorf("events = %q, want one", e)
+	}
+}
+
+// TestStatusConflictThenFailedReadIsAnError checks that a pass does not end
+// quietly when it can store the condition neither with its status nor on the
+// latest version of the experiment.
+func TestStatusConflictThenFailedReadIsAnError(t *testing.T) {
+	armed, conflicted := false, false
+	f, _ := skipFixture(t, interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object,
+			opts ...client.GetOption) error {
+			if _, ok := obj.(*experimentalv1.Experiment); ok && conflicted {
+				return errAPI
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+		SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, obj client.Object,
+			opts ...client.SubResourceUpdateOption) error {
+			if _, ok := obj.(*experimentalv1.Experiment); ok && armed {
+				conflicted = true
+				return apierrors.NewConflict(schema.GroupResource{}, obj.GetName(), errAPI)
+			}
+			return c.SubResource(sub).Update(ctx, obj, opts...)
+		},
+	})
+	editRoute(t, f, rewriteBackends(20000))
+	setEnabled(f, false)
+	armed = true
+	if err := f.pass(); !conflicted || !errors.Is(err, errAPI) {
+		t.Errorf("conflict = %v, err = %v, want the read error", conflicted, err)
 	}
 }
 

@@ -178,6 +178,54 @@ expo disable experiment-dyn-checkout-v2 -n production --force
 kubectl get httproute api -n production -o jsonpath='{.spec.rules}{"\n"}'
 ```
 
+## What happens to the route when an experiment ends
+
+Expo records the original weights of each rule in the route's annotation
+`expo.aleynikov.org/split`, with a hash of the rule's matches. When the experiment is
+disabled, expires, is deleted or leaves split mode, Expo removes its backends and
+rules and puts the recorded weights back. It finds each rule by the hash and never by
+its position, so another controller can insert, remove or reorder rules meanwhile.
+
+Someone can also edit a rule while an experiment is on it:
+
+| Edit | What the rule has afterwards | Reported |
+|---|---|---|
+| Its backends are replaced, without the experiment's | **The edit wins** | If the experiment ends before Expo has seen the edit |
+| Only the weights of its backends are changed | **The recorded weights win** | No |
+| Its matches are changed | Its original weights, which Expo computes back from the scaled ones | Only if that is not possible |
+| A backend is added or removed next to the experiment's | The edit, but the other backends keep the weights that the split had scaled up, such as 90 for 1 | Yes |
+| The rule is deleted | It stays deleted | No |
+
+While an experiment runs, Expo sees an edit within seconds. A rule with replaced
+backends then gets the experiment again, on top of the new weights, which are from
+then on the ones to restore. So, **to change production weights while an experiment
+runs, write the whole list of backends without the experiment's**. Do not change the
+weights alone.
+
+If the edited route cannot take the splits of the other experiments on it, for
+example because the new weights are above 10,000, all splits come off the route and
+the edit stays. Each of the others reports the problem in its own `TrafficRouted`
+condition.
+
+### When something was not put back
+
+The experiment has the condition `RestoreSkipped`, with the route, the rule and the
+reason, and there is a warning Event with the same text:
+
+```bash
+kubectl get experiment experiment-dyn-checkout-v2 -n production \
+  -o jsonpath='{.status.conditions[?(@.type=="RestoreSkipped")].message}{"\n"}'
+```
+
+```
+HTTPRoute shop rule 0 keeps the backends and weights that another writer gave it
+```
+
+Rules are counted from 0. Compare the rule with what you want production to have. No
+condition means that nothing was skipped. The condition stays until the experiment is
+started again. A deleted experiment leaves only the Event and a line in the
+controller's log.
+
 ## If the split is not applied
 
 `TrafficRouted` turns `False`, and its reason and message name the problem:

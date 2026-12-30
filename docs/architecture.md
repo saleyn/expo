@@ -696,10 +696,13 @@ original state (the `expo.aleynikov.org/split` annotation) and restores it
 exactly when the experiment ends. A GitOps tool that reverts the route has to
 ignore those fields.
 
-**The restore is conditional.** Restore puts a weight back only when the
-experiment's backend is still present and the rule count matches the record. If
-another writer changed the route, Expo leaves that change alone instead of
-overwriting it.
+**The restore goes by the rule, not by its position.** The record has a hash of
+each rule's matches, so a rule that another controller inserts, removes or moves
+does not shift weights onto the wrong rule. A rule that no longer has the
+experiment's backend was rewritten by someone else, and keeps what they wrote. What
+could not be put back is reported in the condition `RestoreSkipped` and in an Event.
+[What happens to the route when an experiment ends](howto-gateway-backend.md#what-happens-to-the-route-when-an-experiment-ends)
+has every case.
 
 **A deleted Experiment restores the route before it goes.** The production route
 is not owned, so Kubernetes garbage collection cannot clean it up, and it would

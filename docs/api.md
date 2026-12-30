@@ -260,6 +260,21 @@ traffic.
 The controller emits a Kubernetes Event when the status or reason of
 `TrafficRouted` changes. `kubectl describe experiment <name>` lists them.
 
+### RestoreSkipped
+
+Under the gateway backend, tells that a production `HTTPRoute` did not get back all
+that it had before the experiment, because someone else changed it meanwhile. The
+condition is absent when nothing was skipped.
+
+| Field | Value |
+|-------|-------|
+| **True** | The message names the route, the rule and what was left. It also names other experiments that the changed route cannot take any more |
+| **Reason** | `RouteChanged` |
+| **Watch For** | Check the weights of the rule. See [What happens to the route when an experiment ends](howto-gateway-backend.md#what-happens-to-the-route-when-an-experiment-ends) |
+
+It does not affect `Ready`. It stays until the experiment is started again, and a
+warning Event with the reason `RestoreSkipped` has the same message.
+
 ### Ready
 
 Aggregate condition indicating the experiment is fully ready and running.
@@ -629,8 +644,9 @@ would get no traffic. The controller edits the production route instead:
 - The original weights are recorded in the route's
   `expo.aleynikov.org/split` annotation. When the experiment is disabled,
   expires, is deleted or leaves split mode, the controller removes its backends
-  and rules and restores those weights. A rule that someone else rewrote in the
-  meantime keeps their version.
+  and rules and restores those weights. A rule whose backends someone else replaced
+  in the meantime keeps their version. A restore that is not complete is reported in
+  [`RestoreSkipped`](#restoreskipped).
 
 Gateway API caps a weight at 1,000,000, and a route at 16 rules with fewer than 128
 matches in total. A rule whose weights already sum above 10,000, or an experiment

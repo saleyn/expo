@@ -187,6 +187,20 @@ kubectl get experiment <name> -o jsonpath='{.status.traffic}'
   [tag propagation guide](tag-propagation.md#troubleshooting): it covers the
   manager flag, the route roles, the edge strip and the internal route.
 
+### Production weights are wrong after an experiment
+
+Someone changed the production `HTTPRoute` while the experiment was on it. Read what
+was not put back:
+
+```bash
+kubectl get experiment <name> -n <namespace> \
+  -o jsonpath='{.status.conditions[?(@.type=="RestoreSkipped")].message}{"\n"}'
+```
+
+Then set the weights of that rule by hand. An empty line means that nothing was
+skipped. See
+[What happens to the route when an experiment ends](howto-gateway-backend.md#what-happens-to-the-route-when-an-experiment-ends).
+
 ### Tagged requests reach production
 
 **Symptom:** Requests selected at the edge reach the experiment of the first

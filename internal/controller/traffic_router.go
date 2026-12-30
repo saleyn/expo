@@ -34,7 +34,9 @@ type TrafficRouter interface {
 	// host, trafficPercent and match fields. It must be idempotent. A backend
 	// that weights an existing route records it in exp.Status.Traffic.Route.
 	ReconcileSplit(ctx context.Context, exp *experimentalv1.Experiment) error
-	// CleanupSplit removes the routing that ReconcileSplit created. It is called
+	// CleanupSplit removes the routing that ReconcileSplit created. A backend
+	// that could not put an existing route back as it was says so in the
+	// RestoreSkipped condition of exp, see reportRestoreSkipped. It is called
 	// before the experiment Service is deleted, so traffic stops reaching the
 	// experiment before its backend goes, and it succeeds when nothing is left.
 	CleanupSplit(ctx context.Context, exp *experimentalv1.Experiment) error
@@ -77,6 +79,10 @@ const (
 	// reasonTrafficError means a call to the API server failed.
 	reasonTrafficError = "TrafficError"
 )
+
+// reasonRouteChanged is the reason of the RestoreSkipped condition: another
+// writer changed the production route while an experiment was on it.
+const reasonRouteChanged = "RouteChanged"
 
 // waitingReasons are the reasons that leave an experiment Pending rather than
 // Failed: the split waits for something that is expected to happen, and a

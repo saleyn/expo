@@ -170,6 +170,13 @@ expo_experiment_condition{type="TrafficRouted", status="false"}
   unless on (namespace, experiment) expo_experiment_info{phase="Disabled"}
 ```
 
+Experiments that ended while someone else had changed the production route, so that
+[not all of it was put back](howto-gateway-backend.md#when-something-was-not-put-back):
+
+```promql
+expo_experiment_condition{type="RestoreSkipped", status="true"}
+```
+
 Running experiments whose pods do not all run the current spec:
 
 ```promql

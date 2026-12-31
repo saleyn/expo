@@ -21,7 +21,9 @@ import (
 	"flag"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidateFlagsChecksTrafficCap(t *testing.T) {
@@ -126,6 +128,34 @@ func TestDefaultHostTrafficPercent(t *testing.T) {
 			t.Errorf("%v: hostTrafficPercent = %d, want %d", tc.args, f.hostTrafficPercent, tc.want)
 		}
 		if err := validateFlags(f); (err == nil) != tc.valid {
+			t.Errorf("%v: validateFlags = %v, want valid %t", tc.args, err, tc.valid)
+		}
+	}
+}
+
+// TestExternalRouterDrain checks the default drain time and that it cannot be
+// negative.
+func TestExternalRouterDrain(t *testing.T) {
+	for _, tc := range []struct {
+		args  []string
+		want  time.Duration
+		valid bool
+	}{
+		{nil, 30 * time.Second, true},
+		{[]string{"--external-router-drain=2m"}, 2 * time.Minute, true},
+		{[]string{"--external-router-drain=0s"}, 0, true},
+		{[]string{"--external-router-drain=-1s"}, -time.Second, false},
+	} {
+		fs := flag.NewFlagSet("manager", flag.ContinueOnError)
+		f := bindFlags(fs)
+		if err := fs.Parse(tc.args); err != nil {
+			t.Fatal(err)
+		}
+		if f.externalRouterDrain != tc.want {
+			t.Errorf("%v: externalRouterDrain = %s, want %s", tc.args, f.externalRouterDrain, tc.want)
+		}
+		err := validateFlags(f)
+		if (err == nil) != tc.valid || (err != nil && !strings.Contains(err.Error(), "--external-router-drain")) {
 			t.Errorf("%v: validateFlags = %v, want valid %t", tc.args, err, tc.valid)
 		}
 	}

@@ -269,3 +269,38 @@ func TestSplitByUserIsGatewayOnly(t *testing.T) {
 		}
 	}
 }
+
+// TestExternalRouterRefusesRoutingRules checks that an external router accepts
+// none of the fields that choose a side, on any backend, and that match alone
+// is still fine everywhere.
+func TestExternalRouterRefusesRoutingRules(t *testing.T) {
+	group := "shop"
+	backends := []string{"", TrafficBackendNginx, TrafficBackendGateway}
+	for path, spec := range map[string]ExperimentSpec{
+		"spec.match":           {Match: &TrafficMatch{}},
+		"spec.splitBy: user":   {SplitBy: SplitByUser},
+		"spec.selectByHeader":  {SelectByHeader: true},
+		"spec.experimentGroup": {ExperimentGroup: &group},
+	} {
+		spec.Traffic, spec.Router = TrafficModeSplit, RouterExternal
+		for _, backend := range backends {
+			msgs := UnsupportedSplitFields(&spec, backend)
+			if len(msgs) != 1 || !strings.Contains(msgs[0], path) || !strings.Contains(msgs[0], "external router") {
+				t.Errorf("%s on %q: messages = %v", path, backend, msgs)
+			}
+		}
+	}
+	for _, backend := range backends {
+		plain := &ExperimentSpec{Traffic: TrafficModeSplit, Router: RouterExternal, SplitBy: SplitByRequest}
+		if msgs := UnsupportedSplitFields(plain, backend); len(msgs) != 0 {
+			t.Errorf("no rule on %q: messages = %v", backend, msgs)
+		}
+		match := &ExperimentSpec{Traffic: TrafficModeSplit, Match: &TrafficMatch{}}
+		if msgs := UnsupportedSplitFields(match, backend); len(msgs) != 0 {
+			t.Errorf("match without an external router on %q: messages = %v", backend, msgs)
+		}
+	}
+	if RoutedExternally(&ExperimentSpec{Traffic: TrafficModeNone, Router: RouterExternal}) {
+		t.Error("an experiment without a split is not routed at all")
+	}
+}

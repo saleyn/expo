@@ -145,6 +145,15 @@ spec:
                   from any repository applies.
                 maxLength: 512
                 type: string
+              router:
+                description: |-
+                  Router "external" says that a proxy which Expo does not configure divides
+                  the traffic of spec.host, in split mode. Expo then writes no routing. It
+                  publishes the host and the share on the experiment Service, for that
+                  proxy to read. Unset means the traffic backend of the cluster.
+                enum:
+                - external
+                type: string
               selectByHeader:
                 description: |-
                   SelectByHeader lets a request to spec.host choose this experiment by
@@ -327,7 +336,7 @@ spec:
                   backend:
                     description: |-
                       Backend is the traffic backend in effect for this experiment: nginx or
-                      gateway
+                      gateway, or external for a split with router: external
                     type: string
                   route:
                     description: |-

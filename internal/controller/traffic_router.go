@@ -26,7 +26,8 @@ import (
 // experiment Service itself, since every backend routes to it; a router owns
 // only the object that weights a host's traffic between production and that
 // Service. The operator picks one router for the whole manager, so the
-// experiment file never names a backend.
+// experiment file never names a backend. An experiment with router: external
+// uses externalRouter instead, see routerFor.
 type TrafficRouter interface {
 	// Name identifies the backend in logs and status messages.
 	Name() string
@@ -72,6 +73,10 @@ const (
 	// reasonSplitByConflict means another experiment divides the host by user
 	// while this one divides it by request, or the other way round.
 	reasonSplitByConflict = "SplitByConflict"
+	// reasonRouterConflict means another experiment takes a share of the host
+	// through an external router while this one uses the backend of the
+	// cluster, or the other way round.
+	reasonRouterConflict = "RouterConflict"
 	// reasonSplitterNotReady means the experiment shares its host with others,
 	// and the splitter that divides the traffic among them has no ready pod, or
 	// still has pods that do not know the experiment.
@@ -79,6 +84,10 @@ const (
 	// reasonTrafficError means a call to the API server failed.
 	reasonTrafficError = "TrafficError"
 )
+
+// reasonDelegated is the reason of TrafficRouted when the share is published
+// for an external router, which Expo does not see.
+const reasonDelegated = "Delegated"
 
 // reasonRouteChanged is the reason of the RestoreSkipped condition: another
 // writer changed the production route while an experiment was on it.
@@ -131,7 +140,7 @@ func configErrorWithReason(reason, format string, args ...any) error {
 	return &trafficConfigError{reason: reason, msg: fmt.Sprintf(format, args...)}
 }
 
-// trafficRouter returns the router for the reconciler's backend: Router when a
+// trafficRouter returns the router of the cluster's backend: Router when a
 // test sets it, the gateway router for the gateway backend, and the ingress-nginx
 // router otherwise, which is the default.
 func (r *ExperimentReconciler) trafficRouter() TrafficRouter {

@@ -69,7 +69,7 @@ flowchart LR
 |---|---|---|
 | `Experiment` CRD | `api/v1` | The API: spec (branch, workload, traffic, lifecycle) and status (phase, conditions) |
 | Experiment reconciler | `internal/controller` | Turns each Experiment into its workload and routing, and removes them when it ends |
-| Traffic router | `internal/controller/traffic_router.go`, `canary.go`, `splitter.go`, `gateway_router.go` | The data plane behind split mode, chosen once per manager |
+| Traffic router | `internal/controller/traffic_router.go`, `canary.go`, `splitter.go`, `gateway_router.go`, `external_router.go` | The data plane behind split mode, chosen once per manager. An experiment with `router: external` leaves it to a proxy of the user |
 | Git webhook server | `internal/webhook` | Disables experiments when their branch is deleted or merged |
 | `expo` CLI | `cmd/exp` | Lints and applies experiment files, and drives running experiments |
 | `expo-experiments` chart | `charts/expo-experiments` | Renders experiment files for GitOps |
@@ -479,11 +479,23 @@ splitters of shared hosts; under
 experiment's weights, match rules and tag rules on them. A cluster without the
 HTTPRoute kind has nothing to sweep. The sweep retries until it succeeds.
 
+**External routers.** An experiment with `router: external` uses none of the backends. The
+reconciler picks the router for each experiment, and for this one `external_router.go`
+writes the host and the share on the experiment Service, in the same apply as the
+Service itself, so a wrong share is never visible. A proxy of the user reads them there.
+Cleanup withdraws the share and also removes the routing of the backend, because the spec
+may have changed since the routing was written. The time at which the share fell to 0 is
+on the Service, so the wait before the pods go survives a restart of the controller. The
+nginx splitter and the gateway weights leave these experiments out, and a host with both
+kinds of router is refused with `RouterConflict`. See
+[Let your own proxy divide the traffic](howto-external-router.md).
+
 **Fields one backend cannot honor.** A split field that only one backend
 supports is listed in `api/v1.BackendSpecificFields`. The reconciler, the
 admission validator and `expo lint --traffic-backend` reject it on the other
 backend, instead of silently ignoring it. The list holds `experimentGroup`,
-`selectByHeader` and `splitBy: user`, which only the gateway backend honors.
+`selectByHeader` and `splitBy: user`, which only the gateway backend honors, and `match`,
+which both honor. An external router honors none of them.
 
 ## Experiment lifecycle
 
@@ -514,7 +526,8 @@ sequenceDiagram
 ```
 
 An experiment ends in one of these ways, and every one of them goes through the
-same cleanup:
+same cleanup. With `router: external`, the pods and the Service stay for the drain time
+first:
 
 | Trigger | What sets it |
 |---|---|
@@ -574,7 +587,7 @@ Each layer catches what it can see, as early as possible.
 | Chart render | `helm template`, GitOps sync | Name prefixes, mode, traffic mode, split without host |
 | CRD schema | API server | Types, enums, ranges |
 | Admission | API server, when installed | The spec checks, name length and TTL, plus the cluster's image registries and traffic cap |
-| Reconciler | Every pass | Name length, TTL, cluster names and targeting, image registries, traffic cap, baseline pods present, the traffic budget of the host, one `splitBy` per host, fields the backend cannot honor, routing limits |
+| Reconciler | Every pass | Name length, TTL, cluster names and targeting, image registries, traffic cap, baseline pods present, the traffic budget of the host, one `splitBy` and one kind of router per host, fields the backend cannot honor, routing limits |
 
 The admission validator (`internal/webhook/admission.go`) runs the same spec
 checks at admission time. The manager serves it at `/validate-experiment` on the
@@ -783,6 +796,8 @@ other registries need no code change.
 - **The data plane is trusted.** `TrafficRouted=True` means that a pod is ready
   and that the Gateway reports the route accepted and `Programmed`. Expo does
   not send requests to check that the split reaches the pods.
+- **An external router is not checked at all.** With `router: external`, Expo shows the
+  share that it published, and cannot see what the proxy does with it.
 - **Deletion needs the controller.** A split experiment's finalizer is removed
   only by the controller. With the controller gone, remove it by hand after
   restoring the route.

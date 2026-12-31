@@ -130,3 +130,75 @@ func TestCreateSplitBy(t *testing.T) {
 		}
 	}
 }
+
+// TestLintRouter checks every rule that lint has for router.
+func TestLintRouter(t *testing.T) {
+	saved := lintTrafficBackend
+	t.Cleanup(func() { lintTrafficBackend = saved })
+	const split = "traffic: split\nhost: api.example.com\n"
+	const external = split + "router: external\n"
+	const refused = "cannot be set with router: external"
+	for _, tc := range []struct {
+		name, backend, body, want string
+		warning                   bool
+	}{
+		{"external", "", external, "", false},
+		{"external on nginx", backendNginx, external, "", false},
+		{"another value", "", split + "router: gateway\n", "must be external or unset", false},
+		{"outside split", "", "router: external\n", "spec.router is ignored unless", true},
+		{modeSynced, "", external + "mode: synced\nimage: app:1\n", "not supported in synced mode", false},
+		{"match", "", external + "match:\n  cookie: beta\n", "spec.match " + refused, false},
+		{"splitBy", backendGateway, external + "splitBy: user\n", "spec.splitBy: user " + refused, false},
+		{"selectByHeader", backendGateway, external + "selectByHeader: true\n", "spec.selectByHeader " + refused, false},
+		{"experimentGroup", "", external + "experimentGroup: shop\n", "spec.experimentGroup " + refused, false},
+		{"match without router", "", split + "match:\n  cookie: beta\n", "", false},
+	} {
+		lintTrafficBackend = tc.backend
+		path := filepath.Join(t.TempDir(), "a.yaml")
+		if err := os.WriteFile(path, []byte("branch: feature/a\n"+tc.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		issues, _, err := lintFileWith(path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found []string
+		for _, issue := range issues {
+			if strings.Contains(issue, "router") || strings.Contains(issue, "match") {
+				found = append(found, issue)
+			}
+		}
+		if tc.want == "" {
+			if len(found) != 0 {
+				t.Errorf("%s: issues = %q, want none", tc.name, found)
+			}
+			continue
+		}
+		if len(found) != 1 || !strings.Contains(found[0], tc.want) ||
+			strings.HasPrefix(found[0], warningPrefix) != tc.warning {
+			t.Errorf("%s: issues = %q, want %q (warning: %v)", tc.name, found, tc.want, tc.warning)
+		}
+	}
+}
+
+func TestCreateRouter(t *testing.T) {
+	for value, valid := range map[string]bool{"external": true, "gateway": false} {
+		cmd := NewCreateCmd()
+		cmd.SetArgs([]string{"feature/b", trafficFlag, trafficSplit, hostFlag, applyTestHost, dryRunFlag,
+			"--router", value})
+		if err := cmd.Execute(); (err == nil) != valid {
+			t.Errorf("--router %s: error = %v", value, err)
+		}
+	}
+}
+
+func TestApplyFileSetsRouter(t *testing.T) {
+	file, err := ParseApplyFile([]byte("branch: feature/b\ntraffic: split\nhost: api.example.com\nrouter: external\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exp, err := BuildExperiment(file, "default")
+	if err != nil || exp.Spec.Router != experimentalv1.RouterExternal {
+		t.Errorf("router = %q, error = %v", exp.Spec.Router, err)
+	}
+}

@@ -531,6 +531,8 @@ func mapToExperiment(m map[string]any, globalMode string) (experimentalv1.Experi
 	exp.Spec.Match = rest.Match
 	exp.Spec.SelectByHeader = rest.SelectByHeader
 	exp.Spec.SplitBy = rest.SplitBy
+	exp.Spec.Router = rest.Router
+	exp.Spec.ExperimentGroup = rest.ExperimentGroup
 	exp.Spec.Enabled = rest.Enabled
 	exp.Spec.DisableOnMerge = rest.DisableOnMerge
 	exp.Spec.GitProvider = rest.GitProvider
@@ -576,10 +578,11 @@ var lintTrafficBackend string
 // validateBackendFields reports split fields that the target backend cannot
 // honor. With --traffic-backend they are errors, as admission rejects them;
 // without it, the cluster is unknown, so a field not every backend honors is a
-// warning.
+// warning. An external router is the same in every cluster, so what it does not
+// honor is always an error.
 func validateBackendFields(exp *experimentalv1.Experiment) []string {
 	msgs := experimentalv1.UnsupportedSplitFields(&exp.Spec, lintTrafficBackend)
-	if lintTrafficBackend == "" {
+	if lintTrafficBackend == "" && !experimentalv1.RoutedExternally(&exp.Spec) {
 		for i := range msgs {
 			msgs[i] = warningPrefix + msgs[i]
 		}
@@ -641,6 +644,10 @@ func validateModeRules(exp *experimentalv1.Experiment, mode string) []string {
 			issues = append(issues, "spec.splitBy: user is not supported in synced mode "+
 				"(it needs the controller); use mode: dynamic")
 		}
+		if exp.Spec.Router != "" {
+			issues = append(issues, "spec.router is not supported in synced mode "+
+				"(it needs the controller); use mode: dynamic")
+		}
 		// Warn if trafficPercent is set to a non-default value (indicates intent for dynamic control)
 		if exp.Spec.TrafficPercent != nil && *exp.Spec.TrafficPercent != experimentalv1.DefaultTrafficPercent {
 			issues = append(issues,
@@ -698,6 +705,19 @@ func validateRequiredFields(exp *experimentalv1.Experiment, mode string) []strin
 	return issues
 }
 
+// validateRouter checks the value of spec.router, and that a split uses it.
+func validateRouter(spec *experimentalv1.ExperimentSpec) []string {
+	switch {
+	case spec.Router == "":
+		return nil
+	case spec.Router != experimentalv1.RouterExternal:
+		return []string{fmt.Sprintf("spec.router must be external or unset, got %q", spec.Router)}
+	case spec.Traffic != experimentalv1.TrafficModeSplit:
+		return []string{warningPrefix + "spec.router is ignored unless spec.traffic is \"split\""}
+	}
+	return nil
+}
+
 // validateSpecValues checks the traffic, replica, host, TTL, git provider and
 // selector values of a single Experiment.
 func validateSpecValues(exp *experimentalv1.Experiment) []string {
@@ -749,6 +769,7 @@ func validateSpecValues(exp *experimentalv1.Experiment) []string {
 	if exp.Spec.SplitBy == experimentalv1.SplitByUser && exp.Spec.Traffic != experimentalv1.TrafficModeSplit {
 		issues = append(issues, warningPrefix+"spec.splitBy is ignored unless spec.traffic is \"split\"")
 	}
+	issues = append(issues, validateRouter(&exp.Spec)...)
 	if msg := experimentalv1.SelectionNameReserved(exp); msg != "" {
 		issues = append(issues, msg)
 	}

@@ -267,6 +267,7 @@ func (g *gatewayRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.
 	if err != nil {
 		return err
 	}
+	members = clusterMembers(members)
 	reserved, err := g.checkSplitBy(ctx, exp, members)
 	if err != nil {
 		return err

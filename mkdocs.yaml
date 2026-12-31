@@ -76,6 +76,7 @@ nav:
     - Run a canary: howto-canary.md
     - Switch to the Gateway API backend: howto-gateway-backend.md
     - Keep users on one side of a split: howto-pin-users.md
+    - Let your own proxy divide the traffic: howto-external-router.md
     - Run experiments across several clusters: howto-multi-cluster.md
     - Monitor experiments and set up alerts: howto-monitoring.md
     - Clean up experiments when a branch merges: webhook-setup.md

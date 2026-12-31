@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -101,6 +102,7 @@ type flags struct {
 	allowedImageRegistries    string
 	maxTrafficPercent         int
 	hostTrafficPercent        int
+	externalRouterDrain       time.Duration
 	dropBaselineSA            bool
 	allowBaselineClaims       bool
 	enableLeaderElection      bool
@@ -153,6 +155,9 @@ func bindFlags(fs *flag.FlagSet) *flags {
 		"Largest share of a host's traffic that its split experiments may take together, from 0 to 50. "+
 			"To allow one application more, annotate its production Ingress or HTTPRoute with "+
 			"expo.aleynikov.org/max-traffic-percent.")
+	fs.DurationVar(&f.externalRouterDrain, "external-router-drain", controller.DefaultExternalRouterDrain,
+		"How long the pods of an experiment with router: external stay after its published share became 0, "+
+			"so that the router can stop sending requests to them. 0 or more.")
 	fs.BoolVar(&f.dropBaselineSA, "drop-baseline-service-account", false,
 		"Run experiment pods copied from a baseline under the namespace's default service account, "+
 			"with no token mounted, instead of the baseline's service account.")
@@ -188,6 +193,9 @@ func validateFlags(f *flags) error {
 		return fmt.Errorf("--default-host-traffic-percent must be from 0 to %d, got %d; to allow one application more, "+
 			"annotate its production Ingress or HTTPRoute with expo.aleynikov.org/max-traffic-percent",
 			controller.MaxDefaultHostTrafficPercent, f.hostTrafficPercent)
+	}
+	if f.externalRouterDrain < 0 {
+		return fmt.Errorf("--external-router-drain must be 0 or more, got %s", f.externalRouterDrain)
 	}
 	return nil
 }
@@ -392,6 +400,7 @@ func setupManager(mgr manager.Manager, f *flags, backend string) error {
 		ImageRepository:            f.experimentImageRepository,
 		GroupEdgeIsolation:         f.groupEdgeIsolation,
 		HostTrafficPercent:         new(int32(f.hostTrafficPercent)),
+		ExternalRouterDrain:        new(f.externalRouterDrain),
 		DropBaselineServiceAccount: f.dropBaselineSA,
 		AllowBaselineClaims:        f.allowBaselineClaims,
 	}).SetupWithManager(mgr); err != nil {

@@ -65,6 +65,7 @@ before the experiment file. The chart-only keys are ignored by `expo apply`.
 - **`host`** (string, required if traffic=split): Hostname that split mode weights; the production Ingress or HTTPRoute serves it
 - **`match`** (object, optional, split only): Header or cookie rule that pins requests to the experiment. See [Match Rules](experiment-file.md#match-rules)
 - **`splitBy`** (enum: `request`, `user`, default: `request`): `user` makes `trafficPercent` a share of the users, who each stay on one side. `user` needs dynamic mode and the gateway backend. See [Keep users on one side of a split](howto-pin-users.md)
+- **`router`** (enum: `external`, optional, dynamic mode only): A proxy that Expo does not configure divides the traffic of `host`. See [Let your own proxy divide the traffic](howto-external-router.md)
 - **`selectByHeader`** (boolean, default: false, dynamic mode and the gateway backend only): Requests can choose the experiment by name. Set it on each experiment; `globals` cannot set it
 - **`baselineSelector`** (object, optional): Labels of the production pods whose template the experiment copies
 - **`experimentGroup`** (string, optional, dynamic mode and the gateway backend only): Experiments in one group share a membership tag across services. See [Tag Propagation](tag-propagation.md)
@@ -94,7 +95,7 @@ There is no `ConfigMap`: `config` becomes environment variables of the container
 **Mode-specific notes:**
 - `ttl` field is **not rendered** (Git owns expiry via deletion)
 - `experimentGroup` is **not rendered** (no controller routes on the group; `expo lint` warns)
-- `splitBy: user` and `selectByHeader` **fail the render** (they need the controller)
+- `splitBy: user`, `selectByHeader` and `router: external` **fail the render** (they need the controller)
 - Traffic dial is **static** (requires Git commit to change)
 - Cleanup is **manual** (delete the experiment spec from Git)
 - Works with any GitOps tool (ArgoCD, Flux, Kargo, etc.)
@@ -195,7 +196,7 @@ When using `expo lint` or `expo create --dry-run`, mode-aware validation applies
   propagation needs the controller
 
 **Synced mode errors:**
-- If `splitBy: user` or `selectByHeader: true` is set: both need the controller
+- If `splitBy: user`, `selectByHeader: true` or `router: external` is set: they need the controller
 
 **Dynamic mode:**
 - Validates that `ttl` format is correct (e.g., `7d`, `48h`)
@@ -285,6 +286,10 @@ Teams can add JSON schema validation to their Helm chart to validate the mode fi
           "splitBy": {
             "type": "string",
             "enum": ["request", "user"]
+          },
+          "router": {
+            "type": "string",
+            "enum": ["external"]
           },
           "selectByHeader": {
             "type": "boolean"

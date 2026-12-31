@@ -116,6 +116,17 @@ each user. See [Keep users on one side of a split](howto-pin-users.md).
 --8<-- "examples/apply/sticky-canary.yaml"
 ```
 
+## Your own router
+
+`router: external`: a proxy that Expo does not configure sends the share, for example
+by a field of the request body. Expo publishes the share on the experiment Service. See
+[Let your own proxy divide the traffic](howto-external-router.md), which also has an
+example of such a proxy.
+
+```yaml
+--8<-- "examples/apply/external-router.yaml"
+```
+
 ## Choose an experiment by name
 
 `selectByHeader: true`: a request with the header

@@ -40,6 +40,7 @@ type CreateOptions struct {
 	Baseline       map[string]string
 	SelectByHeader bool
 	SplitBy        string
+	Router         string
 }
 
 // NewCreateCmd creates the create command
@@ -86,6 +87,9 @@ Example:
 			"(split mode, gateway backend; default request)")
 	cmd.Flags().BoolVar(&opts.SelectByHeader, "select-by-header", opts.SelectByHeader,
 		"Let requests choose the experiment by name with the x-expo-experiment header (split mode, gateway backend)")
+
+	cmd.Flags().StringVar(&opts.Router, "router", opts.Router,
+		"Set to external when a proxy that Expo does not configure routes the host (split mode)")
 
 	return cmd
 }
@@ -143,6 +147,7 @@ func runCreate(branch string, opts *CreateOptions) error {
 		exp.Spec.TrafficPercent = &opts.TrafficPercent
 		exp.Spec.SelectByHeader = opts.SelectByHeader
 		exp.Spec.SplitBy = experimentalv1.SplitBy(opts.SplitBy)
+		exp.Spec.Router = experimentalv1.Router(opts.Router)
 	}
 
 	if len(opts.Baseline) > 0 {

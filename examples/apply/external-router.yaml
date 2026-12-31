@@ -1,0 +1,11 @@
+# External router: a proxy that Expo does not configure sends 10% of the traffic to
+# the experiment. It reads the share from the experiment Service. The file
+# examples/external-router/router.yaml has such a proxy.
+# Apply with: expo apply -f external-router.yaml
+branch: feature/checkout-v5
+replicas: 2
+traffic: split
+trafficPercent: 10
+router: external
+host: api.example.com
+ttl: 14d

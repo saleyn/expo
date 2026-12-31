@@ -48,6 +48,12 @@ manager:
   ## docs/api.md#traffic-budget-of-a-host.
   defaultHostTrafficPercent: 20
 
+  ## How long the pods of an experiment with router: external stay after its
+  ## published share became 0, as a duration such as 30s or 2m. It must be longer
+  ## than the router takes to follow a change, plus its longest request. See
+  ## docs/howto-external-router.md.
+  externalRouterDrain: 30s
+
   ## Health probes.
   ## The manager serves the liveness (/healthz) and readiness (/readyz) endpoints on this port.
   ##

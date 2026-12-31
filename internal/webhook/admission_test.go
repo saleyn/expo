@@ -426,3 +426,52 @@ func TestAdmissionValidator_SelectByHeader(t *testing.T) {
 		}
 	}
 }
+
+// TestAdmissionValidator_ExternalRouter checks that an external router allows
+// no field that chooses requests, on either backend.
+func TestAdmissionValidator_ExternalRouter(t *testing.T) {
+	t.Cleanup(func() { experimentalv1.SetTrafficBackend("") })
+	spec := func(change func(*experimentalv1.ExperimentSpec)) *experimentalv1.ExperimentSpec {
+		s := &experimentalv1.ExperimentSpec{
+			Branch: testBranch, WorkloadType: experimentalv1.WorkloadTypeDeployment,
+			Traffic: experimentalv1.TrafficModeSplit, Host: new("api.example.com"),
+			Router: experimentalv1.RouterExternal,
+		}
+		change(s)
+		return s
+	}
+	for _, tc := range []struct {
+		name, want string
+		change     func(*experimentalv1.ExperimentSpec)
+	}{
+		{"no rule", "", func(*experimentalv1.ExperimentSpec) {}},
+		{"splitBy: request", "", func(s *experimentalv1.ExperimentSpec) { s.SplitBy = experimentalv1.SplitByRequest }},
+		{"no split", "", func(s *experimentalv1.ExperimentSpec) { s.Traffic = experimentalv1.TrafficModeNone }},
+		{"no host", "host field is required", func(s *experimentalv1.ExperimentSpec) { s.Host = nil }},
+		{"match", "spec.match cannot be set with router: external",
+			func(s *experimentalv1.ExperimentSpec) { s.Match = &experimentalv1.TrafficMatch{} }},
+		{"splitBy: user", "spec.splitBy: user cannot be set with router: external",
+			func(s *experimentalv1.ExperimentSpec) { s.SplitBy = experimentalv1.SplitByUser }},
+		{"selectByHeader", "spec.selectByHeader cannot be set with router: external",
+			func(s *experimentalv1.ExperimentSpec) { s.SelectByHeader = true }},
+		{"experimentGroup", "spec.experimentGroup cannot be set with router: external",
+			func(s *experimentalv1.ExperimentSpec) { s.ExperimentGroup = new("shop") }},
+	} {
+		for _, backend := range []string{experimentalv1.TrafficBackendNginx, experimentalv1.TrafficBackendGateway} {
+			experimentalv1.SetTrafficBackend(backend)
+			expJSON, _ := json.Marshal(&experimentalv1.Experiment{
+				ObjectMeta: metav1.ObjectMeta{Name: testExperimentName, Namespace: testNamespace},
+				Spec:       *spec(tc.change),
+			})
+			resp := NewAdmissionValidator(nil).ValidateExperiment(&admissionv1.AdmissionReview{
+				Request: &admissionv1.AdmissionRequest{Operation: admissionv1.Create, Name: testExperimentName,
+					Namespace: testNamespace, Object: runtime.RawExtension{Raw: expJSON}},
+			})
+			if resp.Allowed != (tc.want == "") {
+				t.Errorf("%s on %s: allowed = %v", tc.name, backend, resp.Allowed)
+			} else if tc.want != "" && !strings.Contains(resp.Result.Message, tc.want) {
+				t.Errorf("%s on %s: message = %q, want %q", tc.name, backend, resp.Result.Message, tc.want)
+			}
+		}
+	}
+}

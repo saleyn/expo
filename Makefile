@@ -354,11 +354,17 @@ CHART_RENDER_DIR ?= _build/chart
 
 .PHONY: chart-check
 chart-check: build-cli ## Lint the Helm chart, render it for every example file, and lint those files with expo.
+	@mkdir -p $(CHART_RENDER_DIR)
 	$(HELM) lint $(CHART_DIR) --strict
 	@for c in $(CHART_CASES); do \
 		g=$${c%%,*}; f=$${c#*,}; \
 		$(HELM) template check $(CHART_DIR) -f $$g -f $$f > /dev/null || { echo "helm template failed: $$f"; exit 1; }; \
 	done
+	@$(HELM) template check $(CHART_DIR) --set 'experiments[0].branch=feature/a' --set 'experiments[0].mode=synced' \
+		--set 'experiments[0].image=app:1' --set 'experiments[0].traffic=split' --set 'experiments[0].host=a.example.com' \
+		--set 'experiments[0].router=external' > /dev/null 2> "$(CHART_RENDER_DIR)/refused.txt" || true
+	@grep -q 'router: external needs mode dynamic' "$(CHART_RENDER_DIR)/refused.txt" || \
+		{ echo "a synced experiment with router: external must fail the render"; exit 1; }
 	./_build/expo lint $(CHART_INPUTS) $(CHART_REPO_INPUTS) > /dev/null
 
 .PHONY: chart-golden
@@ -405,6 +411,11 @@ controller-chart-check: ## Lint the controller Helm chart (dist/chart), render i
 		grep -q -- "--default-host-traffic-percent=0" || { echo "manager args lack --default-host-traffic-percent=0"; exit 1; }
 	@if $(HELM) template check $(HELM_CHART_DIR) --set manager.defaultHostTrafficPercent=51 > /dev/null 2>&1; then \
 		echo "a manager.defaultHostTrafficPercent over 50 must fail the render"; exit 1; \
+	fi
+	@$(HELM) template check $(HELM_CHART_DIR) --set manager.externalRouterDrain=2m | \
+		grep -q -- "--external-router-drain=2m" || { echo "manager args lack --external-router-drain=2m"; exit 1; }
+	@if $(HELM) template check $(HELM_CHART_DIR) --set manager.externalRouterDrain=-1s > /dev/null 2>&1; then \
+		echo "a negative manager.externalRouterDrain must fail the render"; exit 1; \
 	fi
 
 EDGE_BUCKETS_CHART_DIR ?= charts/expo-edge-buckets

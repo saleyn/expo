@@ -38,6 +38,7 @@ experiment-dyn-<name>.
 {{- with $e.baselineSelector -}}{{- $_ := set $spec "baselineSelector" . -}}{{- end -}}
 {{- with $e.match -}}{{- $_ := set $spec "match" . -}}{{- end -}}
 {{- with $e.splitBy -}}{{- $_ := set $spec "splitBy" . -}}{{- end -}}
+{{- with $e.router -}}{{- $_ := set $spec "router" . -}}{{- end -}}
 {{- with $e.selectByHeader -}}{{- $_ := set $spec "selectByHeader" . -}}{{- end -}}
 {{- with $e.experimentGroup -}}{{- $_ := set $spec "experimentGroup" . -}}{{- end -}}
 {{- with $e.image -}}{{- $_ := set $spec "image" . -}}{{- end -}}

@@ -53,6 +53,11 @@ also copy the templates of `charts/expo-experiments` into your own chart.
 - **User Pinning** - `splitBy: user` keeps each user on one side of a split, and
   `selectByHeader` lets a tester choose an experiment by name (gateway backend).
   See [Keep users on one side of a split](docs/howto-pin-users.md)
+- **Your Own Router** - With `router: external`, a proxy that Expo does not
+  configure divides the traffic of a host, for example by a field of the
+  request body. Expo still runs the experiment, limits its share and ends it,
+  but cannot check the share that the proxy really sends. See
+  [Let your own proxy divide the traffic](docs/howto-external-router.md)
 - **Multi-Service Experiments** - Experiments that share an `experimentGroup`
   decide membership once at the edge and carry it through the services a
   request calls (gateway backend, opt-in)
@@ -88,7 +93,7 @@ kubectl apply -f https://github.com/saleyn/expo/releases/latest/download/install
 
 The manifest runs the `ghcr.io/saleyn/expo` image for that release in the
 `expo-system` namespace. To pin a version, use the release's own file, for example
-`https://github.com/saleyn/expo/releases/download/0.3.0/install.yaml`.
+`https://github.com/saleyn/expo/releases/download/0.3.1/install.yaml`.
 
 Wait for the controller to start:
 
@@ -302,6 +307,10 @@ changes in the cluster, and
 [Switch to the Gateway API backend](docs/howto-gateway-backend.md) for the
 steps.
 
+An experiment can also leave the routing to a proxy of your own, with
+`router: external`. See
+[Let your own proxy divide the traffic](docs/howto-external-router.md).
+
 ### Share One Experiment Across Services
 
 On the gateway backend, experiments with the same `experimentGroup` share one
@@ -444,6 +453,8 @@ Practices](docs/best-practices.md#dual-mode-experiments-synced-vs-dynamic).
   Split traffic on `HTTPRoute`s instead of ingress-nginx
 - **[Keep users on one side of a split](docs/howto-pin-users.md)** - Pin users by
   ID or cookie, or let a request choose an experiment by name
+- **[Let your own proxy divide the traffic](docs/howto-external-router.md)** -
+  Route by any rule, such as a field of the request body
 - **[Run experiments across several clusters](docs/howto-multi-cluster.md)** -
   Cluster names, `targetClusters` and the allowed-names list
 - **[Monitor experiments and set up alerts](docs/howto-monitoring.md)** -

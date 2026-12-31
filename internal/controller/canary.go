@@ -80,6 +80,7 @@ func (n *nginxRouter) ReconcileSplit(ctx context.Context, exp *experimentalv1.Ex
 	if err != nil {
 		return err
 	}
+	members = clusterMembers(members)
 	if !slices.ContainsFunc(members, holdsShare) {
 		if err := n.deleteShared(ctx, exp.Namespace, host); err != nil {
 			return err

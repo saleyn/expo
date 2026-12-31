@@ -268,6 +268,9 @@ Read it by path, not as one total. Here a third of all requests have no bucket, 
 the experiment never saw `/export` at all. Group by `.agent` instead to find the
 clients. Paths that contain IDs need to be shortened first, or each is its own line.
 
+On ingress-nginx there are no buckets, so no client is left out this way. There,
+check [which paths the experiment served](howto-canary.md#see-what-the-experiment-served-on-ingress-nginx).
+
 To close the gap, let a proxy that you trust set the user ID header, so that these
 clients get buckets as well. If that is not possible, pin a few of them with `match`.
 

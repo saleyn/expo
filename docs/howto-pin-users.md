@@ -198,6 +198,82 @@ Expo depends only on the header. Any edge can set it, if it:
 
 Then add the annotation of step 4.
 
+### See which traffic the experiment never gets
+
+A request without a bucket always goes to production. So a clean experiment says
+nothing about the clients that send such requests, and a bug that only they hit
+stays hidden. Look at their share before you trust the result. Expo cannot report
+it, because the controller does not see requests; the access log of the gateway can.
+
+With Envoy Gateway, log the bucket and the rule that routed the request:
+
+```yaml
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: bucket-log
+  namespace: production
+spec:
+  telemetry:
+    accessLog:
+      settings:
+      - format:
+          type: JSON
+          json:
+            host: "%REQ(:AUTHORITY)%"
+            path: "%REQ(X-ENVOY-ORIGINAL-PATH?:PATH)%"
+            status: "%RESPONSE_CODE%"
+            agent: "%REQ(USER-AGENT)%"
+            bucket: "%REQ(X-EXPO-BUCKET)%"
+            rule: "%METADATA(ROUTE:envoy-gateway:resources)%"
+        sinks:
+        - type: File
+          file:
+            path: /dev/stdout
+```
+
+Create it in the namespace of the Gateway, and point
+`spec.infrastructure.parametersRef` of the Gateway at it, with group
+`gateway.envoyproxy.io` and kind `EnvoyProxy`. If the Gateway or its GatewayClass
+has an `EnvoyProxy` already, add the fields there instead. These settings replace
+the default access log, so keep the fields that your log tools read.
+
+Then count, for each path, the requests that had no bucket and that no rule of the
+experiment served. The second condition leaves out clients that chose the
+experiment by name or by `match`, since it did serve them:
+
+```bash
+kubectl logs -n envoy-gateway-system -c envoy --since=1h --tail=-1 \
+  -l gateway.envoyproxy.io/owning-gateway-name=public |
+jq -rRn --arg host api.example.com --arg exp experiment-dyn-checkout-v2 '
+  [inputs | fromjson? | select(.host == $host)
+   | {path: (.path | split("?")[0]),
+      missed: (.bucket == null and
+               ((.rule[0].sectionName // "") | test("^expo-\($exp)-[0-9]+$") | not))}]
+  | group_by(.path)[]
+  | [.[0].path, length, (map(select(.missed)) | length)]
+  | [.[0], .[1], .[2], "\(100 * .[2] / .[1] | round)%"] | @tsv'
+```
+
+The columns are the path, its requests, those that the experiment could not get, and
+their share:
+
+```
+/cart	202	0	0%
+/export	100	100	100%
+/orders	3	2	67%
+```
+
+Read it by path, not as one total. Here a third of all requests have no bucket, but
+the experiment never saw `/export` at all. Group by `.agent` instead to find the
+clients. Paths that contain IDs need to be shortened first, or each is its own line.
+
+On ingress-nginx there are no buckets, so no client is left out this way. There,
+check [which paths the experiment served](howto-canary.md#see-what-the-experiment-served-on-ingress-nginx).
+
+To close the gap, let a proxy that you trust set the user ID header, so that these
+clients get buckets as well. If that is not possible, pin a few of them with `match`.
+
 ### Limits
 
 - **An API with few large clients.** The filter always hashes the ID, but one ID
@@ -222,6 +298,8 @@ Then add the annotation of step 4.
   tested with such clients: if they send half of the requests, 10% becomes about 5%.
   Browsers get the cookie on their first page load. To include API clients, let a
   proxy that you trust set the user ID header.
+  [Measure their share](#see-which-traffic-the-experiment-never-gets) before you
+  trust a clean result.
 - **Not on ingress-nginx.** Expo rejects `splitBy: user` on the nginx backend. A
   canary Ingress has a single header rule, which `match` uses. There, pin the clients
   that you know with `match`.

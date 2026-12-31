@@ -123,6 +123,60 @@ Compare the experiment with production before each step up:
 - The experiment's logs, as in step 2.
 - `expo_experiment_traffic_percent` and `expo_experiment_pods_ready`, from the
   manager; see [Monitor experiments](howto-monitoring.md).
+- With `splitBy: user`, the share of requests that have no bucket. The experiment
+  never gets them, so it can look clean and still fail for those clients; see
+  [which traffic the experiment never gets](howto-pin-users.md#see-which-traffic-the-experiment-never-gets).
+
+### See what the experiment served on ingress-nginx
+
+The nginx backend splits by request, so clients without a user ID get their share
+like all others. A path with little traffic can still miss the experiment: at 10%,
+three requests most likely all go to production. Count, for each path, how many
+requests the experiment served. The default access log of ingress-nginx names the
+canary backend of each request, so nothing needs to be configured:
+
+```bash
+kubectl logs -n ingress-nginx --since=1h --tail=-1 \
+  -l app.kubernetes.io/component=controller |
+awk -v prod='[production-shop-80]' -v canary='-experiment-dyn-checkout-v2-svc-' '
+  match($0, /\[[^] ]*\] \[[^] ]*\]/) {
+    split(substr($0, RSTART, RLENGTH), backend, " ")
+    if (backend[1] != prod) next
+    sub(/\?.*/, "", $7)
+    total[$7]++
+    served[$7] += index(backend[2], canary) > 0
+  }
+  END {
+    for (path in total)
+      printf "%s\t%d\t%d\t%.0f%%\n", path, total[path], served[path],
+        100 * served[path] / total[path]
+  }' | sort
+```
+
+`prod` is the namespace, name and port of the production Service, as in the log.
+The columns are the path, its requests, those that the experiment served, and their
+share:
+
+```
+/cart	300	28	9%
+/export	3	0	0%
+/orders	1	1	100%
+```
+
+Here the experiment is not tested on `/export` yet: wait for more traffic, raise the
+percentage, or send requests to it with `match`. If you changed `log-format-upstream`,
+keep `[$proxy_upstream_name] [$proxy_alternative_upstream_name]` in it.
+
+With the metrics of ingress-nginx enabled, Prometheus has the share of the whole host:
+
+```promql
+sum(rate(nginx_ingress_controller_requests{host="api.example.com", canary!=""}[5m]))
+  / sum(rate(nginx_ingress_controller_requests{host="api.example.com"}[5m]))
+```
+
+Its `path` label is the path of the Ingress, often only `/`, so it does not show
+which pages the experiment missed. When several experiments share the host, both the
+log and the metric name `expo-split-<hash>`, which is all of them together.
 
 ## 5. Ramp up
 

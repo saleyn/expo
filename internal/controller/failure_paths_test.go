@@ -16,6 +16,7 @@ specific language governing permissions and limitations under the License.
 package controller
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -28,11 +29,14 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	experimentalv1 "github.com/saleyn/expo/api/v1"
@@ -417,5 +421,32 @@ func TestBaselineFailuresAreReported(t *testing.T) {
 	})}
 	if _, err := broken.validateBaselineSelector(ctx, exp); !errors.Is(err, errAPI) {
 		t.Errorf("validateBaselineSelector = %v, want %v", err, errAPI)
+	}
+}
+
+// TestFailedPassReportsItsOwnError checks that a pass whose status write fails
+// as well returns the error that stopped it, and logs the one of the write.
+func TestFailedPassReportsItsOwnError(t *testing.T) {
+	errStatus := errors.New("status write refused")
+	exp := splitExperiment("experiment-dyn-two-errors", statusHost, 10)
+	c := failureClient(t, interceptor.Funcs{
+		Apply: func(context.Context, client.WithWatch, runtime.ApplyConfiguration, ...client.ApplyOption) error {
+			return errAPI
+		},
+		SubResourceUpdate: func(context.Context, client.Client, string, client.Object,
+			...client.SubResourceUpdateOption) error {
+			return errStatus
+		},
+	}, exp)
+	r := &ExperimentReconciler{Client: c, Scheme: c.Scheme()}
+	var logged bytes.Buffer
+	ctx := logf.IntoContext(context.Background(), zap.New(zap.WriteTo(&logged)))
+
+	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(exp)})
+	if !errors.Is(err, errAPI) || errors.Is(err, errStatus) {
+		t.Errorf("Reconcile error = %v, want only %v", err, errAPI)
+	}
+	if !strings.Contains(logged.String(), errStatus.Error()) {
+		t.Errorf("log = %q, want the failed status write in it", logged.String())
 	}
 }

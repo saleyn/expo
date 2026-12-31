@@ -217,6 +217,23 @@ curl -s -X POST "$GRAFANA_URL/api/dashboards/import" \
 
 Replace `value` with the name your Prometheus datasource has in Grafana.
 
+**Traffic Served % (ingress-nginx)** shows the share of a host's requests that the
+experiment really served, next to the share that you set in **Traffic Split %**. It
+needs the metrics of ingress-nginx, which its chart leaves off:
+
+```bash
+helm upgrade ingress-nginx ingress-nginx --namespace ingress-nginx \
+  --repo https://kubernetes.github.io/ingress-nginx \
+  --version <installed version> --reuse-values \
+  --set controller.metrics.enabled=true \
+  --set controller.metrics.serviceMonitor.enabled=true
+```
+
+If your Prometheus selects ServiceMonitors by label, add it with
+`controller.metrics.serviceMonitor.additionalLabels`. The panel counts requests that
+`match` pinned as well, shows experiments that share a host together as
+`expo-split-<hash>`, and stays empty with the gateway backend.
+
 > **Namespace label.** The chart's ServiceMonitor does not set `honorLabels`, so
 > Prometheus moves the experiment's namespace from `namespace` to
 > `exported_namespace`. The dashboard uses `exported_namespace` throughout, and

@@ -658,7 +658,7 @@
       },
       "gridPos": {
         "h": 9,
-        "w": 16,
+        "w": 8,
         "x": 0,
         "y": 11
       },
@@ -734,6 +734,97 @@
           },
           "expr": "expo_experiment_traffic_percent{exported_namespace=~\"$namespace\", cluster=~\"$cluster\"}\n  * on (exported_namespace, experiment, cluster) group_left (branch)\nexpo_experiment_info",
           "legendFormat": "{{experiment}}  ({{branch}})",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
+      "title": "Traffic Served % (ingress-nginx)",
+      "description": "Share of the requests to a host that the experiment really served, to compare with Traffic Split %. It counts requests pinned by match too. Experiments that share a host appear together as expo-split-HASH. Needs the metrics of ingress-nginx (controller.metrics.enabled in its chart) in Prometheus; empty until a canary gets its first request, and with the gateway backend.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 8,
+        "y": 11
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "last"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "max": 100,
+          "min": 0,
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "expr": "100 * label_replace(\n  sum by (cluster, host, canary) (rate(nginx_ingress_controller_requests{cluster=~\"$cluster\", canary=~\"($namespace)-(experiment-dyn|expo-split)-.*\"}[$__rate_interval])),\n  \"experiment\", \"$1\", \"canary\", \".*?-((?:experiment-dyn|expo-split)-.+?)(?:-svc)?-[0-9]+\"\n)\n/ on (cluster, host) group_left ()\nsum by (cluster, host) (rate(nginx_ingress_controller_requests{cluster=~\"$cluster\"}[$__rate_interval]))",
+          "legendFormat": "{{experiment}}  ({{host}})",
           "refId": "A"
         }
       ]

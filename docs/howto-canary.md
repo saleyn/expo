@@ -123,6 +123,9 @@ Compare the experiment with production before each step up:
 - The experiment's logs, as in step 2.
 - `expo_experiment_traffic_percent` and `expo_experiment_pods_ready`, from the
   manager; see [Monitor experiments](howto-monitoring.md).
+- With `splitBy: user`, the share of requests that have no bucket. The experiment
+  never gets them, so it can look clean and still fail for those clients; see
+  [which traffic the experiment never gets](howto-pin-users.md#see-which-traffic-the-experiment-never-gets).
 
 ## 5. Ramp up
 
